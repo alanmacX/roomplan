@@ -22,7 +22,7 @@ from backend.device.registry import DeviceLayerService
 
 ROLE_POLICIES = {
     "admin": {
-        "label": "家庭管理员（户主夫妻）",
+        "label": "家庭成员",
         "can_edit_layout": True,
         "can_manage_types": True,
         "can_import_export": True,
@@ -30,15 +30,15 @@ ROLE_POLICIES = {
         "hide_private_occupancy": False,
     },
     "member": {
-        "label": "普通成员（同住长辈）",
-        "can_edit_layout": False,
-        "can_manage_types": False,
-        "can_import_export": False,
+        "label": "家庭成员",
+        "can_edit_layout": True,
+        "can_manage_types": True,
+        "can_import_export": True,
         "allowed_zones": {"public", "rest", "work", "guest"},
         "hide_private_occupancy": False,
     },
     "guest": {
-        "label": "临时访客（限时受控视图）",
+        "label": "访客模式",
         "can_edit_layout": False,
         "can_manage_types": False,
         "can_import_export": False,
@@ -60,21 +60,22 @@ class ControlLayerService:
     # --------------------------------------------------------------------------
     def check_edit_permission(self, role: str) -> None:
         if not ROLE_POLICIES.get(role, ROLE_POLICIES["guest"])["can_edit_layout"]:
-            raise Problem("当前角色无权修改户型结构或批量变更资产，请切换管理员身份。", 403)
+            raise Problem("访客模式无权修改，请先切回家庭成员。", 403)
 
     def check_room_access(self, role: str, plan: dict, item: dict) -> dict | None:
         room = room_for_item(plan, item)
         policy = ROLE_POLICIES.get(role, ROLE_POLICIES["guest"])
         zone = (room or {}).get("zone", "public")
         if zone not in policy["allowed_zones"]:
-            raise Problem(f"权限拒绝：临时访客无权查看或控制私密区域（{room['name'] if room else zone}）的设备。", 403)
+            raise Problem(f"访客模式下不能操作「{room['name'] if room else zone}」。", 403)
         return room
 
-    def project_snapshot(self, key: str, role: str = "admin") -> dict:
-        m = self.repo.read_model(key)
+    def project_snapshot(self, key: str, role: str = "admin", model_override: dict | None = None) -> dict:
+        m = model_override if model_override is not None else self.repo.read_model(key)
         policy = ROLE_POLICIES.get(role, ROLE_POLICIES["guest"])
         types = self.device_layer.get_types()
         scenes = self.repo.read_scenes(key)
+        automations = self.repo.read_automations(key)
         events = self.repo.query_events(key, limit=18)
 
         now = time.time()
@@ -94,44 +95,86 @@ class ControlLayerService:
         plan_out = json.loads(json.dumps(m["plan"]))
         occupied_out = dict(m.get("occupied", {}))
 
+        now = time.time()
+        g_pass = m.get("guest_pass")
+        if isinstance(g_pass, dict) and g_pass.get("active") and float(g_pass.get("expires_at", 0)) <= now:
+            g_pass = None
+        g_reqs = [r for r in (m.get("guest_requests") or []) if now - float(r.get("created_at", 0)) < 3600 * 6]
+
         if policy["hide_private_occupancy"]:
-            hidden_room_ids = {r["id"] for r in plan_out["rooms"] if r.get("zone") not in policy["allowed_zones"]}
+            if isinstance(g_pass, dict) and g_pass.get("active") and g_pass.get("allowed_rooms"):
+                allowed_rids = set(g_pass["allowed_rooms"])
+                hidden_room_ids = {r["id"] for r in plan_out["rooms"] if r["id"] not in allowed_rids}
+            else:
+                hidden_room_ids = {r["id"] for r in plan_out["rooms"] if r.get("zone") not in policy["allowed_zones"]}
             for r in plan_out["rooms"]:
                 if r["id"] in hidden_room_ids:
                     r["restricted"] = True
             plan_out["items"] = [
                 it for it in plan_out["items"]
-                if (room_for_item(plan_out, it) or {}).get("id") not in hidden_room_ids
+                if it.get("type") != "camera"
+                and (room_for_item(plan_out, it) or {}).get("id") not in hidden_room_ids
             ]
             for rid in hidden_room_ids:
                 occupied_out.pop(rid, None)
             events = [ev for ev in events if "主卧" not in ev["message"] and "长辈" not in ev["message"]]
 
+        # Project device-scoped mixed-initiative overrides & two-stage grace pre-dimming states
+        dev_ovs_raw = m.get("device_overrides", {})
+        visible_item_ids = {it["id"] for it in plan_out["items"]}
+        device_overrides_out = {
+            did: info for did, info in dev_ovs_raw.items()
+            if did in visible_item_ids and isinstance(info, dict)
+        }
         PINNED_THRESHOLD = now + 7200
         active_overrides = {
             rid: (-1 if exp >= PINNED_THRESHOLD else max(1, int(round(exp - now))))
             for rid, exp in m.get("overrides", {}).items()
             if exp > now
         }
-        active_due = {
-            rid: max(0, int(round(exp - now)))
-            for rid, exp in m.get("due", {}).items()
-            if exp > now
-        }
+        for did, info in device_overrides_out.items():
+            rid = info.get("room_id")
+            if rid and rid not in active_overrides:
+                active_overrides[rid] = -1 if info.get("kind") == "pinned" else 1
+
+        active_due = {}
+        grace_rooms = {}
+        for rid, due_entry in m.get("due", {}).items():
+            exp = due_entry["exp"] if isinstance(due_entry, dict) else float(due_entry)
+            if exp > now:
+                rem = max(1, int(round(exp - now)))
+                active_due[rid] = rem
+                if isinstance(due_entry, dict) and due_entry.get("stage") == "grace":
+                    grace_rooms[rid] = rem
 
         return {
             "plan": plan_out,
             "rev": m["rev"],
             "seq": m["seq"],
             "mode": m["mode"],
+            "security": m.get("security", "disarmed"),
+            "members": [] if role == "guest" else list(m.get("members") or []),
+            "active_member_id": None if role == "guest" else m.get("active_member_id"),
+            "conflict_notice": None if role == "guest" else m.get("conflict_notice"),
+            "active_activities": {
+                sid: {"id": sid, "name": info.get("name", sid), "rooms": info.get("rooms", [])}
+                for sid, info in (m.get("active_activities") or {}).items()
+            },
+            "guest_pass": g_pass if (isinstance(g_pass, dict) and g_pass.get("active")) else None,
+            "guest_requests": g_reqs,
+            "inspection_alert": None if role == "guest" else m.get("inspection_alert"),
+            "undo_stack": [] if role == "guest" else (m.get("undo_stack") or [])[:6],
             "occupied": occupied_out,
             "overrides": active_overrides,
+            "device_overrides": device_overrides_out,
             "due": active_due,
+            "grace_rooms": grace_rooms,
             "climate": {**clim, "is_stale": is_stale, "ambient_lux": ambient_lux},
             "delay": m.get("delay", 6),
             "override_ttl": m.get("override_ttl", 15),
             "last_explanation": m.get("last_explanation", ""),
             "scenes": scenes,
+            "automations": automations,
             "events": events,
             "mountOrigin": self.mount_origin,
             "role": role,
@@ -157,17 +200,52 @@ class ControlLayerService:
             return False
         if item.get(cap) == val:
             return False
+        prev_val = item.get(cap)
         self.device_layer.execute_simulated(item, cap, val, "ok")
         snapshot_state = {k: item[k] for k in caps if k in item}
         info = self._format_cap_change(item, cap, val)
         self.repo.record_event(key, item["id"], "ok", f"{item['name']} · {info}（{reason}）", snapshot_state, source=source)
+        self._push_undo(m, item, cap, prev_val, f"{item['name']} · {info}（{reason}）", source)
         return True
+
+    @staticmethod
+    def _push_undo(m: dict, item: dict, cap: str, prev_val: object, summary: str, source: str) -> None:
+        if prev_val is None:
+            return
+        stack = m.setdefault("undo_stack", [])
+        stack.insert(0, {
+            "id": "u_" + secrets.token_hex(3),
+            "device_id": item["id"],
+            "name": item["name"],
+            "capability": cap,
+            "prev_value": prev_val,
+            "summary": summary,
+            "source": source,
+            "ts": time.time(),
+        })
+        m["undo_stack"] = stack[:15]
+
+    def undo_change(self, key: str, m: dict, undo_id: str, role: str) -> dict:
+        self.check_edit_permission(role)
+        stack = m.get("undo_stack") or []
+        idx = next((i for i, u in enumerate(stack) if u.get("id") == undo_id), -1)
+        if idx < 0:
+            raise Problem("该记录已过期或已撤回。", 404)
+        entry = stack.pop(idx)
+        item = self._find_item(m, entry["device_id"])
+        self.device_layer.execute_simulated(item, entry["capability"], entry["prev_value"], "ok")
+        info = self._format_cap_change(item, entry["capability"], entry["prev_value"])
+        self.repo.record_event(key, item["id"], "ok", f"{item['name']} · 已撤回并恢复为{info}", source="manual")
+        self.repo.write_model(key, m)
+        return {"restored": f"{item['name']}已恢复为{info}"}
 
     @staticmethod
     def _format_cap_change(item: dict, cap: str, val: object) -> str:
         if cap == "power":
             if item["type"] in ("lamp", "switch"):
                 return "开灯" if val else "关灯"
+            if item["type"] == "camera":
+                return "开启镜头" if val else "休眠镜头"
             return "开机" if val else "关机"
         if cap == "level":
             return f"亮度 {val}%"
@@ -177,6 +255,10 @@ class ControlLayerService:
             return f"窗帘开合 {val}%"
         if cap == "target":
             return f"目标温度 {val}°C"
+        if cap == "pan":
+            return f"云台视角 {val}°"
+        if cap == "night_vision":
+            return f"红外夜视 {val}"
         if cap == "mode":
             return f"模式 {val}"
         if cap == "fan_speed":
@@ -184,7 +266,8 @@ class ControlLayerService:
         return f"{cap}={val}"
 
     def dispatch_command(self, key: str, m: dict, device_id: str, body: dict,
-                         role: str = "admin", on_manual_override=None) -> dict:
+                         role: str = "admin", on_manual_override=None,
+                         actor_id: str | None = None) -> dict:
         item = self._find_item(m, device_id)
         room = self.check_room_access(role, m["plan"], item)
 
@@ -207,33 +290,93 @@ class ControlLayerService:
                 if item.get(gk) == gv:
                     raise Problem(f"跨属性互斥拦截：当前处于「{gv}」模式，{cap_meta[cap]['label']}已锁定只读。", 400)
 
+        if role == "guest":
+            if item.get("type") == "camera":
+                raise Problem("访客模式无权操作室内摄像头。", 403)
+            gp = m.get("guest_pass")
+            if isinstance(gp, dict) and gp.get("active") and float(gp.get("expires_at", 0)) > time.time():
+                if cap == "target" and isinstance(gp.get("temp_bounds"), list) and len(gp["temp_bounds"]) == 2:
+                    lo_t, hi_t = gp["temp_bounds"]
+                    if isinstance(val, (int, float)) and not (lo_t <= val <= hi_t):
+                        raise Problem(f"当前访客温度范围为 {lo_t}–{hi_t}°C，可向主人发起一次性申请。", 403)
+                if gp.get("preset") == "service" and item.get("type") == "ac":
+                    raise Problem("当前家政卡仅开放照明与窗帘。", 403)
+
         outcome = body.get("outcome", "ok")
         if outcome not in ("ok", "offline", "fail", "timeout"):
             raise Problem("未知的回执模拟状态。", 400)
+
+        eff_actor_id = None if role == "guest" else (actor_id or body.get("actor_id") or m.get("active_member_id"))
+        actor_mb = next((x for x in (m.get("members") or []) if x.get("id") == eff_actor_id), None) if eff_actor_id else None
+        prev_val = item.get(cap)
+        now = time.time()
 
         exec_res = self.device_layer.execute_simulated(item, cap, val, outcome)
         if outcome == "ok":
             snapshot_state = {k: item[k] for k in caps if k in item}
             staged_suffix = " [关机预配置 Staged]" if exec_res["staged"] else ""
             info = self._format_cap_change(item, cap, val)
+            extra_note = ""
+            if actor_mb and room and room.get("zone") == "public":
+                last_map = m.setdefault("device_last_actor", {})
+                prev_touch = last_map.get(item["id"])
+                if (
+                    prev_touch
+                    and prev_touch.get("actor_id")
+                    and prev_touch["actor_id"] != actor_mb["id"]
+                    and (now - float(prev_touch.get("ts", 0))) <= 60.0
+                    and prev_touch.get("cap") == cap
+                ):
+                    if (
+                        item["type"] == "ac"
+                        and cap == "target"
+                        and isinstance(prev_val, (int, float))
+                        and isinstance(val, (int, float))
+                        and abs(float(prev_val) - float(val)) >= 1.5
+                    ):
+                        w_a = 1.4 if prev_touch.get("role_tag") == "elder" else 1.0
+                        w_b = 1.4 if actor_mb.get("role_tag") == "elder" else 1.0
+                        sug_t = round(((w_a * float(prev_val) + w_b * float(val)) / (w_a + w_b)) * 2) / 2
+                        has_elder = (prev_touch.get("role_tag") == "elder" or actor_mb.get("role_tag") == "elder")
+                        sug_fan = "静音" if has_elder else "自动"
+                        m["conflict_notice"] = {
+                            "id": f"cf_{int(now) % 100000}",
+                            "device_id": item["id"],
+                            "device_name": item["name"],
+                            "actor_a": prev_touch["actor_name"],
+                            "actor_b": actor_mb["name"],
+                            "val_a": prev_val,
+                            "val_b": val,
+                            "suggested_target": sug_t,
+                            "suggested_fan": sug_fan,
+                            "summary": f"{prev_touch['actor_name']}刚设 {prev_val:g}°C、{actor_mb['name']}刚改 {val:g}°C，建议折中为 {sug_t:g}°C{' 静音' if has_elder else ''}",
+                            "ts": now,
+                        }
+                    else:
+                        extra_note = f"（与{prev_touch['actor_name']}刚刚调整交替）"
+                last_map[item["id"]] = {
+                    "actor_id": actor_mb["id"],
+                    "actor_name": actor_mb["name"],
+                    "role_tag": actor_mb.get("role_tag", "adult"),
+                    "cap": cap,
+                    "value": val,
+                    "ts": now,
+                }
+            actor_prefix = f"{actor_mb['name']} · " if actor_mb else ""
             self.repo.record_event(
                 key, item["id"], "ok",
-                f"{item['name']} · {info}{staged_suffix}（手动控制）",
+                f"{actor_prefix}{item['name']} · {info}{staged_suffix}{extra_note}（手动控制）",
                 snapshot_state, source="manual"
             )
-            # Issue P1 Manual Override Lease for room so E1 sensors yield (keep pinned lock if already pinned)!
-            if room:
-                ttl_sec = float(m.get("override_ttl", 15))
-                prev_exp = float(m["overrides"].get(room["id"], 0))
-                m["overrides"][room["id"]] = max(prev_exp, time.time() + ttl_sec)
-                m.get("due", {}).pop(room["id"], None)
-                if on_manual_override:
-                    on_manual_override(key, m)
+            # Record Context-Aware Mixed-Initiative Override per Device!
+            self._record_human_intent_override(m, item, room, cap, val, actor_mb=actor_mb)
+            if on_manual_override:
+                on_manual_override(key, m)
         else:
             err_msg = {
-                "offline": f"{item['name']} · 设备离线，命令未送达（请检查电源或点击重试）",
-                "fail": f"{item['name']} · 执行异常，保持原确认状态不变",
-                "timeout": f"{item['name']} · 响应超时 (>1s)，保留最后确认态并已发起状态对账",
+                "offline": f"{item['name']}离线，请检查电源或重试",
+                "fail": f"{item['name']}操作失败，已保留原状态",
+                "timeout": f"{item['name']}响应超时，已保留原状态",
             }[outcome]
             self.repo.record_event(key, item["id"], outcome, err_msg, None, source="manual")
 
@@ -289,17 +432,15 @@ class ControlLayerService:
             if isinstance(readonly_guard, dict) and any(item.get(gk) == gv for gk, gv in readonly_guard.items()):
                 rejected.append({"deviceId": dev_id, "error": f"互斥拦截：{item['name']} 当前模式下 {cap} 不可调"})
                 continue
+            prev_val = item.get(cap)
             self.device_layer.execute_simulated(item, cap, val, "ok")
             snapshot_state = {k: item[k] for k in caps if k in item}
             info = self._format_cap_change(item, cap, val)
             self.repo.record_event(key, item["id"], "ok", f"{item['name']} · {info}（{reason}）", snapshot_state, source=source)
+            self._push_undo(m, item, cap, prev_val, f"{item['name']} · {info}（{reason}）", source)
             if source in ("slot_engine", "fallback", "local_vlm", "home_harness"):
                 rm_hit = room_for_item(m["plan"], item)
-                if rm_hit:
-                    ttl_sec = float(m.get("override_ttl", 15))
-                    prev_exp = float(m["overrides"].get(rm_hit["id"], 0))
-                    m["overrides"][rm_hit["id"]] = max(prev_exp, time.time() + ttl_sec)
-                    m.get("due", {}).pop(rm_hit["id"], None)
+                self._record_human_intent_override(m, item, rm_hit, cap, val)
             applied.append({"deviceId": item["id"], "name": item["name"], "capability": cap, "value": val})
 
         if rejected and not applied:
@@ -347,6 +488,7 @@ class ControlLayerService:
                 "tag": r["tag"],
                 "zone": zone,
                 "sleep": bool(r.get("sleep", zone == "rest")),
+                "autonomy": r.get("autonomy") if r.get("autonomy") in ("occupancy", "vacancy", "manual") else "occupancy",
             })
 
         items = p.get("items")
@@ -427,7 +569,7 @@ class ControlLayerService:
                 if did in removed_ids:
                     dname = old_items[did]["name"]
                     raise Problem(
-                        f"引用完整性拦截：设备「{dname}」正被场景「{sdata.get('name', sid)}」引用，请先修改该场景或确认解绑删除。",
+                        f"「{dname}」正被场景「{sdata.get('name', sid)}」使用，移除会同时从场景解绑。",
                         409
                     )
 
@@ -505,23 +647,143 @@ class ControlLayerService:
             ])
         return buf.getvalue()
 
-    def import_items_batch(self, key: str, m: dict, body: dict, role: str) -> int:
-        """Atomic CSV or JSON batch item import with all-or-nothing validation rollback (F1)."""
+    def _pick_room_point(self, plan: dict, room: dict, existing_items: list[dict]) -> tuple[float, float]:
+        """Compute a clean non-overlapping coordinate inside a room polygon near its label anchor."""
+        poly = room.get("p") or plan.get("outline") or []
+        tx, ty = room.get("tag", [0.0, 0.0])
+        if not poly:
+            return round(float(tx), 2), round(float(ty), 2)
+        cx = sum(p[0] for p in poly) / len(poly)
+        cy = sum(p[1] for p in poly) / len(poly)
+        base_x, base_y = (float(tx), float(ty)) if point_in_poly(tx, ty, poly) else (cx, cy)
+        offsets = [
+            (0, 0), (26, 0), (-26, 0), (0, 26), (0, -26),
+            (32, 24), (-32, 24), (32, -24), (-32, -24), (52, 0), (-52, 0),
+        ]
+        for dx, dy in offsets:
+            cand_x, cand_y = base_x + dx, base_y + dy
+            if not point_in_poly(cand_x, cand_y, poly):
+                continue
+            if all(math.hypot(cand_x - o["x"], cand_y - o["y"]) >= 20 for o in existing_items):
+                return round(cand_x, 2), round(cand_y, 2)
+        return round(base_x, 2), round(base_y, 2)
+
+    def _resolve_room_by_hint(self, plan: dict, hint: str) -> dict | None:
+        h = (hint or "").strip()
+        if not h:
+            return None
+        for r in plan.get("rooms", []):
+            if r["id"] == h or r["name"] == h:
+                return r
+        for r in plan.get("rooms", []):
+            if h in r["name"] or r["name"] in h:
+                return r
+        return None
+
+    def add_device_to_room(self, key: str, m: dict, body: dict, role: str, on_after_change=None) -> dict:
+        """Quick-add a smart device or furniture item into a chosen room with auto placement."""
+        self.check_edit_permission(role)
+        types = self.device_layer.get_types()
+        itype = str(body.get("type", "")).strip()
+        if itype not in types:
+            raise Problem(f"未知的设备类型 '{itype}'。")
+        tspec = types[itype]
+        room = self._resolve_room_by_hint(m["plan"], str(body.get("room_id", body.get("room", ""))))
+        if not room:
+            rooms = m["plan"].get("rooms", [])
+            if not rooms:
+                raise Problem("当前户型尚未创建房间，请先添加房间。")
+            room = rooms[0]
+
+        raw_name = str(body.get("name", "")).strip() or f"{room['name']}{tspec['name']}"
+        if not good_name(raw_name):
+            raise Problem("请输入 1–70 字符的有效设备名称。")
+        raw_id = str(body.get("id", "")).strip() or f"{room['id']}-{itype}-{secrets.token_hex(2)}"
+        if not good_id(raw_id) or any(o["id"] == raw_id for o in m["plan"]["items"]):
+            raw_id = f"{itype}-{secrets.token_hex(4)}"
+
+        if "x" in body and "y" in body and is_num(body.get("x"), -15000, 15000) and is_num(body.get("y"), -15000, 15000):
+            x, y = round(float(body["x"]), 2), round(float(body["y"]), 2)
+            if not point_in_poly(x, y, m["plan"]["outline"]):
+                raise Problem("摆放位置超出当前户型范围。")
+            landed_rm = room_for_item(m["plan"], {"x": x, "y": y})
+            if landed_rm:
+                room = landed_rm
+        else:
+            x, y = self._pick_room_point(m["plan"], room, m["plan"]["items"])
+        obj = {
+            "id": raw_id,
+            "type": itype,
+            "name": raw_name,
+            "x": x,
+            "y": y,
+            "w": float(tspec.get("w", 40)),
+            "h": float(tspec.get("h", 40)),
+            "angle": 0,
+        }
+        self.device_layer.ensure_defaults(obj, tspec)
+        m["plan"]["items"].append(obj)
+        m["rev"] += 1
+        self.repo.record_event(key, obj["id"], "ok", f"已添加设备「{obj['name']}」至 {room['name']}", source="layout")
+        if on_after_change:
+            on_after_change(key, m)
+        self.repo.write_model(key, m)
+        return obj
+
+    def update_device(self, key: str, m: dict, device_id: str, body: dict, role: str, on_after_change=None) -> dict:
+        """Update device display name or reassign it to another room cleanly."""
+        self.check_edit_permission(role)
+        obj = self._find_item(m, device_id)
+        changed = []
+        if "name" in body:
+            new_name = str(body["name"]).strip()
+            if not good_name(new_name):
+                raise Problem("请输入 1–70 字符的有效设备名称。")
+            if new_name != obj["name"]:
+                obj["name"] = new_name
+                changed.append(f"重命名为「{new_name}」")
+        if "room_id" in body and body["room_id"]:
+            target_rm = self._resolve_room_by_hint(m["plan"], str(body["room_id"]))
+            if not target_rm:
+                raise Problem("找不到目标房间。")
+            cur_rm = room_for_item(m["plan"], obj)
+            if not cur_rm or cur_rm["id"] != target_rm["id"]:
+                nx, ny = self._pick_room_point(m["plan"], target_rm, [o for o in m["plan"]["items"] if o["id"] != device_id])
+                obj["x"], obj["y"] = nx, ny
+                if obj.get("mount") == "ceiling":
+                    obj.pop("mount", None)
+                changed.append(f"移至 {target_rm['name']}")
+        if changed:
+            m["rev"] += 1
+            self.repo.record_event(key, obj["id"], "ok", f"{obj['name']} · {'，'.join(changed)}", source="layout")
+            if on_after_change:
+                on_after_change(key, m)
+            self.repo.write_model(key, m)
+        return obj
+
+    def import_items_batch(self, key: str, m: dict, body: dict, role: str, dry_run: bool = False) -> int | dict:
+        """Atomic CSV or JSON batch item import with smart room-name auto-placement & dry-run preview (F1)."""
         self.check_edit_permission(role)
         fmt = body.get("format", "csv")
         raw_text = body.get("content", "")
+        mode = body.get("mode", "merge")
+        if mode not in ("merge", "replace"):
+            mode = "merge"
         if not isinstance(raw_text, str) or not raw_text.strip():
             raise Problem("导入文件内容为空。")
 
         types = self.device_layer.get_types()
         outline = m["plan"]["outline"]
+        existing_by_id = {o["id"]: o for o in m["plan"]["items"]}
         rows_to_apply: list[dict] = []
+        preview_rows: list[dict] = []
+        placed_pool = list(m["plan"]["items"]) if mode == "merge" else []
 
         if fmt == "csv":
             reader = csv.DictReader(io.StringIO(raw_text.strip()))
-            required = {"id", "name", "type", "x", "y"}
-            if not reader.fieldnames or not required.issubset(set(reader.fieldnames)):
-                raise Problem("CSV 表头缺失必填列，需包含：id, name, type, x, y。")
+            fields = set(reader.fieldnames or [])
+            if not {"id", "name", "type"}.issubset(fields) or (not {"x", "y"}.issubset(fields) and "room" not in fields):
+                raise Problem("CSV 表头需包含 id, name, type，以及 (x, y) 坐标或 room 房间列。")
             raw_list = list(reader)
         else:
             try:
@@ -541,58 +803,256 @@ class ControlLayerService:
             iid = str(row.get("id", "")).strip()
             iname = str(row.get("name", "")).strip()
             itype = str(row.get("type", "")).strip()
+            room_hint = str(row.get("room", "")).strip()
+            row_err = None
+
             if not good_id(iid) or iid in seen:
-                raise Problem(f"{prefix}物品编号 '{iid}' 非法或重复。")
-            seen.add(iid)
-            if not good_name(iname):
-                raise Problem(f"{prefix}物品名称无效。")
-            if itype not in (*types.keys(), "scanned"):
-                raise Problem(f"{prefix}未知的设备/家具类型 '{itype}'。")
-            try:
-                x = float(row["x"])
-                y = float(row["y"])
+                row_err = f"物品编号 '{iid}' 非法或重复。"
+            else:
+                seen.add(iid)
+            if not row_err and not good_name(iname):
+                row_err = "物品名称无效。"
+            if not row_err and itype not in (*types.keys(), "scanned"):
+                row_err = f"未知的设备/家具类型 '{itype}'。"
+
+            x = y = w = h = ang = 0.0
+            resolved_room_name = ""
+            if not row_err:
                 tspec = types.get(itype, {})
-                w = float(row["w"]) if str(row.get("w", "")).strip() else float(tspec.get("w", 40))
-                h = float(row["h"]) if str(row.get("h", "")).strip() else float(tspec.get("h", 40))
-                ang = float(row["angle"]) if str(row.get("angle", "")).strip() else 0.0
-            except (KeyError, ValueError, TypeError):
-                raise Problem(f"{prefix}坐标或尺寸数值格式错误。")
+                x_raw = str(row.get("x", "")).strip()
+                y_raw = str(row.get("y", "")).strip()
+                try:
+                    w = float(row["w"]) if str(row.get("w", "")).strip() else float(tspec.get("w", 40))
+                    h = float(row["h"]) if str(row.get("h", "")).strip() else float(tspec.get("h", 40))
+                    ang = float(row["angle"]) if str(row.get("angle", "")).strip() else 0.0
+                    if x_raw != "" and y_raw != "":
+                        x = float(x_raw)
+                        y = float(y_raw)
+                    elif room_hint:
+                        rm_hit = self._resolve_room_by_hint(m["plan"], room_hint)
+                        if not rm_hit:
+                            row_err = f"未找到名称为 '{room_hint}' 的房间。"
+                        else:
+                            x, y = self._pick_room_point(m["plan"], rm_hit, placed_pool)
+                            resolved_room_name = rm_hit["name"]
+                    else:
+                        row_err = "缺少坐标 (x, y) 且未提供所属房间 (room)。"
+                except (KeyError, ValueError, TypeError):
+                    row_err = "坐标或尺寸数值格式错误。"
 
-            if not point_in_poly(x, y, outline):
-                raise Problem(f"{prefix}坐标 ({x}, {y}) 越出当前户型外边界。")
+            if not row_err and not point_in_poly(x, y, outline):
+                row_err = f"坐标 ({x}, {y}) 越出当前户型外边界。"
 
-            obj = {"id": iid, "name": iname, "type": itype, "x": x, "y": y, "w": w, "h": h, "angle": ang}
-            if itype in types:
-                self.device_layer.ensure_defaults(obj, types[itype])
-                caps = types[itype].get("caps", {})
-                if str(row.get("power", "")).strip().lower() in ("true", "1", "false", "0") and "power" in caps:
-                    obj["power"] = str(row["power"]).strip().lower() in ("true", "1")
-                for num_k in ("level", "target", "position"):
-                    if num_k in caps and str(row.get(num_k, "")).strip() != "":
-                        try:
-                            nv = float(row[num_k])
-                            nv = int(nv) if nv.is_integer() else nv
-                        except ValueError:
-                            raise Problem(f"{prefix}字段 {num_k} 不是有效数字。")
-                        if not self.device_layer.valid_cap_value(caps[num_k], nv):
-                            raise Problem(f"{prefix}字段 {num_k}={nv} 超出允许值域 {caps[num_k]}。")
-                        obj[num_k] = nv
-                if "mode" in caps and str(row.get("mode", "")).strip():
-                    mv = str(row["mode"]).strip()
-                    if not self.device_layer.valid_cap_value(caps["mode"], mv):
-                        raise Problem(f"{prefix}不支持的运行模式 '{mv}'。")
-                    obj["mode"] = mv
+            obj = None
+            if not row_err:
+                obj = {"id": iid, "name": iname, "type": itype, "x": x, "y": y, "w": w, "h": h, "angle": ang}
+                if not resolved_room_name:
+                    rm_auto = room_for_item(m["plan"], obj)
+                    resolved_room_name = rm_auto["name"] if rm_auto else "公共区"
+                if itype in types:
+                    self.device_layer.ensure_defaults(obj, types[itype])
+                    caps = types[itype].get("caps", {})
+                    if str(row.get("power", "")).strip().lower() in ("true", "1", "false", "0") and "power" in caps:
+                        obj["power"] = str(row["power"]).strip().lower() in ("true", "1")
+                    for num_k in ("level", "target", "position"):
+                        if num_k in caps and str(row.get(num_k, "")).strip() != "":
+                            try:
+                                nv = float(row[num_k])
+                                nv = int(nv) if nv.is_integer() else nv
+                            except ValueError:
+                                row_err = f"字段 {num_k} 不是有效数字。"
+                                break
+                            if not self.device_layer.valid_cap_value(caps[num_k], nv):
+                                row_err = f"字段 {num_k}={nv} 超出允许值域 {caps[num_k]}。"
+                                break
+                            obj[num_k] = nv
+                    if not row_err and "mode" in caps and str(row.get("mode", "")).strip():
+                        mv = str(row["mode"]).strip()
+                        if not self.device_layer.valid_cap_value(caps["mode"], mv):
+                            row_err = f"不支持的运行模式 '{mv}'。"
+                        else:
+                            obj["mode"] = mv
+
+            if row_err:
+                if not dry_run:
+                    raise Problem(f"{prefix}{row_err}")
+                preview_rows.append({
+                    "line": idx, "id": iid or "-", "name": iname or "-", "type": itype or "-",
+                    "room": room_hint or "-", "action": "error", "ok": False, "error": row_err,
+                })
+                continue
+
+            action_kind = "update" if iid in existing_by_id else "new"
             rows_to_apply.append(obj)
+            placed_pool.append(obj)
+            preview_rows.append({
+                "line": idx, "id": iid, "name": iname, "type": itype,
+                "type_label": types.get(itype, {}).get("name", itype),
+                "room": resolved_room_name, "action": action_kind, "ok": True, "error": None,
+            })
 
-        # Merge / upsert validated batch atomically
-        by_id = {o["id"]: o for o in m["plan"]["items"]}
-        for new_obj in rows_to_apply:
-            by_id[new_obj["id"]] = new_obj
-        m["plan"]["items"] = list(by_id.values())
+        if dry_run:
+            valid_c = sum(1 for r in preview_rows if r["ok"])
+            invalid_c = len(preview_rows) - valid_c
+            return {
+                "total": len(preview_rows),
+                "valid": valid_c,
+                "invalid": invalid_c,
+                "new_count": sum(1 for r in preview_rows if r["action"] == "new"),
+                "update_count": sum(1 for r in preview_rows if r["action"] == "update"),
+                "rows": preview_rows,
+            }
+
+        if mode == "replace":
+            m["plan"]["items"] = list(rows_to_apply)
+        else:
+            by_id = {o["id"]: o for o in m["plan"]["items"]}
+            for new_obj in rows_to_apply:
+                by_id[new_obj["id"]] = new_obj
+            m["plan"]["items"] = list(by_id.values())
         m["rev"] += 1
         self.repo.record_event(key, None, "ok", f"批量原子导入成功：共更新/新增 {len(rows_to_apply)} 件家居资产", source="import")
         self.repo.write_model(key, m)
         return len(rows_to_apply)
+
+    @staticmethod
+    def _record_human_intent_override(m: dict, item: dict, room: dict | None, cap: str, val: object,
+                                      actor_mb: dict | None = None) -> None:
+        """Zero-Fallback Manual-First arbitration: every manual command enters MANUAL until explicitly released,
+        superseded by a scoped scene transition, or taken over by a fresh authorized automation edge.
+        Never uses implicit TTL expiration or silent vacancy fallback."""
+        dev_ovs = m.setdefault("device_overrides", {})
+        rid = room["id"] if room else ("living" if item.get("mount") == "ceiling" else "")
+        prev = dev_ovs.get(item["id"], {})
+        if prev.get("kind") == "pinned":
+            return  # Preserve explicit elevated lock
+
+        now = time.time()
+
+        # Cancel any pending vacancy / grace-dim timer in this room on manual lighting interaction
+        if item["type"] in ("lamp", "switch") and rid:
+            due_entry = m.get("due", {}).pop(rid, None)
+            if isinstance(due_entry, dict) and due_entry.get("saved_levels"):
+                for lp_id, sv_lvl in due_entry["saved_levels"].items():
+                    if lp_id != item["id"] or cap == "power":
+                        lp_obj = next((x for x in m["plan"]["items"] if x["id"] == lp_id), None)
+                        if lp_obj and "level" in lp_obj:
+                            lp_obj["level"] = sv_lvl
+
+        dev_ovs[item["id"]] = {
+            "kind": "manual",
+            "room_id": rid,
+            "cap": cap,
+            "label": "手动优先控制",
+            "short": "手动",
+            "ts": now,
+        }
+        if actor_mb:
+            dev_ovs[item["id"]]["actor_id"] = actor_mb["id"]
+            dev_ovs[item["id"]]["actor_name"] = actor_mb["name"]
+
+    # --------------------------------------------------------------------------
+    # Guest Pass & One-Time Review-and-Grant Requests
+    # --------------------------------------------------------------------------
+    def create_guest_pass(self, key: str, m: dict, body: dict, role: str) -> dict:
+        self.check_edit_permission(role)
+        preset = str(body.get("preset", "party"))
+        if preset not in ("party", "stay", "service"):
+            preset = "party"
+        rooms = m["plan"].get("rooms", [])
+        if preset == "stay":
+            default_rooms = [r["id"] for r in rooms if r.get("zone") in ("public", "guest")]
+            default_hours, default_label, temp_bounds, allow_voice = 48, "亲友留宿", [22, 27], True
+        elif preset == "service":
+            default_rooms = [r["id"] for r in rooms if r.get("zone") == "public"]
+            default_hours, default_label, temp_bounds, allow_voice = 2, "家政服务", [24, 27], False
+        else:
+            default_rooms = [r["id"] for r in rooms if r.get("zone") == "public"]
+            default_hours, default_label, temp_bounds, allow_voice = 4, "朋友聚会", [23, 27], True
+
+        allowed_rooms = body.get("allowed_rooms")
+        if not isinstance(allowed_rooms, list) or not allowed_rooms:
+            allowed_rooms = default_rooms
+        valid_rids = {r["id"] for r in rooms}
+        allowed_rooms = [rid for rid in allowed_rooms if rid in valid_rids] or default_rooms
+
+        hours = max(1, min(168, int(body.get("hours", default_hours))))
+        pin = str(body.get("pin", "")).strip()
+        if not (pin.isdigit() and len(pin) == 4 and pin not in ("2468", "1357", "0000")):
+            while True:
+                cand = f"{secrets.randbelow(9000) + 1000}"
+                if cand not in ("2468", "1357", "0000"):
+                    pin = cand
+                    break
+
+        now = time.time()
+        gp = {
+            "pass_id": "gp_" + secrets.token_hex(3),
+            "preset": preset,
+            "label": str(body.get("label", default_label)).strip() or default_label,
+            "pin": pin,
+            "allowed_rooms": allowed_rooms,
+            "temp_bounds": temp_bounds,
+            "allow_voice": allow_voice,
+            "allow_camera": False,
+            "wifi_note": str(body.get("wifi_note", "Home_5G")).strip()[:40],
+            "linked_scene_id": body.get("linked_scene_id") or None,
+            "created_at": now,
+            "expires_at": now + hours * 3600,
+            "active": True,
+        }
+        m["guest_pass"] = gp
+        m["guest_requests"] = []
+        self.repo.record_event(key, None, "ok", f"已生成访客通行证「{gp['label']}」（有效期 {hours} 小时）", source="guest")
+        self.repo.write_model(key, m)
+        return gp
+
+    def revoke_guest_pass(self, key: str, m: dict, role: str) -> str | None:
+        self.check_edit_permission(role)
+        old = m.get("guest_pass")
+        linked = old.get("linked_scene_id") if isinstance(old, dict) else None
+        m["guest_pass"] = None
+        m["guest_requests"] = []
+        self.repo.record_event(key, None, "ok", "已结束访客接待并收回临时通行证", source="guest")
+        self.repo.write_model(key, m)
+        return linked
+
+    def submit_guest_request(self, key: str, m: dict, body: dict) -> dict:
+        summary = str(body.get("summary", "")).strip()[:80]
+        actions = body.get("actions", [])
+        if not summary or not isinstance(actions, list) or not actions:
+            raise Problem("请填写具体的临时申请内容。")
+        req = {
+            "req_id": "gr_" + secrets.token_hex(3),
+            "summary": summary,
+            "actions": actions[:6],
+            "status": "pending",
+            "created_at": time.time(),
+        }
+        reqs = m.setdefault("guest_requests", [])
+        reqs.insert(0, req)
+        m["guest_requests"] = reqs[:12]
+        self.repo.record_event(key, None, "ok", f"访客发起临时申请：{summary}", source="guest")
+        self.repo.write_model(key, m)
+        return req
+
+    def review_guest_request(self, key: str, m: dict, req_id: str, approve: bool, role: str) -> dict:
+        self.check_edit_permission(role)
+        reqs = m.get("guest_requests") or []
+        req = next((r for r in reqs if r.get("req_id") == req_id), None)
+        if not req:
+            raise Problem("找不到该访客申请。", 404)
+        if req.get("status") != "pending":
+            return req
+        if approve:
+            self.execute_action_batch(key, m, req.get("actions", []), role="admin", source="guest_grant", reason="主人审批单次放行")
+            req["status"] = "granted"
+            self.repo.record_event(key, None, "ok", f"已批准访客申请：{req['summary']}", source="guest")
+        else:
+            req["status"] = "denied"
+            self.repo.record_event(key, None, "ok", f"已婉拒访客申请：{req['summary']}", source="guest")
+        self.repo.write_model(key, m)
+        return req
 
     @staticmethod
     def _find_item(m: dict, device_id: object) -> dict:

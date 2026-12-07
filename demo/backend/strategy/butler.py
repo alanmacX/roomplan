@@ -168,7 +168,7 @@ class IntentSlotEngine:
 
     def parse(self, text: str, plan: dict, climate: dict, session: dict,
               active_room: str | None = None, allow_fuzzy: bool = False,
-              device_types: dict | None = None) -> dict | None:
+              device_types: dict | None = None, current_mode: str = "normal") -> dict | None:
         raw_t = text.strip()
         if not raw_t:
             return None
@@ -219,15 +219,15 @@ class IntentSlotEngine:
         # 3. Handle Multi-Clause Compound Sentences ("打开客厅灯，顺便把空调调到25度")
         clauses = self._split_compound_clauses(raw_t)
         if len(clauses) > 1:
-            return self._execute_compound_clauses(clauses, plan, climate, session, active_room, types_map)
+            return self._execute_compound_clauses(clauses, plan, climate, session, active_room, types_map, current_mode)
 
-        return self._parse_single_clause(raw_t, plan, climate, session, active_room, types_map)
+        return self._parse_single_clause(raw_t, plan, climate, session, active_room, types_map, current_mode)
 
     # --------------------------------------------------------------------------
     # Core Single-Clause NLU
     # --------------------------------------------------------------------------
     def _parse_single_clause(self, raw_t: str, plan: dict, climate: dict, session: dict,
-                             active_room: str | None, types_map: dict) -> dict | None:
+                             active_room: str | None, types_map: dict, current_mode: str = "normal") -> dict | None:
         now = time.time()
         t_norm = normalize_chinese_numbers(raw_t)
         hassil_hit = match_hassil_templates(t_norm)
@@ -243,7 +243,7 @@ class IntentSlotEngine:
                     {"label": "家里现在多少度", "text": "家里现在多少度"},
                     {"label": "哪些灯还开着", "text": "哪些灯还开着"},
                 ],
-                "reply": "我在。你可以让我开关各房间的灯光、空调与窗帘，询问温湿度和设备状态，或者下达多步指令。",
+                "reply": "我在，想调哪间的灯、空调或窗帘？",
                 "explanation": "语音助手能力引导。",
             }
 
@@ -262,7 +262,25 @@ class IntentSlotEngine:
         explicit_rooms = [r for r in all_mentioned_rooms if not r.get("restricted")]
 
         # C2. Auto / Manual Cooperative Control Balance Voice Intents
-        # ("恢复客厅自动控制", "解除客厅手动接管", "锁定客厅手动模式", "暂停书房自动感应")
+        # ("恢复客厅自动控制", "把主卧设为仅离场关灯", "保持常亮", "锁定客厅手动模式")
+        if re.search(r"仅离场|只关不开|手动开.*人走.*关|离场自动关", t):
+            target_r = explicit_rooms[0] if explicit_rooms else (
+                next((r for r in plan["rooms"] if r["id"] == active_room and not r.get("restricted")), None) if active_room else None
+            )
+            if not target_r:
+                opts = [{"label": r["name"], "text": f"把{r['name']}设为仅离场自动关"} for r in plan["rooms"] if not r.get("restricted")][:5]
+                return {
+                    "matched": True, "query_only": True, "actions": [], "cards": [], "options": opts,
+                    "reply": "请问要将哪个房间设为仅离场自动关灯？",
+                    "explanation": "设置仅离场关模式缺少目标房间，发起澄清追问。",
+                }
+            return {
+                "matched": True,
+                "override_op": ("vacancy", target_r["id"]),
+                "actions": [],
+                "reply": f"好的，{target_r['name']}已设为「仅离场自动关」：进入房间不会自动亮灯，离开无人后仍自动熄灯。",
+                "explanation": f"将{target_r['name']}自治策略切换为 vacancy（手动开·离场自动关）。",
+            }
         if re.search(r"(?:恢复|切回|开启|交还|改回).*自动|(?:解除|取消|退出).*手动", t):
             target_r = explicit_rooms[0] if explicit_rooms else (
                 next((r for r in plan["rooms"] if r["id"] == active_room and not r.get("restricted")), None) if active_room else None
@@ -273,10 +291,10 @@ class IntentSlotEngine:
                 "matched": True,
                 "override_op": ("release", rid_val),
                 "actions": [],
-                "reply": f"好的，{r_label}已恢复自动感知托管。",
-                "explanation": f"释放{r_label}手动接管租约，交还传感器自适应策略。",
+                "reply": f"好的，{r_label}已恢复自动。",
+                "explanation": f"释放{r_label}手动保持状态，交还传感器自适应策略。",
             }
-        if re.search(r"(?:固定|锁定|保持).*手动|(?:暂停|关闭|停用).*自动|不要自动", t):
+        if re.search(r"(?:固定|锁定|保持).*手动|(?:暂停|关闭|停用).*自动|不要自动|保持常亮|别自动关", t):
             target_r = explicit_rooms[0] if explicit_rooms else (
                 next((r for r in plan["rooms"] if r["id"] == active_room and not r.get("restricted")), None) if active_room else None
             )
@@ -455,7 +473,7 @@ class IntentSlotEngine:
 
         for target_it in candidates:
             rm_obj = room_for_item(plan, target_it)
-            if rm_obj and rm_obj.get("sleep") and any(w in t for w in ("开灯", "打开", "开启", "调亮", "最亮", "100")):
+            if current_mode == "sleep" and rm_obj and rm_obj.get("sleep") and any(w in t for w in ("开灯", "打开", "开启", "调亮", "最亮", "100")):
                 high_risk = True
             act_res = self._compile_device_actions(t, target_it, types_map, hassil_hit=hassil_hit)
             if act_res is None:
@@ -486,7 +504,7 @@ class IntentSlotEngine:
             spoken = "好的，" + spoken
 
         if high_risk and p_room:
-            spoken = f"{p_room['name']}当前处于睡眠免打扰状态，确认要继续操作{primary['name']}吗？"
+            spoken = f"{p_room['name']}正在休息，确认要操作{primary['name']}吗？"
 
         # Save multi-turn focus & topic-switch template
         if len(candidates) == 1:
@@ -1020,7 +1038,7 @@ class IntentSlotEngine:
         return parts if len(valid) >= 2 else [raw_t]
 
     def _execute_compound_clauses(self, clauses: list[str], plan: dict, climate: dict,
-                                  session: dict, active_room: str | None, types_map: dict) -> dict | None:
+                                  session: dict, active_room: str | None, types_map: dict, current_mode: str = "normal") -> dict | None:
         combined_actions: list[dict] = []
         replies: list[str] = []
         carry_rooms: list[dict] = []
@@ -1039,7 +1057,7 @@ class IntentSlotEngine:
                             break
                 cl = chosen["name"] + cl
 
-            sub = self._parse_single_clause(cl, plan, climate, session, active_room, types_map)
+            sub = self._parse_single_clause(cl, plan, climate, session, active_room, types_map, current_mode)
             if sub and sub.get("actions"):
                 combined_actions.extend(sub["actions"])
                 r_txt = sub.get("reply", "").removeprefix("好的，").rstrip("。")
@@ -1278,6 +1296,12 @@ class IntentSlotEngine:
 
     @staticmethod
     def _match_scene_intent(t: str) -> dict | None:
+        if any(w in t for w in ("快到家", "快回来了", "马上到家", "准备回家", "快到楼下")):
+            return {
+                "matched": True, "scene": "arriving", "actions": [],
+                "reply": "好的，已开启快到家，提前为你调好空调温度。",
+                "explanation": "触发「快到家」：解除警戒并提前调温。",
+            }
         if any(w in t for w in ("回家模式", "我回来了", "到家了", "刚到家", "开启回家")):
             return {
                 "matched": True, "scene": "home", "actions": [],
@@ -1612,6 +1636,120 @@ class HomeHubButlerRouter:
                 "explanation": den["explanation"],
             }
 
+        # 0. Explainable Event Log Cause Query ("刚刚客厅灯怎么灭了？", "谁动了空调？", "巡检一下有没有忘关")
+        if role != "guest" and re.search(r"(?:怎么|为什么|啥时候|谁).*(?:关|开|灭|亮|变|动)|最近发生了什么|操作记录|事件日志", text):
+            evs = self.control.repo.query_events(key, limit=25)
+            rooms_q = self.slot_engine._extract_rooms(text, vis_plan, include_restricted=False)
+            r_ids = {r["id"] for r in rooms_q}
+            by_id_map = {it["id"]: it for it in vis_plan.get("items", [])}
+            def _matches_room_q(dev_id: str | None, msg: str) -> bool:
+                if not r_ids:
+                    return True
+                if dev_id and dev_id in by_id_map:
+                    rm_hit = room_for_item(vis_plan, by_id_map[dev_id])
+                    if rm_hit and rm_hit["id"] in r_ids:
+                        return True
+                return any(r["name"] in msg for r in rooms_q)
+
+            matched_evs = [
+                e for e in evs
+                if _matches_room_q(e.get("device"), e["message"])
+                and (not any(w in text for w in ("灯", "空调", "窗帘")) or any(w in e["message"] for w in ("灯", "空调", "窗帘") if w in text))
+            ]
+            top_evs = (matched_evs or evs)[:3]
+            elapsed_ms = round((time.perf_counter() - t0) * 1000, 1)
+            if not top_evs:
+                return {"tier_used": "slot_engine", "latency_ms": elapsed_ms, "requires_confirm": False, "applied": [], "cards": [], "reply": "最近还没有相关的设备变动记录。", "explanation": "查询事件日志为空。"}
+            lines = "；".join(f"{e['time']} {e['message']}" for e in top_evs)
+            latest_undo = next((u for u in (m.get("undo_stack") or []) if _matches_room_q(u.get("device_id"), u.get("summary", ""))), None)
+            return {
+                "tier_used": "slot_engine", "latency_ms": elapsed_ms, "requires_confirm": False,
+                "applied": [], "cards": [],
+                "undo_entry": latest_undo,
+                "reply": f"最近的变动记录：{lines}。",
+                "explanation": "检索家庭事件日志并定位最近状态变化原因。",
+            }
+
+        if role != "guest" and re.search(r"巡检|检查.*忘关|有没有忘关|耗电|浪费", text):
+            alert = self.strategy.run_home_inspection(key, m, force=True)
+            elapsed_ms = round((time.perf_counter() - t0) * 1000, 1)
+            if not alert:
+                return {"tier_used": "slot_engine", "latency_ms": elapsed_ms, "requires_confirm": False, "applied": [], "cards": [], "reply": "刚巡检了一遍，全屋没有无人空转的空调或异常长亮设备。", "explanation": "全屋巡检正常。"}
+            return {
+                "tier_used": "slot_engine", "latency_ms": elapsed_ms, "requires_confirm": False,
+                "applied": [], "cards": [],
+                "inspection_alert": alert,
+                "reply": f"巡检发现：{alert['summary']}。需要帮你一键关闭吗？",
+                "explanation": f"全屋巡检发现异常：{alert['summary']}。",
+            }
+
+        # 0b. Dynamic Custom Scene Match (10ms local hit for user-saved scenes & "退出<场景名>")
+        scenes_map = self.control.repo.read_scenes(key)
+        for sid, sc in scenes_map.items():
+            if sc.get("builtin"):
+                continue
+            sname = str(sc.get("name", "")).strip()
+            if not sname or sname not in text:
+                continue
+            elapsed_ms = round((time.perf_counter() - t0) * 1000, 1)
+            if any(w in text for w in ("退出", "结束", "关闭", "取消")) and sid in (m.get("active_activities") or {}):
+                ex = self.strategy.exit_activity(key, m, sid, role=role)
+                return {
+                    "tier_used": "slot_engine", "latency_ms": elapsed_ms, "requires_confirm": False,
+                    "applied": [], "cards": [], "reply": ex["explanation"], "explanation": ex["explanation"],
+                }
+            tr = self.strategy.trigger_scene(key, m, sid, role=role, active_room=active_room)
+            return {
+                "tier_used": "slot_engine", "latency_ms": elapsed_ms, "requires_confirm": False,
+                "applied": [{"name": f"场景：{sname}", "capability": "scene", "value": sid}],
+                "cards": [], "reply": tr["explanation"], "explanation": tr["explanation"],
+            }
+
+        # 0c. Multi-Member Life Event & Personal Preference Intent Match ("奶奶睡了", "我要睡了", "按我的偏好调一下")
+        if role != "guest" and not any(q in text for q in ("吗", "？", "?", "没", "哪")):
+            members_list = m.get("members") or []
+            active_mid = body.get("active_member_id") or m.get("active_member_id")
+            active_mb = next((mb for mb in members_list if mb["id"] == active_mid), members_list[0] if members_list else None)
+            matched_mb = next((mb for mb in members_list if mb.get("name") and mb["name"] in text), None)
+            if not matched_mb and ("我" in text or len(members_list) == 1):
+                matched_mb = active_mb
+            if matched_mb:
+                if any(w in text for w in ("偏好", "个人习惯", "按我习惯", "我习惯的")):
+                    app_res = self.strategy.apply_member_comfort(key, m, matched_mb["id"], room_id=active_room, role=role)
+                    elapsed_ms = round((time.perf_counter() - t0) * 1000, 1)
+                    return {
+                        "tier_used": "slot_engine",
+                        "latency_ms": elapsed_ms,
+                        "requires_confirm": False,
+                        "applied": [{"name": f"{matched_mb['name']}偏好", "capability": "member_comfort", "value": app_res["room_id"]}],
+                        "cards": [],
+                        "reply": app_res["explanation"],
+                        "explanation": app_res["explanation"],
+                    }
+                ev_kind = None
+                if any(w in text for w in ("睡了", "睡觉", "去睡", "入睡", "晚安", "休息")):
+                    ev_kind = "sleep"
+                elif any(w in text for w in ("起床", "醒了", "早安", "早上好")):
+                    ev_kind = "wake"
+                elif any(w in text for w in ("快到家", "快回来", "马上到家", "快到楼下")):
+                    ev_kind = "arriving"
+                elif any(w in text for w in ("回来了", "到家了", "刚到家", "晚归")):
+                    ev_kind = "arrive"
+                elif any(w in text for w in ("出门", "离家", "上班", "上学", "走了", "出去了", "散步", "买菜")):
+                    ev_kind = "leave"
+                if ev_kind:
+                    ev_res = self.strategy.member_event(key, m, matched_mb["id"], ev_kind, role=role)
+                    elapsed_ms = round((time.perf_counter() - t0) * 1000, 1)
+                    return {
+                        "tier_used": "slot_engine",
+                        "latency_ms": elapsed_ms,
+                        "requires_confirm": False,
+                        "applied": [{"name": f"{matched_mb['name']} · {ev_kind}", "capability": "member_event", "value": ev_kind}],
+                        "cards": [],
+                        "reply": ev_res["explanation"],
+                        "explanation": ev_res["explanation"],
+                    }
+
         # Path 1: Bounded Multi-Step Smart Home Agent Harness (`HomeAgentHarness`)
         has_pending = bool(session.get("pending_intent")) and (time.time() - session["pending_intent"].get("ts", 0) < 120.0)
         is_cancel = any(text == w or text.startswith(w) for w in CANCEL_WORDS)
@@ -1634,6 +1772,7 @@ class HomeHubButlerRouter:
                     session["focus_ts"] = time.time()
                 m["last_explanation"] = h_res["explanation"]
                 self.control.repo.write_model(key, m)
+                suggest = self._build_suggest_scene(text, h_res["actions_applied"], m["plan"]) if role != "guest" else None
                 return {
                     "tier_used": "home_harness",
                     "latency_ms": elapsed_ms,
@@ -1641,6 +1780,7 @@ class HomeHubButlerRouter:
                     "applied": h_res["actions_applied"],
                     "cards": cards,
                     "trace": h_res["trace"],
+                    "suggest_scene": suggest,
                     "focus": {"room_id": session.get("room_id"), "device_id": session.get("device_id")},
                     "reply": h_res["reply"],
                     "explanation": h_res["explanation"],
@@ -1657,6 +1797,7 @@ class HomeHubButlerRouter:
                 active_room=active_room,
                 allow_fuzzy=(not vlm_configured or router_mode == "force_offline"),
                 device_types=types_map,
+                current_mode=m.get("mode", "normal"),
             )
             if parsed and router_mode == "force_offline":
                 tier_used = "fallback"
@@ -1666,7 +1807,8 @@ class HomeHubButlerRouter:
                 tier_used = "fallback"
                 parsed = self.slot_engine.parse(
                     text, vis_plan, m["climate"], session,
-                    active_room=active_room, allow_fuzzy=True, device_types=types_map
+                    active_room=active_room, allow_fuzzy=True, device_types=types_map,
+                    current_mode=m.get("mode", "normal"),
                 )
             elif has_visual or vlm_configured:
                 tier_used = "local_vlm"
@@ -1709,7 +1851,12 @@ class HomeHubButlerRouter:
 
         if parsed.get("override_op"):
             op_kind, rid_val = parsed["override_op"]
-            env_body = {"release_override": rid_val} if op_kind == "release" else {"hold_override": rid_val}
+            if op_kind == "release":
+                env_body = {"release_override": rid_val, "set_room_autonomy": {"room": rid_val, "autonomy": "occupancy"}} if rid_val != "__all__" else {"release_override": "__all__"}
+            elif op_kind == "vacancy":
+                env_body = {"set_room_autonomy": {"room": rid_val, "autonomy": "vacancy"}}
+            else:
+                env_body = {"hold_override": rid_val}
             self.strategy.update_environment(key, m, env_body)
             return {
                 "tier_used": tier_used,
@@ -1768,14 +1915,44 @@ class HomeHubButlerRouter:
 
         m["last_explanation"] = explanation
         self.control.repo.write_model(key, m)
+        suggest = self._build_suggest_scene(text, applied, m["plan"]) if role != "guest" else None
         return {
             "tier_used": tier_used,
             "latency_ms": elapsed_ms,
             "requires_confirm": False,
             "applied": applied,
             "cards": cards,
+            "suggest_scene": suggest,
             "camera_summary": parsed.get("camera_summary"),
             "focus": {"room_id": session.get("room_id"), "device_id": session.get("device_id")},
             "reply": reply_text,
             "explanation": explanation,
         }
+
+    @staticmethod
+    def _build_suggest_scene(text: str, applied: list[dict], plan: dict) -> dict | None:
+        """Suggest saving a multi-device combination as a reusable local scene (never for 1-device or diagnostic queries)."""
+        if not applied or any(w in text for w in ("最冷", "最热", "最亮", "最暗", "最潮", "哪些", "检查")):
+            return None
+        distinct_ids = []
+        for a in applied:
+            did = a.get("deviceId")
+            if did and did not in distinct_ids:
+                distinct_ids.append(did)
+        if len(distinct_ids) < 2:
+            return None
+        name_hints = (
+            ("看球", "看球"), ("看电影", "观影"), ("观影", "观影"), ("电影", "观影"),
+            ("看书", "阅读"), ("阅读", "阅读"), ("打牌", "会客"), ("来客", "会客"),
+            ("聚会", "聚会"), ("吃饭", "用餐"), ("午休", "午休"), ("工作", "专注办公"),
+        )
+        picked_name = next((lbl for kw, lbl in name_hints if kw in text), None)
+        if not picked_name:
+            by_id = {it["id"]: it for it in plan.get("items", [])}
+            first_rm = room_for_item(plan, by_id[distinct_ids[0]]) if distinct_ids[0] in by_id else None
+            picked_name = f"{first_rm['name']}常用组合" if first_rm else "常用设备组合"
+        clean_actions = [
+            {"deviceId": a["deviceId"], "capability": a["capability"], "value": a["value"], "delay_sec": 0}
+            for a in applied if a.get("deviceId") and a.get("capability")
+        ]
+        return {"name": picked_name, "kind": "activity", "scope": "rooms", "actions": clean_actions}

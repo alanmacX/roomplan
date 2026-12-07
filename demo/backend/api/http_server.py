@@ -53,6 +53,34 @@ class SmartHomeApp:
         }
         self.sessions: dict[str, dict] = {}
         self.session_lock = threading.Lock()
+        self.pairing_codes: dict[str, dict] = {
+            "62198340": {
+                "setup_code": "6219-8340",
+                "code": "dehumidifier",
+                "name": "新风除湿机",
+                "category": "climate",
+                "capabilities": [
+                    {"key": "power", "label": "电源", "kind": "bool", "default": False},
+                    {"key": "mode", "label": "运行模式", "kind": "enum", "options": ["自动", "除湿", "干衣", "静音"]},
+                    {"key": "target_rh", "label": "目标湿度", "kind": "range", "min": 35, "max": 75, "unit": "%", "default": 50},
+                ],
+                "ts": time.time(),
+            },
+            "59103348": {
+                "setup_code": "5910-3348",
+                "code": "camera",
+                "name": "智能室内摄像头",
+                "category": "security",
+                "capabilities": [
+                    {"key": "power", "label": "镜头开关", "kind": "bool", "default": True},
+                    {"key": "mode", "label": "看护模式", "kind": "enum", "options": ["实时看护", "移动侦测", "隐私遮蔽"]},
+                    {"key": "pan", "label": "云台水平角", "kind": "range", "min": -60, "max": 60, "unit": "°", "default": 0},
+                    {"key": "night_vision", "label": "红外夜视", "kind": "enum", "options": ["自动", "开启", "关闭"]},
+                ],
+                "ts": time.time(),
+            },
+        }
+        self.latest_pairing_code: str = "62198340"
 
 
 class SmartHomeHTTPHandler(BaseHTTPRequestHandler):
@@ -128,6 +156,59 @@ class SmartHomeHTTPHandler(BaseHTTPRequestHandler):
 
             tok, role = self.current_session()
 
+            if path == "/api/pairing/devices" and method == "POST":
+                body = self.read_json_body()
+                name = str(body.get("name", "")).strip()
+                dev_code = str(body.get("code", "")).strip() or f"dev_{secrets.token_hex(2)}"
+                if not name:
+                    raise Problem("请填写设备名称。")
+                raw_digits = f"{secrets.randbelow(9000) + 1000}{secrets.randbelow(9000) + 1000}"
+                setup_code = f"{raw_digits[:4]}-{raw_digits[4:]}"
+                entry = {
+                    "setup_code": setup_code,
+                    "code": dev_code,
+                    "name": name,
+                    "category": str(body.get("category", "appliance")),
+                    "w": body.get("w", 44),
+                    "h": body.get("h", 38),
+                    "capabilities": body.get("capabilities") or None,
+                    "cap": body.get("cap"),
+                    "ts": time.time(),
+                }
+                with app.session_lock:
+                    app.pairing_codes[raw_digits] = entry
+                    app.latest_pairing_code = raw_digits
+                return self.send_json(entry)
+
+            if path == "/api/pairing/qr" and method == "GET":
+                code_q = (query.get("code", ["6219-8340"])[0]).strip()
+                host = self.headers.get("Host") or "127.0.0.1:8768"
+                payload = f"http://{host}/?pair={code_q}"
+                import qrcode
+                qr = qrcode.QRCode(version=None, error_correction=qrcode.constants.ERROR_CORRECT_M, box_size=8, border=2)
+                qr.add_data(payload)
+                qr.make(fit=True)
+                matrix = qr.get_matrix()
+                n = len(matrix)
+                rects = "".join(
+                    f'<rect x="{x}" y="{y}" width="1" height="1" rx="0.2" fill="#1a242d"/>'
+                    for y, row in enumerate(matrix) for x, cell in enumerate(row) if cell
+                )
+                svg = f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {n} {n}" shape-rendering="geometricPrecision"><rect width="{n}" height="{n}" fill="#ffffff"/>{rects}</svg>'
+                return self.send_text(svg, content_type="image/svg+xml; charset=utf-8")
+
+            if path == "/api/pairing/lookup" and method == "GET":
+                code_q = (query.get("code", [""])[0]).strip()
+                digits = re.sub(r"[^0-9]", "", code_q)
+                with app.session_lock:
+                    if query.get("latest", ["0"])[0] in ("1", "true") and app.latest_pairing_code:
+                        hit = app.pairing_codes.get(app.latest_pairing_code)
+                    else:
+                        hit = app.pairing_codes.get(digits)
+                if not hit:
+                    raise Problem("未找到该配对码对应的设备，请先在设备配对页生成配对码。", 404)
+                return self.send_json(hit)
+
             if path == "/api/status" and method == "GET":
                 return self.send_json({
                     "service": "smart-home-demo",
@@ -145,7 +226,16 @@ class SmartHomeHTTPHandler(BaseHTTPRequestHandler):
                         matched_role = r_name
                         break
                 if not matched_role:
-                    raise Problem("口令不正确（管理员: 2468 ｜ 长辈成员: 1357 ｜ 临时访客: 0000）。", 401)
+                    now_ts = time.time()
+                    with app.repo.lock:
+                        for pkey in app.repo.list_plan_keys():
+                            gp = app.repo.read_model(pkey).get("guest_pass")
+                            if isinstance(gp, dict) and gp.get("active") and float(gp.get("expires_at", 0)) > now_ts:
+                                if hmac.compare_digest(provided, str(gp.get("pin", ""))):
+                                    matched_role = "guest"
+                                    break
+                if not matched_role:
+                    raise Problem("口令不正确（家庭成员: 2468 ｜ 访客模式: 0000）。", 401)
                 new_tok = secrets.token_urlsafe(24)
                 with app.session_lock:
                     now = time.time()
@@ -189,7 +279,7 @@ class SmartHomeHTTPHandler(BaseHTTPRequestHandler):
             if method == "POST" and action and re.fullmatch(r"devices/[A-Za-z0-9_-]{1,80}/command", action):
                 app.device_layer.simulate_latency(str(body.get("outcome", "ok")))
 
-            # CSV export endpoint returns downloadable text or JSON wrapper
+            # CSV / JSON export endpoint
             if action == "export" and method == "GET":
                 fmt = (query.get("format", ["csv"])[0]).lower()
                 if fmt == "csv":
@@ -197,6 +287,9 @@ class SmartHomeHTTPHandler(BaseHTTPRequestHandler):
                     return self.send_text(csv_text, filename=f"{key}-assets.csv")
                 with app.repo.lock:
                     snap = app.control_layer.project_snapshot(key, role)
+                    if query.get("download", ["0"])[0] in ("1", "true"):
+                        raw_json = json.dumps({"items": snap["plan"]["items"]}, ensure_ascii=False, indent=2)
+                        return self.send_text(raw_json, "application/json; charset=utf-8", filename=f"{key}-assets.json")
                     return self.send_json(snap["plan"])
 
             with app.repo.lock, app.repo.db:
@@ -229,13 +322,28 @@ class SmartHomeHTTPHandler(BaseHTTPRequestHandler):
             item = ctrl.mount_ceiling_lamp(key, m, body, role, on_after_change=strat.evaluate_ambient_and_occupancy)
             return {"item": item, "snapshot": ctrl.project_snapshot(key, role)}
 
+        if action == "import/preview" and method == "POST":
+            return ctrl.import_items_batch(key, m, body, role, dry_run=True)
+
         if action == "import" and method == "POST":
-            count = ctrl.import_items_batch(key, m, body, role)
+            count = ctrl.import_items_batch(key, m, body, role, dry_run=False)
             return {"imported": count, "snapshot": ctrl.project_snapshot(key, role)}
 
+        if action == "devices" and method == "POST":
+            item = ctrl.add_device_to_room(key, m, body, role, on_after_change=strat.evaluate_ambient_and_occupancy)
+            return {"item": item, "snapshot": ctrl.project_snapshot(key, role)}
+
         if action == "scene" and method == "POST":
-            info = strat.trigger_scene(key, m, str(body.get("mode", "normal")), role=role)
+            info = strat.trigger_scene(
+                key, m, str(body.get("mode", "normal")), role=role,
+                active_room=body.get("active_room"), preview=bool(body.get("preview", False)),
+                actor_id=body.get("actor_id"), force_whole_home=bool(body.get("force_whole_home", False))
+            )
             return {**info, **ctrl.project_snapshot(key, role)}
+
+        if action == "scenes/capture" and method == "POST":
+            saved = strat.capture_room_as_scene(key, m, body, role)
+            return {"scene": saved, "snapshot": ctrl.project_snapshot(key, role)}
 
         if action == "scenes":
             if method == "GET":
@@ -244,13 +352,128 @@ class SmartHomeHTTPHandler(BaseHTTPRequestHandler):
                 saved = strat.upsert_scene(key, body, role)
                 return {"scene": saved, "snapshot": ctrl.project_snapshot(key, role)}
 
+        scene_reset = re.fullmatch(r"scenes/([A-Za-z0-9_-]{1,80})/reset", action or "")
+        if scene_reset and method == "POST":
+            restored = strat.reset_scene(key, m, scene_reset.group(1), role)
+            return {"scene": restored, "snapshot": ctrl.project_snapshot(key, role)}
+
+        scene_exit = re.fullmatch(r"scenes/([A-Za-z0-9_-]{1,80})/exit", action or "")
+        if scene_exit and method == "POST":
+            info = strat.exit_activity(key, m, scene_exit.group(1), role=role)
+            return {**info, "snapshot": ctrl.project_snapshot(key, role)}
+
+        scene_del = re.fullmatch(r"scenes/([A-Za-z0-9_-]{1,80})", action or "")
+        if scene_del and method == "DELETE":
+            strat.delete_scene(key, scene_del.group(1), role)
+            return ctrl.project_snapshot(key, role)
+
         scene_trig = re.fullmatch(r"scenes/([A-Za-z0-9_-]{1,80})/trigger", action or "")
         if scene_trig and method == "POST":
-            info = strat.trigger_scene(key, m, scene_trig.group(1), role=role)
-            return {**info, "snapshot": ctrl.project_snapshot(key, role)}
+            is_prev = bool(body.get("preview", False))
+            info = strat.trigger_scene(
+                key, m, scene_trig.group(1), role=role,
+                active_room=body.get("active_room"),
+                preview=is_prev,
+                draft=body.get("draft"),
+                actor_id=body.get("actor_id"),
+                force_whole_home=bool(body.get("force_whole_home", False)),
+            )
+            sim_m = info.pop("sim_model", None)
+            snap = ctrl.project_snapshot(key, role, model_override=sim_m if is_prev else None)
+            return {**info, "snapshot": snap}
+
+        if action == "automations":
+            if method == "GET":
+                return {"automations": app.repo.read_automations(key)}
+            if method == "POST":
+                saved = strat.upsert_automation(key, body, role)
+                return {"automation": saved, "snapshot": ctrl.project_snapshot(key, role)}
+
+        if action == "automations/reset" and method == "POST":
+            rules = strat.reset_automations(key, role)
+            return {"automations": rules, "snapshot": ctrl.project_snapshot(key, role)}
+
+        auto_del = re.fullmatch(r"automations/([A-Za-z0-9_-]{1,80})", action or "")
+        if auto_del and method == "DELETE":
+            strat.delete_automation(key, auto_del.group(1), role)
+            return ctrl.project_snapshot(key, role)
+
+        if action == "weather/sync" and method == "POST":
+            w = strat.sync_live_weather(key, m, city=str(body.get("city", "上海")))
+            return {"weather": w, "snapshot": ctrl.project_snapshot(key, role)}
 
         if action == "environment" and method == "POST":
             strat.update_environment(key, m, body)
+            return ctrl.project_snapshot(key, role)
+
+        if action == "members/preset" and method == "POST":
+            members = strat.set_household_preset(key, m, str(body.get("preset", "family")), role=role)
+            return {"members": members, "snapshot": ctrl.project_snapshot(key, role)}
+
+        if action == "members/active" and method == "POST":
+            info = strat.set_active_member(key, m, str(body.get("member_id", "")), role=role)
+            return {**info, "snapshot": ctrl.project_snapshot(key, role)}
+
+        if action == "members" and method == "POST":
+            mb = strat.upsert_member(key, m, body, role=role)
+            return {"member": mb, "snapshot": ctrl.project_snapshot(key, role)}
+
+        mb_apply = re.fullmatch(r"members/([A-Za-z0-9_-]{1,80})/apply", action or "")
+        if mb_apply and method == "POST":
+            info = strat.apply_member_comfort(key, m, mb_apply.group(1), room_id=body.get("room_id"), role=role)
+            return {**info, "snapshot": ctrl.project_snapshot(key, role)}
+
+        mb_ev = re.fullmatch(r"members/([A-Za-z0-9_-]{1,80})/event", action or "")
+        if mb_ev and method == "POST":
+            info = strat.member_event(key, m, mb_ev.group(1), str(body.get("event", "")), role=role)
+            return {**info, "snapshot": ctrl.project_snapshot(key, role)}
+
+        mb_del = re.fullmatch(r"members/([A-Za-z0-9_-]{1,80})", action or "")
+        if mb_del and method == "DELETE":
+            strat.delete_member(key, m, mb_del.group(1), role=role)
+            return ctrl.project_snapshot(key, role)
+
+        if action == "conflict/resolve" and method == "POST":
+            info = strat.resolve_conflict(key, m, bool(body.get("accept")), role=role)
+            return {**info, "snapshot": ctrl.project_snapshot(key, role)}
+
+        if action == "guest/pass":
+            if method == "POST":
+                gp = ctrl.create_guest_pass(key, m, body, role)
+                if gp.get("linked_scene_id") and gp["linked_scene_id"] in app.repo.read_scenes(key):
+                    strat.trigger_scene(key, m, gp["linked_scene_id"], role=role)
+                return {"guest_pass": gp, "snapshot": ctrl.project_snapshot(key, role)}
+            if method == "DELETE":
+                linked = ctrl.revoke_guest_pass(key, m, role)
+                if linked and linked in (m.get("active_activities") or {}):
+                    strat.exit_activity(key, m, linked, role=role)
+                return ctrl.project_snapshot(key, role)
+
+        if action == "guest/requests" and method == "POST":
+            req = ctrl.submit_guest_request(key, m, body)
+            return {"request": req, "snapshot": ctrl.project_snapshot(key, role)}
+
+        g_rev = re.fullmatch(r"guest/requests/([A-Za-z0-9_-]{1,80})/review", action or "")
+        if g_rev and method == "POST":
+            req = ctrl.review_guest_request(key, m, g_rev.group(1), bool(body.get("approve")), role)
+            return {"request": req, "snapshot": ctrl.project_snapshot(key, role)}
+
+        undo_m = re.fullmatch(r"undo/([A-Za-z0-9_-]{1,80})", action or "")
+        if undo_m and method == "POST":
+            info = ctrl.undo_change(key, m, undo_m.group(1), role)
+            return {**info, "snapshot": ctrl.project_snapshot(key, role)}
+
+        if action == "inspect" and method == "POST":
+            alert = strat.run_home_inspection(key, m, force=True)
+            return {"alert": alert, "snapshot": ctrl.project_snapshot(key, role)}
+
+        if action == "inspect/apply" and method == "POST":
+            info = strat.apply_inspection(key, m, role)
+            return {**info, "snapshot": ctrl.project_snapshot(key, role)}
+
+        if action == "inspect/dismiss" and method == "POST":
+            m["inspection_alert"] = None
+            app.repo.write_model(key, m)
             return ctrl.project_snapshot(key, role)
 
         if action == "butler/chat" and method == "POST":
@@ -267,13 +490,17 @@ class SmartHomeHTTPHandler(BaseHTTPRequestHandler):
             if leaf == "command" and method == "POST":
                 detail = ctrl.dispatch_command(
                     key, m, dev_id, body, role=role,
-                    on_manual_override=strat.evaluate_ambient_and_occupancy
+                    on_manual_override=strat.evaluate_ambient_and_occupancy,
+                    actor_id=body.get("actor_id"),
                 )
                 return {**detail, "snapshot": ctrl.project_snapshot(key, role)}
             if leaf in ("history", "state-logs") and method == "GET":
                 item = ctrl._find_item(m, dev_id)
                 ctrl.check_room_access(role, m["plan"], item)
                 return {"events": app.repo.query_events(key, dev_id, limit=40)}
+            if leaf is None and method == "PUT":
+                item = ctrl.update_device(key, m, dev_id, body, role=role, on_after_change=strat.evaluate_ambient_and_occupancy)
+                return {"item": item, "snapshot": ctrl.project_snapshot(key, role)}
             if leaf is None and method == "DELETE":
                 force = query.get("force", ["0"])[0] in ("1", "true")
                 ctrl.remove_device(key, m, dev_id, role=role, force=force, on_after_change=strat.evaluate_ambient_and_occupancy)

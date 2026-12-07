@@ -10,7 +10,7 @@
 <body>
 <main class="sheet">
   <div class="workspace">
-    <!-- Left Stage: Continuous 3D/2D WebGL Viewport + Bottom Floating Pill -->
+    <!-- Left Stage: Continuous 3D/2D WebGL Viewport + Floating visionOS Ornaments -->
     <section class="stage-shell" aria-label="空间视图">
       <div class="viewport" id="viewport" aria-label="2D 与 3D 连续视图">
         <img id="fallback" src="assets/apple-roomplan/original-perspective.png" alt="客厅预览" hidden>
@@ -18,164 +18,141 @@
         <div id="stageToast" class="stage-toast" role="status" hidden></div>
       </div>
 
-      <div class="view-tools glass" role="toolbar" aria-label="视角">
-        <div class="view-switch" role="group" aria-label="维度">
-          <button id="orbitView" type="button" aria-pressed="true">3D</button>
-          <button id="topView" type="button" aria-pressed="false">2D</button>
+      <!-- Top-Left Viewport & Time-of-Day Pills -->
+      <div class="stage-top-left">
+        <div class="view-tools glass" role="toolbar" aria-label="视角">
+          <div class="view-switch" role="group" aria-label="维度">
+            <button id="orbitView" type="button" aria-pressed="true">3D</button>
+            <button id="topView" type="button" aria-pressed="false">2D</button>
+          </div>
+          <div class="view-actions">
+            <button type="button" id="walkToggle" aria-pressed="false">进入户型</button>
+            <button type="button" id="reset" aria-label="复位视角" title="复位视角">
+              <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5v5h5M4.5 9A8 8 0 1 1 4 15"/></svg>
+            </button>
+          </div>
         </div>
-        <div class="view-actions">
-          <button type="button" id="walkToggle" aria-pressed="false">进入户型</button>
-          <button type="button" id="installBulb" aria-pressed="false">安装灯泡</button>
-          <button type="button" id="reset" aria-label="复位视角" title="复位视角">
-            <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5v5h5M4.5 9A8 8 0 1 1 4 15"/></svg>
+        <div class="time-weather-wrap">
+          <button type="button" class="weather-pill glass" id="weatherPillBtn" aria-expanded="false">
+            <span id="clockText">15:30</span>
+            <span class="wp-sep">·</span>
+            <span id="weatherText">多云 24°</span>
           </button>
+          <div id="timeWeatherPop" class="tw-pop glass" hidden>
+            <div class="tw-row">
+              <strong id="twClockBig">15:30</strong>
+              <span id="twMeta" class="tw-meta">自然光 120 lx · PM2.5 36</span>
+            </div>
+            <input id="twHourRange" class="tw-slider" type="range" min="0" max="23.9" step="0.1" value="15.5" aria-label="24 小时时间轴">
+            <div class="tw-marks"><span>00:00</span><span>06:00</span><span>12:00</span><span>18:00</span><span>24:00</span></div>
+            <div class="tw-pills" id="twWeatherBtns">
+              <button type="button" data-w="晴">晴</button>
+              <button type="button" data-w="多云">多云</button>
+              <button type="button" data-w="雨">雨</button>
+              <button type="button" data-w="雾霾">雾霾</button>
+            </div>
+            <div class="tw-foot">
+              <button type="button" id="twLiveBtn">跟随实时</button>
+              <button type="button" id="twSyncWeatherBtn">同步实时天气</button>
+            </div>
+          </div>
         </div>
       </div>
-    </section>
 
-    <!-- Right Floating Glass Card: Calm, Minimalist Apple Home Control -->
-    <aside class="details glass" aria-label="家庭控制">
-      <header class="panel-top">
-        <button id="homeMenuBtn" type="button" class="home-picker" aria-haspopup="listbox" aria-expanded="false">
-          <span id="homeTitleText">我的家</span>
-          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
-        </button>
-        <button id="moreMenuBtn" type="button" class="more-btn" aria-label="更多选项" aria-haspopup="listbox" aria-expanded="false">
-          <svg width="17" height="17" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg>
-        </button>
-      </header>
+      <div id="sceneStageBar" class="scene-stage-bar glass" hidden></div>
 
-      <!-- Scenes: Clean 4-pill Segmented Strip -->
-      <div class="scene-bar" id="sceneStrip" role="group" aria-label="场景"></div>
-
-      <!-- Rooms: Clean 4-column Symmetrical Grid + Adjacent Links -->
-      <section class="panel-block" aria-label="房间">
-        <div class="room-grid" id="roomList" role="tablist"></div>
-        <div id="adjacent" class="adjacent-row" hidden>
-          <span>通往</span>
-          <div id="roomLinks" class="adjacent-links"></div>
-        </div>
-        <p id="walkStatus" class="quiet-status" role="status" hidden></p>
-        <div id="takeoverBar" class="takeover-bar" hidden></div>
-      </section>
-
-      <!-- Accessories: Clean 2-Column Tiles + Direct Tactile Control -->
-      <section class="panel-block" aria-label="设备">
-        <p class="quiet-status" id="bulbNotice" role="status"></p>
-        <div class="acc-grid" id="deviceChips" role="group" aria-label="设备"></div>
-        <div id="deviceControls" class="ctrl-area"></div>
-      </section>
-
-      <!-- Minimalist Voice Assistant & Indoor Room Camera Bar -->
-      <div class="assistant-wrap">
-        <div id="camStrip" class="indoor-cam-card" hidden>
-          <div class="indoor-cam-frame">
-            <img id="camThumb" alt="房间室内摄像头实时画面">
-            <button type="button" id="camRoomSwitchBtn" class="cam-badge-btn" aria-haspopup="listbox">
-              <span class="cam-live-dot" aria-hidden="true"></span>
-              <span id="camRoomLabel">客厅镜头</span>
-              <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg>
-            </button>
-            <button type="button" id="clearCamBtn" class="cam-close-btn" aria-label="关闭画面">✕</button>
-          </div>
-          <input type="file" id="camUploadInput" accept="image/*" hidden>
-        </div>
-        <div id="replyBubble" class="siri-card" hidden></div>
-        <form id="butlerForm" class="ask-bar">
-          <button type="button" id="snapViewBtn" class="ask-cam-btn" title="查看房间室内摄像头" aria-label="查看房间室内摄像头">
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
-          </button>
-          <input id="butlerInput" type="text" placeholder="控制灯光、问温度或看房间…" autocomplete="off">
+      <!-- Bottom-Center Floating Assistant Island -->
+      <div class="assistant-island">
+        <div id="replyBubble" class="siri-card glass" hidden></div>
+        <form id="butlerForm" class="ask-bar glass">
+          <input id="butlerInput" type="text" placeholder="想调灯、问温度或切换场景？" autocomplete="off">
           <button type="submit" class="ask-send-btn" aria-label="发送">
             <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M5 12l7-7 7 7"/></svg>
           </button>
         </form>
+        <input type="file" id="camUploadInput" accept="image/*" hidden>
       </div>
-    </aside>
+    </section>
+
+    <!-- Right Rail: Horizontal Inline Avatar + Floating Apple Home Control + Notification Dock -->
+    <div class="right-rail">
+      <div id="userHeroDock" class="user-hero-dock" hidden>
+        <div id="userHeroStrip" class="user-hero-strip" role="group" aria-label="切换家庭成员">
+          <div id="userHeroPeers" class="user-hero-peers" role="listbox" aria-label="家庭成员"></div>
+          <button id="activeUserBtn" type="button" class="user-hero-btn" aria-haspopup="listbox" aria-expanded="false"></button>
+        </div>
+      </div>
+      <aside class="details glass" aria-label="家庭控制">
+        <header class="panel-top">
+          <button id="homeMenuBtn" type="button" class="home-picker" aria-haspopup="listbox" aria-expanded="false">
+            <span id="homeTitleText">我的家</span>
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+          </button>
+          <div class="panel-top-right">
+            <button id="manageBtn" type="button" class="manage-entry-btn">家庭管理</button>
+            <button id="moreMenuBtn" type="button" class="more-btn" aria-label="更多选项" aria-haspopup="listbox" aria-expanded="false">
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg>
+            </button>
+          </div>
+        </header>
+
+        <!-- Guest Welcome Strip (Shown Only in Guest Mode) -->
+        <div id="guestBanner" class="guest-banner" hidden></div>
+
+        <!-- Scenes: Clean 4-pill Segmented Strip -->
+        <div class="scene-bar" id="sceneStrip" role="group" aria-label="场景"></div>
+
+        <!-- Rooms: Clean 4-column Symmetrical Grid + Adjacent Links -->
+        <section class="panel-block" aria-label="房间">
+          <div class="room-grid" id="roomList" role="tablist"></div>
+          <div id="adjacent" class="adjacent-row" hidden>
+            <span>通往</span>
+            <div id="roomLinks" class="adjacent-links"></div>
+          </div>
+          <p id="walkStatus" class="quiet-status" role="status" hidden></p>
+        </section>
+
+        <!-- Accessories: Clean 2-Column Tiles + Direct Tactile Control -->
+        <section class="panel-block" aria-label="设备">
+          <p class="quiet-status" id="bulbNotice" role="status"></p>
+          <div class="acc-grid" id="deviceChips" role="group" aria-label="设备"></div>
+          <div id="deviceControls" class="ctrl-area"></div>
+        </section>
+      </aside>
+
+      <!-- Bottom-Right Notification Dock (Pushes Right Panel Smoothly Upward When Active) -->
+      <div id="notifDock" class="notif-dock" aria-live="polite">
+        <div class="notif-dock-inner">
+          <div id="takeoverBar" class="os-notif-banner glass" role="status"></div>
+        </div>
+      </div>
+    </div>
   </div>
 </main>
 
-<!-- Sheet: Environment & Room DND (Opened from `⋯` menu) -->
-<dialog id="envModal" class="glass modal-sheet">
-  <form id="envForm" class="modal-body">
-    <div class="modal-head">
-      <h2>环境与传感器</h2>
-      <button type="button" class="close-circle" data-close="envModal" aria-label="关闭">✕</button>
-    </div>
-    <div class="seg-bar" id="seasonSeg" role="radiogroup" aria-label="季节">
-      <button type="button" data-season="春" aria-pressed="false">春</button>
-      <button type="button" data-season="夏" aria-pressed="true">夏</button>
-      <button type="button" data-season="秋" aria-pressed="false">秋</button>
-      <button type="button" data-season="冬" aria-pressed="false">冬</button>
-    </div>
-    <input type="hidden" name="season" value="夏">
-    <div class="grid-3">
-      <label class="field-box"><span>室温 °C</span><input type="number" name="indoor" step="0.5" value="26"></label>
-      <label class="field-box"><span>湿度 %</span><input type="number" name="humidity" value="55"></label>
-      <label class="field-box"><span>照度 lx</span><input type="number" name="lux" value="120"></label>
-    </div>
-    <div id="occMatrix" class="occ-list"></div>
-    <div class="modal-foot">
-      <button type="button" class="btn-secondary" data-close="envModal">完成</button>
-      <button type="submit" class="btn-primary">更新环境</button>
-    </div>
-  </form>
-</dialog>
-
-<!-- Sheet: Add Accessory Type (Opened from `⋯` menu) -->
-<dialog id="typeModal" class="glass modal-sheet">
-  <form id="typeForm" class="modal-body">
-    <div class="modal-head">
-      <h2>添加配件类型</h2>
-      <button type="button" class="close-circle" data-close="typeModal" aria-label="关闭">✕</button>
-    </div>
-    <div class="grid-2">
-      <label class="field-box"><span>编码</span><input name="code" value="purifier" required></label>
-      <label class="field-box"><span>名称</span><input name="name" value="新风除湿机" required></label>
-    </div>
-    <div class="grid-2">
-      <label class="field-box"><span>参数键</span><input name="capKey" value="target_rh" required></label>
-      <label class="field-box"><span>参数名</span><input name="capLabel" value="目标湿度" required></label>
-    </div>
-    <div class="grid-3">
-      <label class="field-box"><span>最小值</span><input type="number" name="capMin" value="35"></label>
-      <label class="field-box"><span>最大值</span><input type="number" name="capMax" value="75"></label>
-      <label class="field-box"><span>单位</span><input name="capUnit" value="%"></label>
-    </div>
-    <p class="err-text" id="typeErr"></p>
-    <div class="modal-foot">
-      <button type="button" class="btn-secondary" data-close="typeModal">取消</button>
-      <button type="submit" class="btn-primary">添加</button>
-    </div>
-  </form>
-</dialog>
-
-<!-- Sheet: New Scene (Opened from `⋯` menu) -->
-<dialog id="sceneModal" class="glass modal-sheet">
-  <form id="sceneForm" class="modal-body">
-    <div class="modal-head">
-      <h2>新建场景</h2>
-      <button type="button" class="close-circle" data-close="sceneModal" aria-label="关闭">✕</button>
-    </div>
-    <div class="grid-2">
-      <label class="field-box"><span>标识</span><input name="id" value="reading" required></label>
-      <label class="field-box"><span>名称</span><input name="name" value="阅读" required></label>
-    </div>
-    <div class="field-box">
-      <span>配件</span>
-      <input type="hidden" name="deviceId" id="sceneDevValue">
-      <button type="button" id="sceneDevBtn" class="dropdown-trigger" aria-haspopup="listbox">
-        <span id="sceneDevLabel">选择配件</span>
-        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg>
-      </button>
-    </div>
-    <label class="field-box"><span>设定值</span><input name="val" value="85" placeholder="如 80 / 25 / true"></label>
-    <p class="err-text" id="sceneErr"></p>
-    <div class="modal-foot">
-      <button type="button" class="btn-secondary" data-close="sceneModal">取消</button>
-      <button type="submit" class="btn-primary">保存</button>
-    </div>
-  </form>
+<!-- Unified Home Management Studio (Accessible to All Family Members) -->
+<dialog id="manageModal" class="glass manage-modal">
+  <div class="manage-shell">
+    <aside class="manage-rail">
+      <div class="manage-brand">
+        <h2>家庭管理</h2>
+        <span id="manageHomeSub">我的家</span>
+      </div>
+      <nav id="manageNav" class="manage-nav" aria-label="家庭管理分区">
+        <button type="button" data-tab="assets" aria-pressed="true">设备</button>
+        <button type="button" data-tab="pair" aria-pressed="false">添加配件</button>
+        <button type="button" data-tab="scenes" aria-pressed="false">场景</button>
+        <button type="button" data-tab="automations" aria-pressed="false">自动化</button>
+        <button type="button" data-tab="rooms" aria-pressed="false">房间</button>
+        <button type="button" data-tab="members" aria-pressed="false">成员</button>
+        <button type="button" data-tab="guest" aria-pressed="false">访客</button>
+      </nav>
+    </aside>
+    <section class="manage-main">
+      <button type="button" class="close-circle manage-close" data-close="manageModal" aria-label="关闭">✕</button>
+      <div id="manageStage" class="manage-stage"></div>
+    </section>
+  </div>
 </dialog>
 
 <script src="vendor/three.min.js"></script>
@@ -183,6 +160,7 @@
 <script src="assets/led-bulb/bulb.js"></script>
 <script src="api.js"></script>
 <script src="walk.js"></script>
+<script src="manage.js"></script>
 <script src="room.js"></script>
 </body>
 </html>

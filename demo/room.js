@@ -22,6 +22,7 @@
     snow: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"><path d="M12 2v20M4.93 4.93l14.14 14.14M2 12h20M4.93 19.07L19.07 4.93"/></svg>`,
     flame: `<svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor"><path d="M12.4 2.3c.5 3.2-1.8 4.9-2.8 7.1-.7 1.5-.2 3.2 1.2 3.9-.3-1.4.5-2.6 1.7-3.4 2.1 2.1 3.5 4.6 3.5 7.1a5 5 0 0 1-10 0c0-3.3 2-6.1 4.1-8.4.9-1 1.8-3.2 2.3-6.3z"/></svg>`,
     curtain: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 4h18M5 4v16M10 4c0 6-2 10-5 12M19 4v16M14 4c0 6 2 10 5 12"/></svg>`,
+    camera: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.95" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>`,
     power: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 2v10M18.4 6.6a9 9 0 1 1-12.8 0"/></svg>`,
     sun: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></svg>`,
     check: `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg>`
@@ -30,6 +31,15 @@
   // Custom Floating Glass Popover Menu
   let activePopover = null;
   let activeTrigger = null;
+  let memberDockOpen = false;
+
+  function setMemberDockOpen(open) {
+    memberDockOpen = Boolean(open);
+    const dock = el('userHeroDock');
+    const btn = el('activeUserBtn');
+    if (dock) dock.classList.toggle('is-open', memberDockOpen);
+    if (btn) btn.setAttribute('aria-expanded', String(memberDockOpen));
+  }
 
   function closeMenu() {
     if (activePopover) { activePopover.remove(); activePopover = null; }
@@ -54,7 +64,10 @@
       const b = document.createElement('button');
       b.type = 'button';
       b.className = 'popover-item' + (opt.checked ? ' is-active' : '');
-      b.innerHTML = `<span class="popover-check" aria-hidden="true">${ICONS.check}</span><span>${esc(opt.label)}</span>`;
+      const avHtml = opt.avatar
+        ? `<img class="popover-avatar" src="${esc(opt.avatar)}" alt="" loading="lazy">`
+        : '';
+      b.innerHTML = `<span class="popover-check" aria-hidden="true">${ICONS.check}</span>${avHtml}<span>${esc(opt.label)}</span>`;
       b.onclick = e => {
         e.stopPropagation();
         closeMenu();
@@ -82,6 +95,8 @@
 
   document.addEventListener('pointerdown', e => {
     if (activePopover && !activePopover.contains(e.target) && !activeTrigger?.contains(e.target)) closeMenu();
+    const strip = el('userHeroStrip');
+    if (memberDockOpen && strip && !strip.contains(e.target)) setMemberDockOpen(false);
   });
   window.addEventListener('resize', closeMenu);
 
@@ -222,6 +237,8 @@
     const badgeLampOn = makeBadgeTex('', '#ffd275', '#8a5514');
     const badgeAc = makeBadgeTex('❄', '#eaf4fb', '#245f78');
     const badgeCurtain = makeBadgeTex('▥', '#e6f4f1', '#1f6357');
+    const badgeCam = makeBadgeTex('◎', '#e8f5ee', '#1f6a4a');
+    const badgeCamOff = makeBadgeTex('◎', '#eef2f5', '#64748b');
     const badgeGeneric = makeBadgeTex('◈', '#f1f5f9', '#365665');
 
     // Apple 11-Room Scan Geometry
@@ -308,11 +325,11 @@
     const scanTotalBounds = new T.Box3();
     for (const r of scanRooms.values()) scanTotalBounds.union(r.bounds);
 
-    const base = new T.Mesh(new T.PlaneGeometry(180, 180), new T.ShadowMaterial({ color: '#34444b', opacity: 0.34 }));
+    const base = new T.Mesh(new T.PlaneGeometry(180, 180), new T.ShadowMaterial({ color: '#2b3947', opacity: 0.34 }));
     base.rotation.x = -Math.PI / 2;
     base.position.y = -0.177;
     base.receiveShadow = true;
-    const sky = new T.HemisphereLight('#f5f6ff', '#9c9786', 1.5);
+    const sky = new T.HemisphereLight('#f5f6ff', '#d5d0c5', 1.5);
     const sun = new T.DirectionalLight('#fff5e5', 2.0);
     sun.position.set(-6, 21, 10);
     sun.castShadow = true;
@@ -322,7 +339,10 @@
     sun.shadow.bias = -0.00012;
     sun.shadow.autoUpdate = false;
     sun.shadow.needsUpdate = true;
-    scene.add(base, sky, sun);
+    const fillLight = new T.DirectionalLight('#dce8f8', 0.55);
+    fillLight.position.set(11, 13, -9);
+    const ambientFloor = new T.AmbientLight('#e8edf5', 0.28);
+    scene.add(base, sky, sun, fillLight, ambientFloor);
 
     const livingScan = scanRooms.get('living');
     const scanCeilingY = livingScan ? livingScan.bounds.max.y - 0.025 : 2.52;
@@ -386,6 +406,8 @@
     let activeDeviceId = null;
     let busyDevices = new Set();
     let camAttachment = null;
+    const camLiveFeedMap = new Map();
+    let camFeedFrame = 0;
 
     let customTotalBounds = new T.Box3(new T.Vector3(-6, 0, -4), new T.Vector3(6, 2.55, 4));
     const customRoomBounds = new Map();
@@ -396,9 +418,18 @@
     const reduced = matchMedia('(prefers-reduced-motion: reduce)');
     const liveRay = new T.Raycaster();
     const floorPlane = new T.Plane(new T.Vector3(0, 1, 0), 0);
+    function rightReservePx() {
+      if (window.innerWidth <= 780) return 0;
+      const rail = document.querySelector('.right-rail');
+      if (!rail) return 0;
+      const r = rail.getBoundingClientRect();
+      return Math.max(0, Math.min(viewport.clientWidth * 0.46, viewport.clientWidth - r.left + 12));
+    }
+
     const wrap = a => Math.atan2(Math.sin(a), Math.cos(a));
     const aspect = () => viewport.clientWidth / Math.max(1, viewport.clientHeight) || 1;
-    const logHeight = (w, h) => Math.log(Math.max(0.5, Math.max(h, w / aspect()) / zoom));
+    const usableAspect = () => Math.max(0.42, (viewport.clientWidth - rightReservePx()) / Math.max(1, viewport.clientHeight));
+    const logHeight = (w, h) => Math.log(Math.max(0.5, Math.max(h, w / usableAspect()) / zoom));
 
     function activeLayoutBounds() {
       if (isScanMode()) return (selectedRoom && scanRooms.get(selectedRoom)?.floorBounds) || scanTotalBounds;
@@ -416,7 +447,7 @@
         x: center.x, y: plan2D ? 0 : 0.31, z: center.z,
         polar: plan2D ? 0 : tilt3, yaw: plan2D ? 0 : yaw3, detail: 0
       };
-      const pad = selectedRoom ? 2.15 : 2.55;
+      const pad = selectedRoom ? 1.95 : 2.25;
       const c = Math.abs(Math.cos(yaw3)), s = Math.abs(Math.sin(yaw3));
       const maxH = isScanMode() ? scanTotalBounds.max.y : 2.55;
       out.scale = plan2D
@@ -539,10 +570,12 @@
       const relief = Math.min(1, Math.max(0, sin / Math.sin(ANGLE)));
       const shift = half * 0.14 * relief * (1 - state.detail);
 
+      const reservePx = rightReservePx();
+      const shiftX = (reservePx / Math.max(1, viewport.clientHeight)) * half;
       camera.top = half + shift;
       camera.bottom = -half + shift;
-      camera.left = -half * ratio;
-      camera.right = half * ratio;
+      camera.left = -half * ratio + shiftX;
+      camera.right = half * ratio + shiftX;
       camera.updateProjectionMatrix();
 
       camTarget.set(state.x, state.y, state.z);
@@ -550,9 +583,13 @@
       camera.up.set(-Math.sin(yaw) * cos, sin, -Math.cos(yaw) * cos);
       camera.lookAt(camTarget);
 
-      base.material.opacity = 0.07 + 0.17 * relief;
-      sun.intensity = 0.52 + 1.48 * relief;
-      sky.intensity = 2.45 - 0.95 * relief;
+      const atm = currentAtmosphere;
+      base.material.opacity = (0.07 + 0.16 * relief) * atm.shadowMul;
+      sun.intensity = (0.58 + 1.42 * relief) * atm.sunMul;
+      sky.intensity = (2.15 - 0.72 * relief) * atm.skyMul;
+      fillLight.intensity = (0.42 + 0.28 * relief) * atm.fillMul;
+      ambientFloor.intensity = atm.ambMul;
+      renderer.toneMappingExposure = atm.exposure;
 
       const showHome = state.detail < 0.92;
       const targetScanVis = isScanMode() && showHome;
@@ -637,6 +674,40 @@
       return [(px - customCenter[0]) / 100, (py - customCenter[1]) / 100];
     }
 
+    function worldToPlan(wx, wz) {
+      if (isScanMode()) return [wx * 100 + 816.2013, wz * 100 + 825.0033];
+      return [wx * 100 + customCenter[0], wz * 100 + customCenter[1]];
+    }
+
+    let placingDevice = null;
+
+    function cancelDevicePlacement() {
+      if (!placingDevice) return;
+      placingDevice = null;
+      canvas.classList.remove('is-installing');
+      cursorGroup.visible = false;
+      el('bulbNotice').textContent = '';
+      repaint();
+    }
+
+    function devicePlacementError(hit) {
+      if (!localPlan?.outline) return '户型未加载';
+      const [px, py] = worldToPlan(hit.x, hit.z);
+      if (!pointInPoly2D(px, py, localPlan.outline)) return '请点击户型房间内的位置';
+      return null;
+    }
+
+    function startDevicePlacement(spec) {
+      cancelInstall();
+      unfocusBulb();
+      if (walkMode) toggleWalk();
+      placingDevice = spec;
+      canvas.classList.add('is-installing');
+      el('bulbNotice').textContent = `点击房间地面摆放「${spec.name}」（按 Esc 取消）`;
+      if (spec.room_id) lookAtRoom(spec.room_id);
+      showToast(`点击地面摆放「${spec.name}」`);
+    }
+
     function pointInPoly2D(x, y, poly) {
       let hit = false;
       for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
@@ -681,7 +752,149 @@
     }
 
     const LAMP_TINT_MAP = { '暖白': '#ffd19b', '自然光': '#fff1dc', '冷白': '#dceeff' };
+    const SOLAR_STOPS = [
+      { h: 0.0,  sky: '#96b4dc', gnd: '#6b7b92', sun: '#b8d2f5', fill: '#9bb8e0', amb: '#7d98bf', bgA: '#283649', bgB: '#182230', skyMul: 0.74, sunMul: 0.52, fillMul: 0.92, ambMul: 0.44, shadowMul: 0.52, lampBoost: 2.60, exposure: 1.09 },
+      { h: 4.8,  sky: '#9eb8dd', gnd: '#728096', sun: '#c8c4dc', fill: '#a4b9db', amb: '#849bc0', bgA: '#314159', bgB: '#1e2a3b', skyMul: 0.78, sunMul: 0.56, fillMul: 0.90, ambMul: 0.42, shadowMul: 0.56, lampBoost: 2.30, exposure: 1.07 },
+      { h: 6.3,  sky: '#d9d8ea', gnd: '#b5a8a0', sun: '#ffcca3', fill: '#cdd8ee', amb: '#d4c9c2', bgA: '#cfdbe8', bgB: '#a8b7ca', skyMul: 0.94, sunMul: 0.86, fillMul: 0.82, ambMul: 0.30, shadowMul: 0.78, lampBoost: 1.40, exposure: 1.04 },
+      { h: 8.5,  sky: '#e8f2fc', gnd: '#d4cdc0', sun: '#ffeed6', fill: '#dce8f6', amb: '#eae7e0', bgA: '#eef3f7', bgB: '#d6e0e8', skyMul: 1.06, sunMul: 1.02, fillMul: 0.72, ambMul: 0.24, shadowMul: 0.92, lampBoost: 0.88, exposure: 1.02 },
+      { h: 12.5, sky: '#f7fbff', gnd: '#dad5ca', sun: '#fffdf7', fill: '#e6effa', amb: '#f2f0ea', bgA: '#f5f7f9', bgB: '#dce4eb', skyMul: 1.14, sunMul: 1.12, fillMul: 0.68, ambMul: 0.22, shadowMul: 1.00, lampBoost: 0.68, exposure: 1.00 },
+      { h: 16.5, sky: '#f4ecd8', gnd: '#cfc5b6', sun: '#ffdcad', fill: '#d9e3f2', amb: '#ebe2d5', bgA: '#f3eee7', bgB: '#d6dce4', skyMul: 1.02, sunMul: 1.05, fillMul: 0.76, ambMul: 0.25, shadowMul: 0.92, lampBoost: 1.05, exposure: 1.02 },
+      { h: 18.2, sky: '#e5c6b8', gnd: '#a3979c', sun: '#ff9d5c', fill: '#b8c6e0', amb: '#cdb8b5', bgA: '#e4d4cb', bgB: '#a8b3c4', skyMul: 0.92, sunMul: 0.94, fillMul: 0.88, ambMul: 0.32, shadowMul: 0.80, lampBoost: 1.65, exposure: 1.06 },
+      { h: 19.6, sky: '#9fb4d8', gnd: '#727f94', sun: '#d8b4a8', fill: '#9fb7db', amb: '#869cc0', bgA: '#3e506a', bgB: '#253245', skyMul: 0.80, sunMul: 0.62, fillMul: 0.92, ambMul: 0.40, shadowMul: 0.58, lampBoost: 2.25, exposure: 1.08 },
+      { h: 21.2, sky: '#96b4dc', gnd: '#6b7b92', sun: '#b8d2f5', fill: '#9bb8e0', amb: '#7d98bf', bgA: '#283649', bgB: '#182230', skyMul: 0.74, sunMul: 0.52, fillMul: 0.92, ambMul: 0.44, shadowMul: 0.52, lampBoost: 2.60, exposure: 1.09 },
+      { h: 24.0, sky: '#96b4dc', gnd: '#6b7b92', sun: '#b8d2f5', fill: '#9bb8e0', amb: '#7d98bf', bgA: '#283649', bgB: '#182230', skyMul: 0.74, sunMul: 0.52, fillMul: 0.92, ambMul: 0.44, shadowMul: 0.52, lampBoost: 2.60, exposure: 1.09 }
+    ];
+    let currentAtmosphere = { skyMul: 1.02, sunMul: 1.05, fillMul: 0.76, ambMul: 0.25, shadowMul: 0.92, lampBoost: 1.05, exposure: 1.02 };
+    let localScrubHour = null;
+
+    function fmtHourClock(h) {
+      const wrapH = ((h % 24) + 24) % 24;
+      const hh = Math.floor(wrapH);
+      const mm = Math.floor((wrapH - hh) * 60);
+      return `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`;
+    }
+
+    function getEffectiveHour() {
+      if (localScrubHour !== null) return localScrubHour;
+      const sh = snapshot?.climate?.sim_hour;
+      if (typeof sh === 'number' && Number.isFinite(sh)) return sh;
+      const d = new Date();
+      return d.getHours() + d.getMinutes() / 60;
+    }
+
+    function syncTimeOfDayAtmosphere() {
+      const h = getEffectiveHour();
+      const clim = snapshot?.climate || {};
+      const weather = clim.weather || '多云';
+      const isRain = weather.includes('雨');
+      const rainDim = isRain ? 0.88 : (weather === '阴' || weather === '雾' ? 0.93 : 1.0);
+
+      let a = SOLAR_STOPS[0], b = SOLAR_STOPS[SOLAR_STOPS.length - 1];
+      for (let i = 0; i < SOLAR_STOPS.length - 1; i++) {
+        if (h >= SOLAR_STOPS[i].h && h <= SOLAR_STOPS[i + 1].h) {
+          a = SOLAR_STOPS[i]; b = SOLAR_STOPS[i + 1]; break;
+        }
+      }
+      const f = b.h === a.h ? 0 : (h - a.h) / (b.h - a.h);
+      const e = 0.5 - 0.5 * Math.cos(f * Math.PI);
+      const lerp = (x, y) => x + (y - x) * e;
+      const cSky = new T.Color(a.sky).lerp(new T.Color(b.sky), e);
+      const cGnd = new T.Color(a.gnd).lerp(new T.Color(b.gnd), e);
+      const cSun = new T.Color(a.sun).lerp(new T.Color(b.sun), e);
+      const cFill = new T.Color(a.fill).lerp(new T.Color(b.fill), e);
+      const cAmb = new T.Color(a.amb).lerp(new T.Color(b.amb), e);
+      const cBgA = new T.Color(a.bgA).lerp(new T.Color(b.bgA), e);
+      const cBgB = new T.Color(a.bgB).lerp(new T.Color(b.bgB), e);
+
+      if (isRain) {
+        const mist = new T.Color('#8da2b8');
+        cSky.lerp(mist, 0.16);
+        cBgA.lerp(mist, 0.14);
+        cBgB.lerp(new T.Color('#64768a'), 0.12);
+      }
+
+      currentAtmosphere = {
+        skyMul: lerp(a.skyMul, b.skyMul) * rainDim,
+        sunMul: lerp(a.sunMul, b.sunMul) * rainDim,
+        fillMul: lerp(a.fillMul, b.fillMul),
+        ambMul: lerp(a.ambMul, b.ambMul),
+        shadowMul: lerp(a.shadowMul, b.shadowMul) * rainDim,
+        lampBoost: lerp(a.lampBoost, b.lampBoost) / Math.max(0.84, rainDim),
+        exposure: lerp(a.exposure, b.exposure)
+      };
+
+      sky.color.copy(cSky);
+      sky.groundColor.copy(cGnd);
+      sun.color.copy(cSun);
+      fillLight.color.copy(cFill);
+      ambientFloor.color.copy(cAmb);
+
+      // Smooth solar-to-lunar key position transition without sudden night snapping
+      const smoothstep = (e0, e1, x) => {
+        const t = Math.max(0, Math.min(1, (x - e0) / (e1 - e0)));
+        return t * t * (3 - 2 * t);
+      };
+      const dayBlend = smoothstep(5.0, 6.5, h) * (1 - smoothstep(18.6, 20.2, h));
+      const sunAngle = ((Math.max(5.5, Math.min(19.5, h)) - 6) / 12) * Math.PI;
+      const dayX = Math.cos(sunAngle) * 13;
+      const dayY = 5.5 + Math.sin(Math.max(0, Math.min(Math.PI, sunAngle))) * 13.5;
+      const dayZ = 6 + Math.sin(sunAngle) * 3.5;
+      const moonX = -5.5, moonY = 16.5, moonZ = 9.5;
+      sun.position.set(
+        moonX + (dayX - moonX) * dayBlend,
+        moonY + (dayY - moonY) * dayBlend,
+        moonZ + (dayZ - moonZ) * dayBlend
+      );
+      sun.shadow.needsUpdate = true;
+      if (localPlan) sync3DStatesFromPlan();
+
+      document.body.style.background = `radial-gradient(circle at 25% 18%, #${cBgA.getHexString()} 0%, #${cBgB.getHexString()} 100%)`;
+
+      const clk = fmtHourClock(h);
+      if (el('clockText')) el('clockText').textContent = clk;
+      if (el('twClockBig')) el('twClockBig').textContent = clk;
+      const outT = clim.outdoor !== undefined ? `${Math.round(Number(clim.outdoor))}°` : '24°';
+      if (el('weatherText')) el('weatherText').textContent = `${weather} ${outT}`;
+      if (el('twMeta')) el('twMeta').textContent = `自然光 ${Math.round(Number(clim.ambient_lux ?? clim.lux ?? 110))} lx · PM2.5 ${clim.pm25 ?? 36}`;
+      const rng = el('twHourRange');
+      if (rng && localScrubHour === null && document.activeElement !== rng) rng.value = String(h.toFixed(1));
+      el('twWeatherBtns')?.querySelectorAll('[data-w]').forEach(btn => {
+        const wKey = btn.dataset.w;
+        const match = wKey === '雾霾' ? (Number(clim.pm25 || 0) >= 75) : (weather.includes(wKey) && Number(clim.pm25 || 0) < 75);
+        btn.setAttribute('aria-pressed', String(match));
+      });
+    }
     let lastTopologySig = '';
+
+    const privacyVeilGroup = new T.Group();
+    scene.add(privacyVeilGroup);
+    const veilMat = new T.MeshPhysicalMaterial({
+      color: '#e9eff4',
+      roughness: 0.42,
+      metalness: 0,
+      transparent: true,
+      opacity: 0.78,
+      depthWrite: false,
+      side: T.DoubleSide
+    });
+
+    function rebuildPrivacyVeils() {
+      while (privacyVeilGroup.children.length) {
+        const ch = privacyVeilGroup.children.pop();
+        ch.geometry?.dispose?.();
+      }
+      if (!localPlan?.rooms) return;
+      for (const r of localPlan.rooms) {
+        if (!r.restricted || !r.p || r.p.length < 3) continue;
+        const pts = r.p.map(([px, py]) => planToWorld(px, py));
+        const shape = new T.Shape(pts.map(([wx, wz]) => new T.Vector2(wx, -wz)));
+        const geo = new T.ExtrudeGeometry(shape, { depth: 2.15, bevelEnabled: false });
+        geo.rotateX(-Math.PI / 2);
+        const mesh = new T.Mesh(geo, veilMat);
+        mesh.position.y = 0.04;
+        privacyVeilGroup.add(mesh);
+      }
+    }
 
     function planTopologySig(plan) {
       if (!plan) return '';
@@ -724,7 +937,7 @@
       const on = Boolean(item.power);
       const lvl = on ? (Number(item.level ?? 65) / 100) : 0;
       const lightColor = LAMP_TINT_MAP[item.color_temp] || '#ffd19b';
-      const maxIntensity = isMounted ? 185 : 7.8;
+      const maxIntensity = isMounted ? 185 : 13.5;
 
       let light;
       if (isMounted) {
@@ -738,7 +951,7 @@
         light.shadow.needsUpdate = true;
         node.add(light, light.target);
       } else {
-        light = new T.PointLight(lightColor, lvl * maxIntensity, 7.2, 1.75);
+        light = new T.PointLight(lightColor, lvl * maxIntensity, 9.2, 1.45);
         light.position.y = -0.16;
         node.add(light);
       }
@@ -866,6 +1079,79 @@
 
         if (it.type === 'lamp' || it.type === 'switch') {
           makePbrCeilingBulb(wx, ceilY, wz, it);
+        } else if (it.type === 'camera') {
+          const rm = roomOfPlanItem(it);
+          const rmCenter = rm?.tag ? planToWorld(rm.tag[0], rm.tag[1]) : [0, 0];
+          const dx = rmCenter[0] - wx, dz = rmCenter[1] - wz;
+          const aimYaw = (Math.hypot(dx, dz) > 0.08) ? Math.atan2(dx, dz) : -((it.angle || 0) * Math.PI) / 180;
+          const posY = 1.92;
+          const masked = !it.power || it.mode === '隐私遮蔽';
+          const node = new T.Group();
+          node.position.set(wx, posY, wz);
+          node.rotation.y = aimYaw;
+
+          const bodyMat = mat('#f1f5f9', 0.42);
+          const darkMat = mat('#1e293b', 0.32);
+          const baseMount = new T.Mesh(new T.CylinderGeometry(0.068, 0.085, 0.028, 18), bodyMat);
+          baseMount.position.y = -0.08;
+          baseMount.castShadow = true;
+          const neck = new T.Mesh(new T.CylinderGeometry(0.02, 0.026, 0.08, 12), darkMat);
+          neck.position.y = -0.035;
+          node.add(baseMount, neck);
+
+          const headGroup = new T.Group();
+          const housing = new T.Mesh(new T.BoxGeometry(0.15, 0.125, 0.2), bodyMat);
+          housing.castShadow = true; housing.receiveShadow = true;
+          const lensRing = new T.Mesh(new T.CylinderGeometry(0.044, 0.048, 0.055, 18), darkMat);
+          lensRing.rotation.x = Math.PI / 2;
+          lensRing.position.z = 0.092;
+          const ledMat = new T.MeshBasicMaterial({ color: !it.power ? '#64748b' : masked ? '#f59e0b' : '#22c55e' });
+          const lensLed = new T.Mesh(new T.SphereGeometry(0.015, 10, 10), ledMat);
+          lensLed.position.set(0.046, 0.038, 0.098);
+
+          // Translucent 3D camera FOV cone projecting toward room interior
+          const coneGeo = new T.ConeGeometry(0.56, 1.45, 4, 1, true);
+          coneGeo.rotateY(Math.PI / 4);
+          coneGeo.rotateX(-Math.PI / 2);
+          coneGeo.translate(0, 0, 0.725);
+          const coneMat = new T.MeshBasicMaterial({
+            color: '#10b981', transparent: true,
+            opacity: it.id === activeDeviceId ? 0.22 : 0.11,
+            depthWrite: false, side: T.DoubleSide
+          });
+          const coneMesh = new T.Mesh(coneGeo, coneMat);
+          coneMesh.position.z = 0.11;
+          coneMesh.visible = !masked;
+
+          headGroup.add(housing, lensRing, lensLed, coneMesh);
+          headGroup.rotation.order = 'YXZ';
+          headGroup.rotation.y = -(Number(it.pan ?? 0) * Math.PI) / 180;
+          headGroup.rotation.x = masked ? -0.78 : 0.24;
+          node.add(headGroup);
+
+          const camHit = new T.Mesh(sharedHitGeo, sharedHitMat);
+          camHit.userData.deviceId = it.id;
+          housing.userData.deviceId = it.id;
+          lensRing.userData.deviceId = it.id;
+          node.add(camHit);
+
+          const marker = new T.Sprite(new T.SpriteMaterial({
+            map: masked ? badgeCamOff : badgeCam,
+            transparent: true, depthTest: false, depthWrite: false, toneMapped: false
+          }));
+          marker.position.y = 0.22;
+          marker.renderOrder = 6;
+          marker.userData.deviceId = it.id;
+          node.add(marker);
+
+          deviceNodesGroup.add(node);
+          deviceVisuals.set(it.id, {
+            node, marker, hit: camHit, headGroup, lensLed, coneMesh,
+            baseYaw: aimYaw,
+            worldPos: new T.Vector3(wx, posY, wz),
+            isCamera: true,
+            isCeilingBulb: false
+          });
         } else {
           const tspec = types[it.type] || {};
           const hasCaps = Object.keys(tspec.caps || {}).length > 0;
@@ -912,6 +1198,7 @@
         }
       }
 
+      rebuildPrivacyVeils();
       lastTopologySig = planTopologySig(localPlan);
       updateSelectionRing(true);
       sun.shadow.needsUpdate = true;
@@ -927,8 +1214,9 @@
           const on = Boolean(it.power);
           const lvl = on ? (Number(it.level ?? 65) / 100) : 0;
           const hex = LAMP_TINT_MAP[it.color_temp] || '#ffd19b';
-          vis.tgtIntensity = lvl * (vis.maxIntensity || 7.8);
-          vis.tgtEmissive = lvl * 1.35;
+          const todBoost = currentAtmosphere.lampBoost;
+          vis.tgtIntensity = lvl * (vis.maxIntensity || 7.8) * todBoost;
+          vis.tgtEmissive = lvl * (todBoost > 1.8 ? 1.85 : 1.35);
           vis.tgtColor.set(hex);
           if (vis.marker) vis.marker.material.map = on ? badgeLampOn : badgeLampOff;
           if (reduced.matches) {
@@ -937,6 +1225,16 @@
             vis.light.color.copy(vis.tgtColor);
             vis.diffuser.emissive.copy(vis.tgtColor);
           }
+        } else if (vis.isCamera && vis.headGroup) {
+          const masked = !it.power || it.mode === '隐私遮蔽';
+          vis.headGroup.rotation.y = -(Number(it.pan ?? 0) * Math.PI) / 180;
+          vis.headGroup.rotation.x = masked ? -0.78 : 0.24;
+          if (vis.coneMesh) {
+            vis.coneMesh.visible = !masked;
+            vis.coneMesh.material.opacity = (it.id === activeDeviceId) ? 0.22 : 0.11;
+          }
+          if (vis.lensLed) vis.lensLed.material.color.set(!it.power ? '#64748b' : masked ? '#f59e0b' : '#22c55e');
+          if (vis.marker) vis.marker.material.map = masked ? badgeCamOff : badgeCam;
         } else if (vis.boxMesh) {
           const tspec = types[it.type] || {};
           let bodyHex = tspec.color || '#cbd5e1';
@@ -995,6 +1293,10 @@
         vis.boxMesh.scale.x = sx;
         vis.tgtScaleX = sx;
         repaint();
+      } else if (capKey === 'pan' && vis.isCamera && vis.headGroup) {
+        vis.headGroup.rotation.y = -(Number(numVal) * Math.PI) / 180;
+        repaint();
+        scheduleCamFeedRefresh(item, numVal);
       }
     }
 
@@ -1120,10 +1422,23 @@
       installingBulb = false;
       cursorGroup.visible = false;
       canvas.classList.remove('is-installing');
-      el('installBulb').setAttribute('aria-pressed', 'false');
-      el('installBulb').textContent = '安装灯泡';
       el('bulbNotice').textContent = '';
       repaint();
+    }
+
+    function startInstallBulb() {
+      if (!isScanMode()) { showToast('仅客厅吊顶支持安装吸顶灯', true); return; }
+      if (walkMode) toggleWalk();
+      cancelDevicePlacement();
+      unfocusBulb();
+      installingBulb = true;
+      canvas.classList.add('is-installing');
+      el('bulbNotice').textContent = '点击客厅地面安装吸顶灯（按 Esc 取消）';
+      selectedRoom = 'living'; zoom = 1; passage.visible = false;
+      syncTimeOfDayAtmosphere();
+      syncUI();
+      move({ speed: 12 });
+      showToast('点击客厅位置安装吸顶灯');
     }
 
     function lookAtRoom(id, door = null) {
@@ -1145,18 +1460,17 @@
         if (rmDev) activeDeviceId = rmDev.id;
       }
       updateSelectionRing();
+      syncTimeOfDayAtmosphere();
       syncUI();
       updateURL();
       move({ speed: door ? 8.4 : 10.4 });
-      if (id && !el('camStrip').hidden && camAttachment && !camAttachment.isUpload) {
-        captureIndoorRoomCamera(id);
-      }
     }
 
     function setView2D(to2D) {
       if (plan2D === to2D && !focusPoint) return;
       unfocusBulb();
       plan2D = to2D;
+      syncTimeOfDayAtmosphere();
       syncUI();
       updateURL();
       move({ speed: 11.5 });
@@ -1168,14 +1482,22 @@
     }
 
     function shortStateText(it) {
-      if (it.type === 'lamp') return it.power ? `${it.level ?? 65}%` : '关闭';
-      if (it.type === 'ac') return it.power ? (it.mode === '送风' ? '送风' : `${it.target ?? 26}°`) : '关闭';
-      if (it.type === 'curtain') {
+      const dOv = snapshot?.device_overrides?.[it.id];
+      const rm = roomOfPlanItem(it);
+      const inGrace = rm && snapshot?.grace_rooms?.[rm.id] !== undefined && it.type === 'lamp' && it.power;
+      let base = '';
+      if (it.type === 'lamp') base = it.power ? `${it.level ?? 65}%` : '关闭';
+      else if (it.type === 'ac') base = it.power ? (it.mode === '送风' ? '送风' : `${it.target ?? 26}°`) : '关闭';
+      else if (it.type === 'curtain') {
         const p = Number(it.position ?? 0);
-        return p <= 3 ? '已关' : p >= 97 ? '全开' : `${p}%`;
-      }
-      if ('power' in it) return it.power ? '开启' : '关闭';
-      return '';
+        base = p <= 3 ? '已关' : p >= 97 ? '全开' : `${p}%`;
+      } else if (it.type === 'camera') {
+        base = !it.power ? '已休眠' : (it.mode || '实时看护');
+      } else if ('power' in it) base = it.power ? '开启' : '关闭';
+
+      if (inGrace) return `${base} · 即将关`;
+      if (dOv) return `${base} · 手动`;
+      return base;
     }
 
     function isItemOn(it) {
@@ -1188,6 +1510,7 @@
       if (it.type === 'lamp') return { cls: 'is-lamp', svg: ICONS.bulb };
       if (it.type === 'ac') return { cls: it.mode === '制热' ? 'is-ac-heat' : 'is-ac-cool', svg: it.mode === '制热' ? ICONS.flame : ICONS.snow };
       if (it.type === 'curtain') return { cls: 'is-curtain', svg: ICONS.curtain };
+      if (it.type === 'camera') return { cls: 'is-camera', svg: ICONS.camera };
       return { cls: 'is-generic', svg: ICONS.power };
     }
 
@@ -1195,19 +1518,64 @@
     let prevCtrlSchemaKey = '';
     let prevThermoVal = null;
 
+    let memberStripMarkup = '';
+
     function syncUI() {
       el('orbitView').setAttribute('aria-pressed', String(!plan2D));
       el('topView').setAttribute('aria-pressed', String(plan2D));
-      el('installBulb').hidden = !isScanMode();
       updatePersonUI();
 
       const titles = { house: '我的家', apartment: '三居室', custom: '空白户型' };
       el('homeTitleText').textContent = titles[currentKey] || '我的家';
 
-      // Scenes (Patch in-place when button IDs match to preserve sliding pill thumb!)
+      const isGuest = snapshot?.role === 'guest';
+      const gBanner = el('guestBanner');
+      if (gBanner) {
+        if (isGuest) {
+          const gp = snapshot?.guest_pass;
+          const expTxt = gp?.expires_at
+            ? `有效至 ${new Date(gp.expires_at * 1000).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}`
+            : '访客模式';
+          const wifiTxt = gp?.wifi_note ? ` · Wi-Fi ${gp.wifi_note}` : '';
+          gBanner.innerHTML = `
+            <span class="guest-banner-txt">欢迎来做客${esc(wifiTxt)} · ${esc(expTxt)}</span>
+            <div class="ctrl-sub-row" style="gap:5px">
+              <button type="button" class="guest-req-btn" id="guestQuickReqBtn">临时申请</button>
+              <button type="button" class="guest-req-btn" id="guestExitBtn">退出访客</button>
+            </div>`;
+          gBanner.hidden = false;
+          const exitBtn = el('guestExitBtn');
+          if (exitBtn) {
+            exitBtn.onclick = async () => {
+              const ok = await api.switchRole();
+              if (ok) applySnapshot(await api.get(currentKey), false);
+            };
+          }
+          const rqBtn = el('guestQuickReqBtn');
+          if (rqBtn) {
+            rqBtn.onclick = async () => {
+              const livingAc = localPlan?.items.find(x => x.type === 'ac');
+              const reqBody = livingAc
+                ? { summary: `将${livingAc.name}临时调至 21°C`, actions: [{ deviceId: livingAc.id, capability: 'power', value: true }, { deviceId: livingAc.id, capability: 'target', value: 21 }] }
+                : { summary: '临时开启公共区全亮照明', actions: localPlan.items.filter(x => x.type === 'lamp').slice(0, 1).map(x => ({ deviceId: x.id, capability: 'power', value: true })) };
+              try {
+                const res = await api.requestGuestAction(currentKey, reqBody);
+                applySnapshot(res.snapshot, false);
+                showToast('已发送申请，等待主人确认');
+              } catch (err) { showToast(err.message, true); }
+            };
+          }
+        } else {
+          gBanner.hidden = true;
+        }
+      }
+      el('sceneStrip').hidden = isGuest;
+
+      // Scenes: 4 High-Frequency Anchors + Any Pinned Custom Scenes
       const scenes = snapshot?.scenes || {};
-      const sOrder = ['normal', 'home', 'away', 'sleep', ...Object.keys(scenes).filter(k => !['home', 'away', 'sleep'].includes(k))];
-      const sNames = { normal: '日常', home: '回家', away: '离家', sleep: '睡眠' };
+      const pinnedCustom = Object.keys(scenes).filter(k => !scenes[k]?.builtin && scenes[k]?.pinned).slice(0, 2);
+      const sOrder = ['normal', 'arriving', 'away', 'sleep', ...pinnedCustom];
+      const sNames = { normal: '日常', arriving: '快到家', home: '回家', away: '离家', sleep: '睡眠' };
       const sceneStrip = el('sceneStrip');
       const curSceneBtns = [...sceneStrip.querySelectorAll('button[data-scene]')];
       if (curSceneBtns.length === sOrder.length && curSceneBtns.every((b, i) => b.dataset.scene === sOrder[i])) {
@@ -1224,23 +1592,61 @@
         }).join('');
       }
 
-      // Rooms (Patch aria-pressed in-place when room list matches)
+      const members = (snapshot?.role !== 'guest' && Array.isArray(snapshot?.members)) ? snapshot.members : [];
+      const activeMember = members.find(m => m.id === snapshot?.active_member_id) || members[0] || null;
+      const heroDock = el('userHeroDock');
+      const heroBtn = el('activeUserBtn');
+      const heroPeers = el('userHeroPeers');
+      const butlerInp = el('butlerInput');
+      const avatarMarkup = mb => mb.avatar_url
+        ? `<img class="user-hero-img" src="${esc(mb.avatar_url)}" alt="${esc(mb.name)}">`
+        : `<span class="tv-av is-hero tv-av-${esc(mb.avatar_color || 'blue')}"><span>${esc(memberInitial(mb))}</span></span>`;
+      if (heroDock && heroBtn) {
+        if (activeMember) {
+          heroBtn.innerHTML = `
+            <span class="user-hero-ring">${avatarMarkup(activeMember)}</span>
+            <span class="user-av-tag">${esc(activeMember.name)}</span>`;
+          heroBtn.setAttribute('aria-label', `当前成员 ${activeMember.name}，点击展开切换成员`);
+          if (heroPeers) {
+            const others = members.filter(m => String(m.id) !== String(activeMember.id));
+            heroPeers.innerHTML = others.map(mb => `
+              <button type="button" class="user-peer-btn" data-pick-member="${esc(mb.id)}" role="option" aria-selected="false" aria-label="切换为 ${esc(mb.name)}" title="${esc(mb.name)}">
+                <span class="user-hero-ring">${avatarMarkup(mb)}</span>
+                <span class="user-av-tag">${esc(mb.name)}</span>
+              </button>`).join('');
+          }
+          heroDock.hidden = false;
+        } else {
+          setMemberDockOpen(false);
+          heroDock.hidden = true;
+          heroBtn.innerHTML = '';
+          if (heroPeers) heroPeers.innerHTML = '';
+        }
+      }
+      if (butlerInp) {
+        butlerInp.placeholder = (!isGuest && activeMember)
+          ? `${activeMember.name}，想调灯、问温度或说「我要睡了」？`
+          : '想调灯、问温度或切换场景？';
+      }
+
+      // Rooms (For guests, quietly omit restricted rooms so there are zero awkward locked buttons!)
       if (localPlan) {
         const roomList = el('roomList');
-        const expectedRooms = ['__all__', ...localPlan.rooms.map(r => r.id)];
+        const visRooms = isGuest ? localPlan.rooms.filter(r => !r.restricted) : localPlan.rooms;
+        const expectedRooms = ['__all__', ...visRooms.map(r => r.id)];
         const curRoomBtns = [...roomList.querySelectorAll('button[data-room]')];
         if (curRoomBtns.length === expectedRooms.length && curRoomBtns.every((b, i) => b.dataset.room === expectedRooms[i])) {
           curRoomBtns.forEach((b, i) => {
             if (i === 0) b.setAttribute('aria-pressed', String(!selectedRoom));
             else {
-              const r = localPlan.rooms[i - 1];
+              const r = visRooms[i - 1];
               b.setAttribute('aria-pressed', String(selectedRoom === r.id));
               b.disabled = Boolean(r.restricted);
             }
           });
         } else {
           const whole = `<button type="button" data-room="__all__" aria-pressed="${!selectedRoom}">全屋</button>`;
-          const rms = localPlan.rooms.map(r =>
+          const rms = visRooms.map(r =>
             `<button type="button" data-room="${esc(r.id)}" aria-pressed="${selectedRoom === r.id}" ${r.restricted ? 'disabled' : ''}>${esc(shortRoomLabel(r))}</button>`
           ).join('');
           roomList.innerHTML = whole + rms;
@@ -1259,59 +1665,129 @@
 
       renderDevices();
       renderTakeoverBar();
-      renderEnvModal();
+      const mgBtn = el('manageBtn');
+      if (mgBtn) mgBtn.hidden = !snapshot?.permissions?.canEditLayout;
+      const mrBtn = el('moreMenuBtn');
+      if (mrBtn) mrBtn.hidden = !isScanMode() && !snapshot?.permissions?.canEditLayout;
+      manageStudio?.refresh();
       syncSlidingPills();
+    }
+
+    let lastNotifSig = '';
+
+    function renderOsNotif(bar, { tone = 'amber', title, body, actionsHTML }) {
+      const dock = el('notifDock');
+      const sig = `${tone}|${title}|${body}|${actionsHTML || ''}`;
+      if (sig === lastNotifSig && dock?.classList.contains('is-open')) return;
+      lastNotifSig = sig;
+      const iconMap = {
+        amber: '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>',
+        blue: '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="5"/><path d="M12 1v2M12 21v2M4.22 4.22l1.42 1.42M18.36 18.36l1.42 1.42M1 12h2M21 12h2"/></svg>',
+        slate: '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>'
+      };
+      bar.innerHTML = `
+        <div class="notif-icon ${tone === 'blue' ? 'is-blue' : (tone === 'slate' ? 'is-slate' : '')}" aria-hidden="true">${iconMap[tone] || iconMap.amber}</div>
+        <div class="notif-body">
+          <div class="notif-head">
+            <span class="notif-title">${esc(title)}</span>
+            <span class="notif-time">现在</span>
+          </div>
+          <p class="notif-text">${esc(body)}</p>
+          ${actionsHTML ? `<div class="notif-actions">${actionsHTML}</div>` : ''}
+        </div>`;
+      dock?.classList.add('is-open');
+      dock?.closest('.right-rail')?.classList.add('has-notif');
+    }
+
+    function hideOsNotif() {
+      lastNotifSig = '';
+      const dock = el('notifDock');
+      dock?.classList.remove('is-open');
+      dock?.closest('.right-rail')?.classList.remove('has-notif');
     }
 
     function renderTakeoverBar() {
       const bar = el('takeoverBar');
       if (!bar || !snapshot || !localPlan) return;
-      const ovs = snapshot.overrides || {};
-      const dues = snapshot.due || {};
+      const graceRooms = snapshot.grace_rooms || {};
       const activeItem = localPlan.items.find(x => x.id === activeDeviceId);
       const focusRid = selectedRoom || (activeItem && roomOfPlanItem(activeItem)?.id) || walkedRoom;
 
-      let rid = null;
-      if (focusRid && (ovs[focusRid] !== undefined || dues[focusRid] !== undefined)) rid = focusRid;
-      else rid = Object.keys(ovs)[0] || Object.keys(dues)[0] || null;
+      // Priority 0: Family Member Review & Grant for Pending Guest Requests
+      const pendingGuestReq = (snapshot.role !== 'guest')
+        ? (snapshot.guest_requests || []).find(r => r.status === 'pending')
+        : null;
+      if (pendingGuestReq) {
+        renderOsNotif(bar, {
+          tone: 'amber',
+          title: '访客申请',
+          body: pendingGuestReq.summary,
+          actionsHTML: `
+            <button type="button" class="is-primary" data-grant-req="${esc(pendingGuestReq.req_id)}">允许</button>
+            <button type="button" data-deny-req="${esc(pendingGuestReq.req_id)}">婉拒</button>`
+        });
+        return;
+      }
 
-      if (!rid) {
-        bar.hidden = true;
-        bar.innerHTML = '';
+      // Priority 0.5: Multi-User Shared Device Contention Compromise Notice
+      const conflictNotice = (snapshot.role !== 'guest') ? snapshot.conflict_notice : null;
+      if (conflictNotice) {
+        renderOsNotif(bar, {
+          tone: 'amber',
+          title: '家人设定协商',
+          body: conflictNotice.summary,
+          actionsHTML: `
+            <button type="button" class="is-primary" data-conflict-resolve="1">采纳建议</button>
+            <button type="button" data-conflict-resolve="0">保持现状</button>`
+        });
         return;
       }
-      const rObj = localPlan.rooms.find(r => r.id === rid);
-      if (!rObj || rObj.restricted) {
-        bar.hidden = true;
+
+      // Priority 1: Soft Pre-Dim Grace Warning (Only When Lights Are About to Auto-Off)
+      const graceRid = (focusRid && graceRooms[focusRid] !== undefined) ? focusRid : Object.keys(graceRooms)[0];
+      if (graceRid) {
+        const rObj = localPlan.rooms.find(r => r.id === graceRid);
+        if (rObj && !rObj.restricted) {
+          renderOsNotif(bar, {
+            tone: 'blue',
+            title: '灯光提示',
+            body: `${shortRoomLabel(rObj)}即将关灯`,
+            actionsHTML: `<button type="button" class="is-primary" data-hold-room="${esc(graceRid)}">暂不关灯</button>`
+          });
+          return;
+        }
+      }
+
+      // Priority 1.5: Active Temporary Activity Scene
+      const activeActs = snapshot.active_activities || {};
+      const activeActIds = Object.keys(activeActs);
+      if (activeActIds.length) {
+        const aid = activeActIds[0];
+        const actInfo = activeActs[aid];
+        renderOsNotif(bar, {
+          tone: 'blue',
+          title: '场景进行中',
+          body: `正在「${actInfo.name || aid}」`,
+          actionsHTML: `<button type="button" class="is-primary" data-exit-act="${esc(aid)}">退出还原</button>`
+        });
         return;
       }
-      const rName = shortRoomLabel(rObj);
-      if (ovs[rid] !== undefined) {
-        const sec = ovs[rid];
-        const pinned = sec < 0;
-        bar.innerHTML = `
-          <span class="takeover-info">
-            <span class="takeover-dot ${pinned ? 'is-pinned' : ''}"></span>
-            <span>${esc(rName)} · ${pinned ? '已固定手动' : `手动接管 ${sec}s`}</span>
-          </span>
-          <span class="takeover-actions">
-            ${pinned ? '' : `<button type="button" data-hold-room="${esc(rid)}">固定</button>`}
-            <button type="button" data-rel-room="${esc(rid)}">恢复自动</button>
-          </span>`;
-        bar.hidden = false;
+
+      // Priority 2: Periodic Silent Home Inspection Alert
+      const insAlert = (snapshot.role !== 'guest') ? snapshot.inspection_alert : null;
+      if (insAlert) {
+        renderOsNotif(bar, {
+          tone: 'amber',
+          title: '巡检提醒',
+          body: insAlert.summary,
+          actionsHTML: `
+            <button type="button" class="is-primary" data-ins-apply>一键关闭</button>
+            <button type="button" data-ins-dismiss>忽略</button>`
+        });
         return;
       }
-      if (dues[rid] !== undefined) {
-        bar.innerHTML = `
-          <span class="takeover-info">
-            <span class="takeover-dot is-due"></span>
-            <span>${esc(rName)} · ${dues[rid]}s 后自动关灯</span>
-          </span>
-          <span class="takeover-actions">
-            <button type="button" data-hold-room="${esc(rid)}">保持手动</button>
-          </span>`;
-        bar.hidden = false;
-      }
+
+      hideOsNotif();
     }
 
     function renderDevices() {
@@ -1319,7 +1795,16 @@
       const smarts = localPlan.items.filter(it => Object.keys(types[it.type]?.caps || {}).length > 0);
       const inRoom = selectedRoom
         ? smarts.filter(it => roomOfPlanItem(it)?.id === selectedRoom || (selectedRoom === 'living' && it.mount === 'ceiling'))
-        : smarts;
+        : [...smarts].sort((a, b) => {
+            const rank = it => {
+              const rm = roomOfPlanItem(it)?.id;
+              if (it.type === 'camera' && rm === 'living') return 1;
+              if (rm === 'living') return 0;
+              if (it.type === 'camera') return 2;
+              return 3;
+            };
+            return rank(a) - rank(b);
+          });
       const tiles = (inRoom.length ? inRoom : smarts).slice(0, 8);
 
       if (!activeDeviceId || !tiles.some(x => x.id === activeDeviceId)) {
@@ -1379,8 +1864,11 @@
       const vis = deviceVisuals.get(item.id);
       const canCloseup = Boolean(vis?.isCeilingBulb);
       const isCloseup = closeupBulbId === item.id;
-      const canRemove = Boolean(snapshot?.permissions?.canEditLayout) && (item.mount === 'ceiling' || !isScanMode());
-      const schemaKey = `${item.type}|${canCloseup ? 1 : 0}|${canRemove && item.mount === 'ceiling' ? 1 : 0}`;
+      const canRemove = Boolean(snapshot?.permissions?.canEditLayout) && (item.mount === 'ceiling' || !isScanMode() || item.type === 'camera');
+      const camActive = item.type === 'camera' && Boolean(item.power) && item.mode !== '隐私遮蔽';
+      const schemaKey = item.type === 'camera'
+        ? `camera|${camActive ? 1 : 0}|${canRemove ? 1 : 0}`
+        : `${item.type}|${canCloseup ? 1 : 0}|${canRemove && item.mount === 'ceiling' ? 1 : 0}`;
 
       // 2. Patch Controls In-Place when same control schema is mounted (smooth slider glide & pill slide!)
       if (schemaKey === prevCtrlSchemaKey && box.children.length > 0 && !sliderDrag) {
@@ -1454,6 +1942,37 @@
           syncSlidingPills(box);
           return;
         }
+        if (item.type === 'camera') {
+          const masked = !item.power || item.mode === '隐私遮蔽';
+          const track = box.querySelector('[data-drag-cap="pan"]');
+          if (track) {
+            const pVal = Number(item.pan ?? 0);
+            const pct = Math.round(((pVal + 60) / 120) * 100);
+            track.style.setProperty('--pct', `${pct}%`);
+            track.classList.toggle('is-locked', masked);
+          }
+          const vPan = el('val-pan');
+          if (vPan) vPan.textContent = `${Number(item.pan ?? 0)}°`;
+          box.querySelectorAll('[data-enum-cap="mode"]').forEach(b => {
+            b.setAttribute('aria-pressed', String((item.mode || '实时看护') === b.dataset.enumVal));
+            b.disabled = busy;
+          });
+          box.querySelectorAll('[data-enum-cap="night_vision"]').forEach(b => {
+            b.setAttribute('aria-pressed', String((item.night_vision || '自动') === b.dataset.enumVal));
+            b.disabled = busy;
+          });
+          const stTxtEl = box.querySelector('[data-cam-mode-badge]');
+          if (stTxtEl) stTxtEl.textContent = item.mode || '实时看护';
+          const wakeBtn = box.querySelector('[data-cam-wake]');
+          if (wakeBtn) wakeBtn.disabled = busy;
+          const rmBtn = box.querySelector('[data-remove]');
+          if (rmBtn) rmBtn.disabled = busy;
+          const relBtn = box.querySelector('[data-rel-dev]');
+          if (relBtn) relBtn.disabled = busy;
+          if (camActive) scheduleCamFeedRefresh(item);
+          syncSlidingPills(box);
+          return;
+        }
       }
 
       const animateSchemaSwap = prevCtrlSchemaKey && prevCtrlSchemaKey !== schemaKey;
@@ -1522,6 +2041,45 @@
             <button type="button" data-preset-cap="position" data-preset-val="50" aria-pressed="${pos > 45 && pos < 55}">半开</button>
             <button type="button" data-preset-cap="position" data-preset-val="100" aria-pressed="${pos >= 97}">全开</button>
           </div>`;
+      } else if (item.type === 'camera') {
+        const panVal = Number(item.pan ?? 0);
+        const panPct = Math.round(((panVal + 60) / 120) * 100);
+        const masked = !item.power || item.mode === '隐私遮蔽';
+        const modes = caps.mode || ['实时看护', '移动侦测', '隐私遮蔽'];
+        const nvs = caps.night_vision || ['自动', '开启', '关闭'];
+        const cachedSrc = camLiveFeedMap.get(item.id) || '';
+        const viewportHTML = masked
+          ? `<div class="cam-ctrl-shutter">
+               <span>${!item.power ? '摄像头已休眠' : '镜头已物理遮蔽'}</span>
+               <button type="button" data-cam-wake="${esc(item.id)}" ${busy ? 'disabled' : ''}>恢复实时看护</button>
+             </div>`
+          : `<img id="camDevFeedImg" src="${esc(cachedSrc)}" alt="${esc(item.name)}实时画面">
+             <div class="cam-ctrl-top">
+               <span class="cam-ctrl-status"><span class="cam-live-dot" aria-hidden="true"></span><span data-cam-mode-badge>${esc(item.mode || '实时看护')}</span></span>
+               <div class="cam-ctrl-acts">
+                 <button type="button" class="cam-ctrl-pill" data-cam-ask="${esc(item.id)}">问管家</button>
+                 <button type="button" class="cam-ctrl-pill" data-cam-upload>上传</button>
+               </div>
+             </div>`;
+        box.innerHTML = `
+          <div class="cam-ctrl-viewport">${viewportHTML}</div>
+          <div class="seg-bar">
+            ${modes.map(m => `<button type="button" data-enum-cap="mode" data-enum-val="${esc(m)}" aria-pressed="${(item.mode || '实时看护') === m}" ${busy ? 'disabled' : ''}>${esc(m)}</button>`).join('')}
+          </div>
+          <div class="thick-slider ${masked ? 'is-locked' : ''}" data-drag-cap="pan" data-min="-60" data-max="60" data-unit="°" style="--pct:${panPct}%;--fill-grad:linear-gradient(90deg,#a7f3d0,#10b981)">
+            <div class="thick-slider-fill"></div>
+            <div class="thick-slider-overlay">
+              <span class="thick-slider-label"><span>云台视角</span></span>
+              <span class="thick-slider-val" id="val-pan">${panVal}°</span>
+            </div>
+          </div>
+          <div class="ctrl-sub-row">
+            <div class="seg-bar" style="flex:1">
+              ${nvs.map(v => `<button type="button" data-enum-cap="night_vision" data-enum-val="${esc(v)}" aria-pressed="${(item.night_vision || '自动') === v}" ${busy ? 'disabled' : ''}>夜视·${esc(v)}</button>`).join('')}
+            </div>
+            ${canRemove ? `<button type="button" class="sub-pill is-danger" data-remove>移除</button>` : ''}
+          </div>`;
+        if (camActive) scheduleCamFeedRefresh(item);
       } else {
         box.innerHTML = Object.keys(caps).filter(k => k !== 'power').map(ck => {
           const dom = caps[ck], meta = capMeta[ck] || {};
@@ -1541,6 +2099,14 @@
         }).join('');
       }
 
+      if (snapshot?.role !== 'guest' && snapshot?.device_overrides?.[item.id]) {
+        box.insertAdjacentHTML('beforeend', `
+          <div class="ctrl-ov-row">
+            <span>当前为手动设定</span>
+            <button type="button" class="sub-pill" data-rel-dev="${esc(item.id)}" ${busy ? 'disabled' : ''}>恢复自动</button>
+          </div>`);
+      }
+
       if (animateSchemaSwap) {
         box.classList.remove('is-switching');
         void box.offsetWidth;
@@ -1549,30 +2115,94 @@
       syncSlidingPills(box);
     }
 
-    function renderEnvModal() {
-      if (!snapshot) return;
-      const clim = snapshot.climate || {};
-      const f = el('envForm');
-      if (!f.contains(document.activeElement)) {
-        const s = clim.season || '夏';
-        f.elements.season.value = s;
-        el('seasonSeg').querySelectorAll('[data-season]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.season === s)));
-        f.elements.indoor.value = clim.indoor ?? 26;
-        f.elements.humidity.value = clim.humidity ?? 55;
-        f.elements.lux.value = clim.lux ?? 120;
-      }
-      el('occMatrix').innerHTML = (localPlan?.rooms || []).filter(r => !r.restricted).map(r => {
-        const occ = Boolean(snapshot.occupied?.[r.id]);
-        const ov = snapshot.overrides?.[r.id];
-        const isManual = ov !== undefined;
-        return `<div class="occ-row">
-          <span>${esc(r.name)}</span>
-          <button type="button" data-auto-toggle="${esc(r.id)}" aria-pressed="${isManual}">${ov === -1 ? '手动锁' : isManual ? `接管${ov}s` : '自动'}</button>
-          <button type="button" data-dnd="${esc(r.id)}" aria-pressed="${Boolean(r.sleep)}">${r.sleep ? '免打扰' : '常规'}</button>
-          <button type="button" data-occ="${esc(r.id)}" aria-pressed="${occ}">${occ ? '有人' : '无人'}</button>
-        </div>`;
-      }).join('');
+    let sceneStaging = null;
+    let stagingCommands = 0;
+    const stageBar = el('sceneStageBar');
+    const stageStatus = document.createElement('span');
+    stageStatus.setAttribute('aria-live', 'polite');
+    const stageButtons = document.createElement('div');
+    const stageSync = document.createElement('button');
+    const stageCancel = document.createElement('button');
+    for (const [button, label] of [[stageSync, '同步改动回场景'], [stageCancel, '取消']]) {
+      button.type = 'button';
+      button.textContent = label;
+      stageButtons.append(button);
     }
+    stageBar.append(stageStatus, stageButtons);
+
+    function renderSceneStage() {
+      stageBar.hidden = !sceneStaging;
+      if (!sceneStaging) return;
+      stageStatus.textContent = `正在调配「${sceneStaging.sceneName}」· 已改 ${sceneStaging.touched.size} 台`;
+      stageSync.disabled = stagingCommands > 0;
+    }
+
+    function startSceneStaging({ sceneName, onFinish, onCancel }) {
+      sceneStaging = { sceneName, touched: new Map(), onFinish, onCancel };
+      stagingCommands = 0;
+      renderSceneStage();
+    }
+
+    stageSync.onclick = () => {
+      if (!sceneStaging || stagingCommands) return;
+      const { touched, onFinish } = sceneStaging;
+      const captured = (localPlan?.items || []).flatMap(item => {
+        const keys = touched.get(item.id);
+        if (!keys) return [];
+        const fields = types[item.type]?.caps || {};
+        let caps;
+        if ('power' in fields && item.power === false) caps = { power: false };
+        else if (!('power' in fields) && 'position' in fields) caps = { position: item.position };
+        else {
+          caps = Object.fromEntries([...keys].filter(key => item[key] !== undefined).map(key => [key, item[key]]));
+          if ('power' in fields && item.power === true) caps.power = true;
+        }
+        return [{ deviceId: item.id, caps }];
+      });
+      sceneStaging = null;
+      renderSceneStage();
+      onFinish(captured);
+    };
+
+    stageCancel.onclick = () => {
+      if (!sceneStaging) return;
+      const { onCancel } = sceneStaging;
+      sceneStaging = null;
+      renderSceneStage();
+      showToast('已返回编辑');
+      onCancel();
+    };
+
+    const manageStudio = window.createHomeManageStudio?.({
+      api,
+      getKey: () => currentKey,
+      getSnapshot: () => snapshot,
+      getTypes: () => types,
+      setTypes: t => { types = t; renderDevices(); },
+      applySnapshot: (snap, resetCam) => applySnapshot(snap, resetCam),
+      shortRoomLabel,
+      roomOfPlanItem,
+      shortStateText,
+      focusDevice: did => {
+        activeDeviceId = did;
+        const it = localPlan?.items.find(x => x.id === did);
+        const rm = it ? roomOfPlanItem(it) : null;
+        if (rm && !rm.restricted) lookAtRoom(rm.id);
+        updateSelectionRing();
+        renderDevices();
+        repaint();
+      },
+      startSceneStaging,
+      isSceneStaging: () => Boolean(sceneStaging),
+      startDevicePlacement,
+      startInstallBulb,
+      isScanMode,
+      switchRole: async () => {
+        const ok = await api.switchRole();
+        if (ok) applySnapshot(await api.get(currentKey), false);
+      },
+      showToast
+    });
 
     // ==========================================================================
     // Snapshot & Commands
@@ -1580,6 +2210,7 @@
     function applySnapshot(next, resetView = false) {
       snapshot = next;
       localPlan = clone(next.plan);
+      syncTimeOfDayAtmosphere();
       if (resetView || planTopologySig(localPlan) !== lastTopologySig) {
         rebuild3DFromPlan();
       } else {
@@ -1590,14 +2221,15 @@
         selectedRoom = null; zoom = 1; focusPoint = null; closeupBulbId = null;
         move({ speed: 11.5 });
       }
-      if (!el('camStrip').hidden && camAttachment && !camAttachment.isUpload) {
-        captureIndoorRoomCamera(camAttachment.room);
-      }
+      const curCam = localPlan?.items.find(x => x.id === activeDeviceId && x.type === 'camera' && x.power && x.mode !== '隐私遮蔽');
+      if (curCam) scheduleCamFeedRefresh(curCam);
     }
 
     async function sendCmd(deviceId, capability, value) {
       if (busyDevices.has(deviceId)) return;
       busyDevices.add(deviceId);
+      const staging = sceneStaging;
+      if (staging) { stagingCommands++; renderSceneStage(); }
 
       // Optimistic 0-latency 3D + UI transition on user click!
       const optItem = localPlan?.items?.find(x => x.id === deviceId);
@@ -1608,9 +2240,16 @@
       }
 
       try {
-        const res = await api.command(currentKey, deviceId, capability, value, 'ok');
+        const actorId = snapshot?.role !== 'guest' ? (snapshot?.active_member_id || null) : null;
+        const res = await api.command(currentKey, deviceId, capability, value, 'ok', actorId);
         busyDevices.delete(deviceId);
-        applySnapshot(res.snapshot, false);
+        const next = res.snapshot;
+        if (staging && sceneStaging === staging && res.result === 'ok') {
+          if (!staging.touched.has(deviceId)) staging.touched.set(deviceId, new Set());
+          staging.touched.get(deviceId).add(capability);
+          renderSceneStage();
+        }
+        applySnapshot(next, false);
       } catch (err) {
         busyDevices.delete(deviceId);
         if (snapshot) {
@@ -1619,11 +2258,13 @@
         }
         showToast(err.message, true);
         renderDevices();
+      } finally {
+        if (staging && sceneStaging === staging) { stagingCommands--; renderSceneStage(); }
       }
     }
 
     async function switchHomePlan(nextKey) {
-      if (nextKey === currentKey) return;
+      if (nextKey === currentKey || sceneStaging) return;
       if (walkMode) toggleWalk();
       cancelInstall();
       unfocusBulb();
@@ -1686,12 +2327,13 @@
         vx: 0, vz: 0, vYaw: 0, vPol: 0
       };
       canvas.setPointerCapture(e.pointerId);
-      if (installingBulb) {
+      if (installingBulb || placingDevice) {
         const hitFloor = raycastFloor(e);
         if (hitFloor) {
           cursorGroup.visible = true;
           cursorGroup.position.set(hitFloor.x, 0.012, hitFloor.z);
-          ringMat.color.set(bulbPlacementError(hitFloor) ? '#b44738' : '#287869');
+          const err = installingBulb ? bulbPlacementError(hitFloor) : devicePlacementError(hitFloor);
+          ringMat.color.set(err ? '#b44738' : '#287869');
           repaint();
         }
       }
@@ -1699,16 +2341,16 @@
 
     canvas.addEventListener('pointermove', e => {
       // Fast bailout: zero raycasting & zero layout reads on idle mouse hover!
-      if (!installingBulb && pointer?.id !== e.pointerId) return;
+      if (!installingBulb && !placingDevice && pointer?.id !== e.pointerId) return;
 
-      if (installingBulb && (!pointer || !pointer.dragged)) {
+      if ((installingBulb || placingDevice) && (!pointer || !pointer.dragged)) {
         const hitFloor = raycastFloor(e);
         if (hitFloor) {
           cursorGroup.visible = true;
           cursorGroup.position.set(hitFloor.x, 0.012, hitFloor.z);
-          const err = bulbPlacementError(hitFloor);
+          const err = installingBulb ? bulbPlacementError(hitFloor) : devicePlacementError(hitFloor);
           ringMat.color.set(err ? '#b44738' : '#287869');
-          el('bulbNotice').textContent = err || '点击客厅位置安装灯泡';
+          el('bulbNotice').textContent = err || (installingBulb ? '点击客厅位置安装灯泡' : `点击房间地面摆放「${placingDevice.name}」（按 Esc 取消）`);
           repaint();
         }
       }
@@ -1751,6 +2393,20 @@
       }
 
       const hitFloor = raycastFloor(e);
+      if (placingDevice && hitFloor) {
+        const err = devicePlacementError(hitFloor);
+        if (err) { showToast(err, true); return; }
+        const [px, py] = worldToPlan(hitFloor.x, hitFloor.z);
+        const spec = placingDevice;
+        try {
+          const res = await api.addDevice(currentKey, { ...spec, x: px, y: py });
+          cancelDevicePlacement();
+          activeDeviceId = res.item.id;
+          applySnapshot(res.snapshot, false);
+          showToast(`已摆放「${res.item.name}」`);
+        } catch (ex) { showToast(ex.message, true); }
+        return;
+      }
       if (installingBulb && hitFloor) {
         const err = bulbPlacementError(hitFloor);
         if (err) { showToast(err, true); return; }
@@ -1788,7 +2444,9 @@
     document.addEventListener('keydown', e => {
       if (e.key === 'Escape') {
         closeMenu();
+        setMemberDockOpen(false);
         cancelInstall();
+        cancelDevicePlacement();
         unfocusBulb();
         if (walkMode) toggleWalk();
       }
@@ -1860,26 +2518,70 @@
     el('orbitView').onclick = () => setView2D(false);
     el('topView').onclick = () => setView2D(true);
     el('walkToggle').onclick = toggleWalk;
+
+    if (el('weatherPillBtn')) {
+      el('weatherPillBtn').onclick = e => {
+        e.stopPropagation();
+        const pop = el('timeWeatherPop');
+        const opening = pop.hidden;
+        pop.hidden = !opening;
+        el('weatherPillBtn').setAttribute('aria-expanded', String(opening));
+      };
+      document.addEventListener('pointerdown', e => {
+        const pop = el('timeWeatherPop');
+        if (pop && !pop.hidden && !e.target.closest('.time-weather-wrap')) {
+          pop.hidden = true;
+          el('weatherPillBtn').setAttribute('aria-expanded', 'false');
+        }
+      });
+    }
+    if (el('twHourRange')) {
+      let hourCommitTimer = null;
+      el('twHourRange').oninput = e => {
+        localScrubHour = Number(e.target.value);
+        syncTimeOfDayAtmosphere();
+        sync3DStatesFromPlan();
+        repaint();
+        clearTimeout(hourCommitTimer);
+        hourCommitTimer = setTimeout(async () => {
+          const val = localScrubHour;
+          localScrubHour = null;
+          try { applySnapshot(await api.environment(currentKey, { climate: { sim_hour: val } }), false); } catch {}
+        }, 180);
+      };
+    }
+    if (el('twWeatherBtns')) {
+      el('twWeatherBtns').onclick = async e => {
+        const b = e.target.closest('[data-w]');
+        if (!b) return;
+        const w = b.dataset.w;
+        const climBody = w === '雾霾' ? { weather: '阴', pm25: 125 } : { weather: w, pm25: 32 };
+        try { applySnapshot(await api.environment(currentKey, { climate: climBody }), false); }
+        catch (err) { showToast(err.message, true); }
+      };
+    }
+    if (el('twLiveBtn')) {
+      el('twLiveBtn').onclick = async () => {
+        localScrubHour = null;
+        try { applySnapshot(await api.environment(currentKey, { climate: { sim_hour: null } }), false); showToast('已同步实时时间'); }
+        catch (err) { showToast(err.message, true); }
+      };
+    }
+    if (el('twSyncWeatherBtn')) {
+      el('twSyncWeatherBtn').onclick = async () => {
+        try {
+          const res = await api.syncWeather(currentKey);
+          applySnapshot(res.snapshot, false);
+          showToast(`天气已更新：${res.weather.weather} ${res.weather.outdoor}°C`);
+        } catch (err) { showToast(err.message, true); }
+      };
+    }
     el('reset').onclick = () => {
-      cancelInstall(); unfocusBulb();
+      cancelInstall(); cancelDevicePlacement(); unfocusBulb();
       selectedRoom = null; zoom = 1; yaw3 = YAW; tilt3 = ANGLE; passage.visible = false;
+      syncTimeOfDayAtmosphere();
       syncUI();
       move({ speed: 12.5 });
-    };
-
-    el('installBulb').onclick = () => {
-      if (!isScanMode()) return;
-      if (installingBulb) { cancelInstall(); return; }
-      if (walkMode) toggleWalk();
-      unfocusBulb();
-      installingBulb = true;
-      canvas.classList.add('is-installing');
-      el('installBulb').setAttribute('aria-pressed', 'true');
-      el('installBulb').textContent = '取消安装';
-      el('bulbNotice').textContent = '点击客厅地面安装灯泡';
-      selectedRoom = 'living'; zoom = 1; passage.visible = false;
-      syncUI();
-      move({ speed: 12 });
     };
 
     // Home Picker Menu
@@ -1891,42 +2593,85 @@
       ]);
     };
 
-    // More `⋯` Menu (Secondary Options Tucked Cleanly Out of Sight)
+    // Unified Home Management Entry
+    if (el('manageBtn')) {
+      el('manageBtn').onclick = () => manageStudio?.open('assets');
+    }
+
+    // More `⋯` Menu (Viewport Display & Quick Scan Actions Only)
     el('moreMenuBtn').onclick = () => {
-      const roleLabels = { admin: '管理员', member: '长辈', guest: '访客' };
       const items = [];
       if (isScanMode()) {
         items.push(
           { label: '显示家具', checked: showScanObjects, onPick: () => { showScanObjects = !showScanObjects; syncScanFinishes(); } },
-          { label: '类别着色', checked: colorScanByCategory, onPick: () => { colorScanByCategory = !colorScanByCategory; syncScanFinishes(); } },
-          { sep: true }
+          { label: '类别着色', checked: colorScanByCategory, onPick: () => { colorScanByCategory = !colorScanByCategory; syncScanFinishes(); } }
         );
       }
-      items.push(
-        { label: '环境与传感器…', onPick: () => { el('envModal').showModal(); requestAnimationFrame(() => syncSlidingPills(el('envModal'))); } },
-        { label: '新建场景…', onPick: openSceneSheet },
-        { label: '添加配件类型…', onPick: () => { el('typeErr').textContent = ''; el('typeModal').showModal(); } },
-        { label: '平面图编辑 ↗', onPick: () => { location.href = `floorplan-editor.html?plan=${encodeURIComponent(currentKey === 'house' ? 'apartment' : currentKey)}`; } },
-        { sep: true },
-        {
-          label: `成员：${roleLabels[snapshot?.role] || '管理员'}…`,
+      if (snapshot?.permissions?.canEditLayout) {
+        if (items.length) items.push({ sep: true });
+        items.push({
+          label: '巡检全屋状态',
           onPick: async () => {
-            const ok = await api.switchRole();
-            if (ok) applySnapshot(await api.get(currentKey), false);
+            try {
+              const res = await api.runInspection(currentKey);
+              applySnapshot(res.snapshot, false);
+              showToast(res.alert ? `巡检发现：${res.alert.summary}` : '全屋运行正常，没有忘关设备');
+            } catch (err) { showToast(err.message, true); }
           }
-        }
-      );
-      openMenu(el('moreMenuBtn'), items);
+        });
+      }
+      if (items.length) openMenu(el('moreMenuBtn'), items);
     };
 
     el('sceneStrip').onclick = async e => {
       const b = e.target.closest('[data-scene]');
       if (!b) return;
       try {
-        const res = await api.scene(currentKey, b.dataset.scene);
+        const res = await api.scene(currentKey, b.dataset.scene, {
+          active_room: selectedRoom || walkedRoom || null,
+          actor_id: snapshot?.role !== 'guest' ? (snapshot?.active_member_id || null) : null
+        });
+        if (res.needs_room && res.options?.length) {
+          renderOsNotif(el('takeoverBar'), {
+            tone: 'blue',
+            title: `开启「${res.scene_name}」`,
+            body: '请选择要在哪个房间开启',
+            actionsHTML: res.options.slice(0, 4).map(o => `<button type="button" data-scene-pick="${esc(res.scene)}:${esc(o.id)}">${esc(o.name)}</button>`).join('')
+          });
+          return;
+        }
         applySnapshot(res, false);
       } catch (err) { showToast(err.message, true); }
     };
+
+    function memberInitial(mb) {
+      return String(mb?.name || '?').trim().slice(0, 1);
+    }
+
+    if (el('activeUserBtn')) {
+      el('activeUserBtn').onclick = () => {
+        if (snapshot?.role === 'guest') return;
+        const members = snapshot?.members || [];
+        if (members.length <= 1) return;
+        setMemberDockOpen(!memberDockOpen);
+      };
+    }
+
+    if (el('userHeroPeers')) {
+      el('userHeroPeers').onclick = async e => {
+        const pick = e.target.closest('[data-pick-member]');
+        if (!pick) return;
+        const nextId = pick.dataset.pickMember;
+        setMemberDockOpen(false);
+        const activeId = snapshot?.active_member_id;
+        if (String(nextId) === String(activeId)) return;
+        const key = currentKey;
+        try {
+          const res = await api.setActiveMember(key, nextId);
+          if (currentKey === key) applySnapshot(res.snapshot, false);
+        } catch (err) { showToast(err.message || '切换失败', true); }
+      };
+    }
 
     el('roomList').onclick = e => {
       const b = e.target.closest('[data-room]');
@@ -1938,18 +2683,77 @@
     };
 
     el('takeoverBar').onclick = async e => {
+      const cfBtn = e.target.closest('[data-conflict-resolve]');
+      if (cfBtn) {
+        const accept = cfBtn.dataset.conflictResolve === '1';
+        try {
+          const res = await api.resolveConflict(currentKey, accept);
+          applySnapshot(res.snapshot, false);
+          showToast(res.explanation || (accept ? '已采纳折中建议' : '已保持现状'));
+        } catch (err) { showToast(err.message, true); }
+        return;
+      }
+      const grantReq = e.target.closest('[data-grant-req]');
+      if (grantReq) {
+        try {
+          const res = await api.reviewGuestRequest(currentKey, grantReq.dataset.grantReq, true);
+          applySnapshot(res.snapshot, false);
+          showToast('已单次放行访客申请');
+        } catch (err) { showToast(err.message, true); }
+        return;
+      }
+      const denyReq = e.target.closest('[data-deny-req]');
+      if (denyReq) {
+        try {
+          const res = await api.reviewGuestRequest(currentKey, denyReq.dataset.denyReq, false);
+          applySnapshot(res.snapshot, false);
+          showToast('已婉拒申请');
+        } catch (err) { showToast(err.message, true); }
+        return;
+      }
+      const insApply = e.target.closest('[data-ins-apply]');
+      if (insApply) {
+        try {
+          const res = await api.applyInspection(currentKey);
+          applySnapshot(res.snapshot, false);
+          showToast('已关闭空转设备');
+        } catch (err) { showToast(err.message, true); }
+        return;
+      }
+      const insDismiss = e.target.closest('[data-ins-dismiss]');
+      if (insDismiss) {
+        try { applySnapshot(await api.dismissInspection(currentKey), false); }
+        catch (err) { showToast(err.message, true); }
+        return;
+      }
+      const exitAct = e.target.closest('[data-exit-act]');
+      if (exitAct) {
+        try {
+          const res = await api.exitScene(currentKey, exitAct.dataset.exitAct);
+          applySnapshot(res.snapshot, false);
+          showToast(res.explanation || '已恢复之前状态');
+        } catch (err) { showToast(err.message, true); }
+        return;
+      }
+      const scPick = e.target.closest('[data-scene-pick]');
+      if (scPick) {
+        const [sid, rid] = scPick.dataset.scenePick.split(':');
+        try {
+          const res = await api.scene(currentKey, sid, { active_room: rid });
+          applySnapshot(res, false);
+        } catch (err) { showToast(err.message, true); }
+        return;
+      }
       const holdBtn = e.target.closest('[data-hold-room]');
       if (holdBtn) {
-        try {
-          applySnapshot(await api.environment(currentKey, { hold_override: holdBtn.dataset.holdRoom }), false);
-        } catch (err) { showToast(err.message, true); }
+        try { applySnapshot(await api.environment(currentKey, { hold_override: holdBtn.dataset.holdRoom }), false); }
+        catch (err) { showToast(err.message, true); }
         return;
       }
       const relBtn = e.target.closest('[data-rel-room]');
       if (relBtn) {
-        try {
-          applySnapshot(await api.environment(currentKey, { release_override: relBtn.dataset.relRoom }), false);
-        } catch (err) { showToast(err.message, true); }
+        try { applySnapshot(await api.environment(currentKey, { release_override: relBtn.dataset.relRoom }), false); }
+        catch (err) { showToast(err.message, true); }
       }
     };
 
@@ -2009,6 +2813,37 @@
 
       const enumBtn = e.target.closest('[data-enum-cap]');
       if (enumBtn) return sendCmd(item.id, enumBtn.dataset.enumCap, enumBtn.dataset.enumVal);
+
+      const wakeCam = e.target.closest('[data-cam-wake]');
+      if (wakeCam) {
+        if (!item.power) await sendCmd(item.id, 'power', true);
+        if (item.mode === '隐私遮蔽') await sendCmd(item.id, 'mode', '实时看护');
+        return;
+      }
+
+      const askCam = e.target.closest('[data-cam-ask]');
+      if (askCam) {
+        camAttachment = captureCameraDeviceFeed(item);
+        const inp = el('butlerInput');
+        if (inp) {
+          inp.placeholder = `向「${item.name}」提问画面情况…`;
+          inp.focus();
+        }
+        showToast(`已接入${item.name}画面，可直接提问`);
+        return;
+      }
+
+      if (e.target.closest('[data-cam-upload]')) {
+        el('camUploadInput')?.click();
+        return;
+      }
+
+      const relDevBtn = e.target.closest('[data-rel-dev]');
+      if (relDevBtn) {
+        try { applySnapshot(await api.environment(currentKey, { release_device: relDevBtn.dataset.relDev }), false); }
+        catch (err) { showToast(err.message, true); }
+        return;
+      }
 
       if (e.target.closest('[data-closeup]')) {
         if (closeupBulbId === item.id) { unfocusBulb(); return; }
@@ -2109,18 +2944,49 @@
       };
     }
 
-    function captureIndoorRoomCamera(requestedRoomId) {
+    function scheduleCamFeedRefresh(camItem, panOverride = null) {
+      if (camFeedFrame) cancelAnimationFrame(camFeedFrame);
+      camFeedFrame = requestAnimationFrame(() => {
+        camFeedFrame = 0;
+        const fresh = localPlan?.items.find(x => x.id === camItem.id) || camItem;
+        captureCameraDeviceFeed(fresh, panOverride);
+      });
+    }
+
+    function captureCameraDeviceFeed(itemOrRoomId, panOverride = null) {
       if (!localPlan) return null;
       const validRooms = localPlan.rooms.filter(r => !r.restricted);
-      let rid = requestedRoomId || selectedRoom || walkedRoom || 'living';
+      let camItem = (itemOrRoomId && typeof itemOrRoomId === 'object') ? itemOrRoomId : null;
+      let rid = camItem
+        ? (roomOfPlanItem(camItem)?.id || 'living')
+        : (itemOrRoomId || selectedRoom || walkedRoom || 'living');
       if (!validRooms.some(r => r.id === rid)) rid = validRooms[0]?.id || 'living';
+      if (!camItem) {
+        camItem = localPlan.items.find(it => it.type === 'camera' && roomOfPlanItem(it)?.id === rid && it.power && it.mode !== '隐私遮蔽')
+          || localPlan.items.find(it => it.type === 'camera' && it.power && it.mode !== '隐私遮蔽');
+      }
       const rObj = validRooms.find(r => r.id === rid);
       const rLabel = rObj ? shortRoomLabel(rObj) : '客厅';
 
       const pose = solveIndoorCameraPose(rid);
-      indoorCam.position.copy(pose.eye);
+      let eye = pose.eye.clone();
+      let target = pose.target.clone();
+      if (camItem) {
+        const [wx, wz] = planToWorld(camItem.x, camItem.y);
+        const dirX = pose.cx - wx, dirZ = pose.cz - wz;
+        const len = Math.hypot(dirX, dirZ) || 1;
+        // Step 0.16m inward from wall/corner so wall backs never clip the lens
+        eye.set(wx + (dirX / len) * 0.16, Math.min(pose.ceilY - 0.28, 2.02), wz + (dirZ / len) * 0.16);
+        const panDeg = Number(panOverride ?? camItem.pan ?? 0);
+        const panRad = -(panDeg * Math.PI) / 180;
+        const vx = pose.cx - eye.x, vz = pose.cz - eye.z;
+        const rx = vx * Math.cos(panRad) - vz * Math.sin(panRad);
+        const rz = vx * Math.sin(panRad) + vz * Math.cos(panRad);
+        target.set(eye.x + rx, 0.72, eye.z + rz);
+      }
+      indoorCam.position.copy(eye);
       indoorCam.up.set(0, 1, 0);
-      indoorCam.lookAt(pose.target);
+      indoorCam.lookAt(target);
       indoorCam.updateMatrixWorld();
 
       // Save main stage state
@@ -2138,7 +3004,9 @@
       const prevMarkerVis = new Map();
       for (const [did, v] of deviceVisuals) {
         prevDevVis.set(did, v.node.visible);
-        v.node.visible = true;
+        // Hide the shooting camera's own housing + FOV cone so it never occludes its own feed
+        v.node.visible = camItem ? (did !== camItem.id) : true;
+        if (v.coneMesh) v.coneMesh.visible = false;
         if (v.marker) {
           prevMarkerVis.set(did, v.marker.visible);
           v.marker.visible = false;
@@ -2163,9 +3031,11 @@
       const lampLvl = activeLamp ? (Number(activeLamp.level ?? 70) / 100) : 0;
       const envLux = Number(snapshot?.climate?.lux ?? 95);
       const daylight = activeLamp ? 0.42 : Math.max(0.06, Math.min(0.48, (envLux - 40) / 360));
+      const nvMode = camItem?.night_vision || '自动';
+      const irBoost = nvMode === '开启' ? 0.42 : (nvMode === '自动' && !activeLamp && daylight < 0.2 ? 0.25 : 0);
 
-      sky.intensity = 0.18 + daylight * 0.65 + lampLvl * 0.95;
-      sun.intensity = 0.08 + daylight * 0.45;
+      sky.intensity = 0.18 + daylight * 0.65 + lampLvl * 0.95 + irBoost;
+      sun.intensity = 0.08 + daylight * 0.45 + irBoost * 0.5;
 
       if (activeLamp) {
         const tintMap = { '暖白': '#ffd6a1', '自然光': '#fff4e0', '冷白': '#e0f0ff' };
@@ -2196,6 +3066,10 @@
       passage.visible = prevPassVis;
       for (const [did, v] of deviceVisuals) {
         v.node.visible = prevDevVis.get(did);
+        if (v.coneMesh) {
+          const dObj = localPlan.items.find(x => x.id === did);
+          v.coneMesh.visible = Boolean(dObj && dObj.power && dObj.mode !== '隐私遮蔽');
+        }
         if (v.marker) v.marker.visible = prevMarkerVis.get(did);
       }
       renderer.setPixelRatio(prevPR);
@@ -2203,11 +3077,13 @@
       renderer.render(scene, camera);
 
       const dataUrl = snapCanvas.toDataURL('image/jpeg', 0.86);
-      camAttachment = { dataUrl, room: rid, label: `${rLabel}镜头`, isUpload: false };
-      el('camThumb').src = dataUrl;
-      el('camRoomLabel').textContent = `${rLabel}镜头`;
-      el('camStrip').hidden = false;
-      return camAttachment;
+      const out = { dataUrl, room: rid, label: camItem?.name || `${rLabel}镜头`, deviceId: camItem?.id || null, isUpload: false };
+      if (camItem) {
+        camLiveFeedMap.set(camItem.id, dataUrl);
+        const imgEl = el('camDevFeedImg');
+        if (imgEl && activeDeviceId === camItem.id) imgEl.src = dataUrl;
+      }
+      return out;
     }
 
     function inferRoomFromUtterance(text) {
@@ -2327,6 +3203,32 @@
           </div>`;
       }
 
+      const suggestHTML = (res.suggest_scene && snapshot?.permissions?.canEditLayout) ? `
+        <div class="siri-suggest-scene" id="siriSuggestScene">
+          <span>顺手存成场景「${esc(res.suggest_scene.name)}」？</span>
+          <span class="siri-suggest-acts">
+            <button type="button" class="siri-opt-pill is-primary" data-save-suggest>保存</button>
+            <button type="button" class="siri-opt-pill" data-skip-suggest>不用</button>
+          </span>
+        </div>` : '';
+
+      const undoHTML = (res.undo_entry && snapshot?.permissions?.canEditLayout) ? `
+        <div class="siri-suggest-scene" id="siriUndoBox">
+          <span>${esc(res.undo_entry.summary)}</span>
+          <span class="siri-suggest-acts">
+            <button type="button" class="siri-opt-pill is-primary" data-undo-id="${esc(res.undo_entry.id)}">撤回恢复</button>
+          </span>
+        </div>` : '';
+
+      const insHTML = (res.inspection_alert && snapshot?.permissions?.canEditLayout) ? `
+        <div class="siri-suggest-scene" id="siriInsBox">
+          <span>需要一键处理吗？</span>
+          <span class="siri-suggest-acts">
+            <button type="button" class="siri-opt-pill is-primary" data-siri-ins-apply>一键关闭</button>
+            <button type="button" class="siri-opt-pill" data-siri-ins-skip>忽略</button>
+          </span>
+        </div>` : '';
+
       box.innerHTML = `
         <button type="button" class="siri-close" aria-label="关闭">✕</button>
         ${quoteText ? `<div class="siri-quote">“${esc(quoteText)}”</div>` : ''}
@@ -2334,8 +3236,60 @@
         <div class="siri-reply">${esc(res.reply || res.explanation)}</div>
         ${cardsHTML ? `<div class="siri-platter-list">${cardsHTML}</div>` : ''}
         ${actionsHTML}
+        ${suggestHTML}
+        ${undoHTML}
+        ${insHTML}
       `;
       box.hidden = false;
+
+      const undoBtn = box.querySelector('[data-undo-id]');
+      if (undoBtn) {
+        undoBtn.onclick = async () => {
+          try {
+            const uRes = await api.undoChange(currentKey, undoBtn.dataset.undoId);
+            applySnapshot(uRes.snapshot, false);
+            box.querySelector('#siriUndoBox')?.remove();
+            showToast(uRes.restored || '已撤回恢复');
+          } catch (err) { showToast(err.message, true); }
+        };
+      }
+      const siriInsApply = box.querySelector('[data-siri-ins-apply]');
+      if (siriInsApply) {
+        siriInsApply.onclick = async () => {
+          try {
+            const iRes = await api.applyInspection(currentKey);
+            applySnapshot(iRes.snapshot, false);
+            box.querySelector('#siriInsBox')?.remove();
+            showToast('已一键关闭');
+          } catch (err) { showToast(err.message, true); }
+        };
+      }
+      const siriInsSkip = box.querySelector('[data-siri-ins-skip]');
+      if (siriInsSkip) {
+        siriInsSkip.onclick = async () => {
+          try { applySnapshot(await api.dismissInspection(currentKey), false); } catch {}
+          box.querySelector('#siriInsBox')?.remove();
+        };
+      }
+
+      const saveSug = box.querySelector('[data-save-suggest]');
+      if (saveSug && res.suggest_scene) {
+        saveSug.onclick = async () => {
+          try {
+            const sg = res.suggest_scene;
+            const sid = `scene_${Date.now().toString(36)}`;
+            const saved = await api.saveScene(currentKey, {
+              id: sid, name: sg.name, kind: sg.kind || 'activity', scope: sg.scope || 'rooms',
+              enable_climate: false, actions: sg.actions
+            });
+            applySnapshot(saved.snapshot, false);
+            box.querySelector('#siriSuggestScene')?.remove();
+            showToast(`已存为场景「${sg.name}」`);
+          } catch (err) { showToast(err.message, true); }
+        };
+      }
+      const skipSug = box.querySelector('[data-skip-suggest]');
+      if (skipSug) skipSug.onclick = () => box.querySelector('#siriSuggestScene')?.remove();
 
       if (trace.length) {
         box.classList.add('is-harness-running');
@@ -2394,15 +3348,21 @@
       if (!text && !camAttachment) return;
 
       // Auto-capture indoor room camera when user asks to visually inspect a room!
-      const wantsVisual = ['看看', '看一眼', '你看', '画面', '镜头', '摄像头', '监控'].some(w => text.includes(w))
+      const wantsVisual = ['看看', '看一眼', '你看', '画面', '镜头', '摄像头', '监控', '光线怎么样'].some(w => text.includes(w))
         && !['哪个房间', '哪间房', '哪盏灯', '最冷', '最热', '最亮', '最暗'].some(w => text.includes(w));
       let snapCam = camAttachment;
       if (!snapCam && wantsVisual) {
-        const mentionedRoom = inferRoomFromUtterance(text) || selectedRoom || walkedRoom || 'living';
-        snapCam = captureIndoorRoomCamera(mentionedRoom);
+        const mentionedRoom = inferRoomFromUtterance(text);
+        const curCam = localPlan?.items.find(x => x.id === activeDeviceId && x.type === 'camera' && x.power && x.mode !== '隐私遮蔽');
+        if (curCam && !mentionedRoom) {
+          snapCam = captureCameraDeviceFeed(curCam);
+        } else {
+          snapCam = captureCameraDeviceFeed(mentionedRoom || selectedRoom || walkedRoom || 'living');
+        }
       }
+      camAttachment = null;
 
-      const displayQuote = text || `${snapCam?.label || '室内镜头'}画面分析`;
+      const displayQuote = text || `${snapCam?.label || '室内摄像头'}画面分析`;
       el('butlerInput').value = '';
       renderSiriThinking(displayQuote);
       try {
@@ -2411,6 +3371,7 @@
           camera_frame: snapCam?.dataUrl || null,
           camera_room: snapCam?.room || selectedRoom || null,
           active_room: selectedRoom || walkedRoom || null,
+          active_member_id: snapshot?.active_member_id || null,
           router_mode: 'auto'
         });
         applySnapshot(res.snapshot, false);
@@ -2420,47 +3381,23 @@
       }
     }
 
-    el('snapViewBtn').onclick = () => {
-      if (!el('camStrip').hidden) {
-        camAttachment = null;
-        el('camStrip').hidden = true;
-        return;
-      }
-      captureIndoorRoomCamera(selectedRoom || walkedRoom || 'living');
-      el('butlerInput').focus();
-    };
-
-    el('camRoomSwitchBtn').onclick = () => {
-      const rooms = (localPlan?.rooms || []).filter(r => !r.restricted);
-      const opts = rooms.map(r => ({
-        label: `${shortRoomLabel(r)}镜头`,
-        checked: !camAttachment?.isUpload && camAttachment?.room === r.id,
-        onPick: () => captureIndoorRoomCamera(r.id)
-      }));
-      opts.push(
-        { sep: true },
-        { label: '上传本地照片…', onPick: () => el('camUploadInput').click() }
-      );
-      openMenu(el('camRoomSwitchBtn'), opts);
-    };
-
-    el('camUploadInput').onchange = e => {
-      const file = e.target.files?.[0];
-      e.target.value = '';
-      if (!file) return;
-      const reader = new FileReader();
-      reader.onload = () => {
-        const rid = selectedRoom || walkedRoom || 'living';
-        camAttachment = { dataUrl: String(reader.result), room: rid, label: '实景照片', isUpload: true };
-        el('camThumb').src = camAttachment.dataUrl;
-        el('camRoomLabel').textContent = '实景照片';
-        el('camStrip').hidden = false;
-        el('butlerInput').focus();
+    if (el('camUploadInput')) {
+      el('camUploadInput').onchange = e => {
+        const file = e.target.files?.[0];
+        e.target.value = '';
+        if (!file) return;
+        const reader = new FileReader();
+        reader.onload = () => {
+          const rid = selectedRoom || walkedRoom || 'living';
+          camAttachment = { dataUrl: String(reader.result), room: rid, label: '实景照片', isUpload: true };
+          const imgEl = el('camDevFeedImg');
+          if (imgEl) imgEl.src = camAttachment.dataUrl;
+          el('butlerInput')?.focus();
+          showToast('已加载实景照片，可直接向管家提问');
+        };
+        reader.readAsDataURL(file);
       };
-      reader.readAsDataURL(file);
-    };
-
-    el('clearCamBtn').onclick = () => { camAttachment = null; el('camStrip').hidden = true; };
+    }
 
     el('butlerForm').onsubmit = e => {
       e.preventDefault();
@@ -2469,112 +3406,8 @@
 
     // Modals Wiring
     document.querySelectorAll('[data-close]').forEach(b => {
-      b.onclick = () => { closeMenu(); el(b.dataset.close).close(); };
+      b.onclick = () => { closeMenu(); el(b.dataset.close)?.close(); };
     });
-
-    el('seasonSeg').onclick = e => {
-      const b = e.target.closest('[data-season]');
-      if (!b) return;
-      el('envForm').elements.season.value = b.dataset.season;
-      el('seasonSeg').querySelectorAll('[data-season]').forEach(x => x.setAttribute('aria-pressed', String(x === b)));
-      syncSlidingPills(el('seasonSeg').parentElement);
-    };
-
-    el('envForm').onsubmit = async e => {
-      e.preventDefault();
-      const f = e.target.elements;
-      try {
-        const next = await api.environment(currentKey, {
-          climate: {
-            season: f.season.value,
-            indoor: Number(f.indoor.value),
-            outdoor: Number(f.indoor.value) + 2,
-            humidity: Number(f.humidity.value),
-            lux: Number(f.lux.value),
-            stale_sim: false
-          }
-        });
-        applySnapshot(next, false);
-        el('envModal').close();
-        showToast('环境已更新');
-      } catch (err) { showToast(err.message, true); }
-    };
-
-    el('occMatrix').onclick = async e => {
-      const autoBtn = e.target.closest('[data-auto-toggle]');
-      if (autoBtn) {
-        const rid = autoBtn.dataset.autoToggle;
-        const isManual = snapshot?.overrides?.[rid] !== undefined;
-        applySnapshot(await api.environment(currentKey, isManual ? { release_override: rid } : { hold_override: rid }), false);
-        return;
-      }
-      const occBtn = e.target.closest('[data-occ]');
-      if (occBtn) {
-        const rid = occBtn.dataset.occ;
-        applySnapshot(await api.environment(currentKey, { room: rid, occupied: !snapshot?.occupied?.[rid] }), false);
-      }
-      const dndBtn = e.target.closest('[data-dnd]');
-      if (dndBtn) {
-        applySnapshot(await api.environment(currentKey, { toggle_sleep_room: dndBtn.dataset.dnd }), false);
-      }
-    };
-
-    el('typeForm').onsubmit = async e => {
-      e.preventDefault();
-      const f = e.target.elements;
-      try {
-        const res = await api.registerType({
-          code: f.code.value.trim(), name: f.name.value.trim(), w: 46, h: 40,
-          capabilities: [
-            { key: 'power', label: '电源', kind: 'bool', default: false },
-            { key: f.capKey.value.trim(), label: f.capLabel.value.trim(), kind: 'range', min: Number(f.capMin.value), max: Number(f.capMax.value), unit: f.capUnit.value.trim() }
-          ]
-        });
-        types = res.types;
-        el('typeModal').close();
-        showToast(`已添加 ${f.name.value.trim()}`);
-      } catch (err) { el('typeErr').textContent = err.message; }
-    };
-
-    function openSceneSheet() {
-      el('sceneErr').textContent = '';
-      const sm = (localPlan?.items || []).filter(it => Object.keys(types[it.type]?.caps || {}).length > 0);
-      if (sm.length) {
-        el('sceneDevValue').value = sm[0].id;
-        el('sceneDevLabel').textContent = sm[0].name;
-      }
-      el('sceneModal').showModal();
-    }
-
-    el('sceneDevBtn').onclick = () => {
-      const sm = (localPlan?.items || []).filter(it => Object.keys(types[it.type]?.caps || {}).length > 0);
-      openMenu(el('sceneDevBtn'), sm.map(it => ({
-        label: it.name,
-        checked: el('sceneDevValue').value === it.id,
-        onPick: () => { el('sceneDevValue').value = it.id; el('sceneDevLabel').textContent = it.name; }
-      })));
-    };
-
-    el('sceneForm').onsubmit = async e => {
-      e.preventDefault();
-      const f = e.target.elements;
-      const dev = localPlan?.items.find(x => x.id === f.deviceId.value);
-      const v = f.val.value.trim();
-      const actions = [];
-      if (dev) {
-        if (v === 'true' || v === 'false') actions.push({ deviceId: dev.id, capability: 'power', value: v === 'true' });
-        else if (dev.type === 'lamp') actions.push({ deviceId: dev.id, capability: 'power', value: true }, { deviceId: dev.id, capability: 'level', value: Number(v) });
-        else if (dev.type === 'ac') actions.push({ deviceId: dev.id, capability: 'power', value: true }, { deviceId: dev.id, capability: 'target', value: Number(v) });
-        else if (dev.type === 'curtain') actions.push({ deviceId: dev.id, capability: 'position', value: Number(v) });
-      }
-      try {
-        const res = await api.saveScene(currentKey, { id: f.id.value.trim(), name: f.name.value.trim(), enable_climate: true, actions });
-        closeMenu();
-        el('sceneModal').close();
-        applySnapshot(res.snapshot, false);
-        showToast(`已保存「${res.scene.name}」`);
-      } catch (err) { el('sceneErr').textContent = err.message; }
-    };
 
     new ResizeObserver(resize).observe(viewport);
     resize();
@@ -2584,6 +3417,18 @@
       types = await api.types();
       const initial = await api.get(currentKey);
       applySnapshot(initial, true);
+      api.syncWeather(currentKey).then(r => { if (r?.snapshot) applySnapshot(r.snapshot, false); }).catch(() => {});
+      setInterval(() => {
+        if (!document.hidden && snapshot?.climate?.sim_hour == null && localScrubHour === null) {
+          syncTimeOfDayAtmosphere();
+          sync3DStatesFromPlan();
+          repaint();
+        }
+      }, 30000);
+      const pairParam = new URLSearchParams(location.search).get('pair');
+      if (pairParam && initial?.permissions?.canEditLayout) {
+        manageStudio?.openWithPairCode?.(pairParam);
+      }
 
       // Pre-warm navmesh walker during browser idle time so clicking '进入户型' is instant!
       const idleInit = window.requestIdleCallback || (fn => setTimeout(fn, 450));
@@ -2604,12 +3449,17 @@
             (Object.keys(snapshot.overrides || {}).length ||
              Object.keys(v.overrides || {}).length ||
              Object.keys(snapshot.due || {}).length ||
-             Object.keys(v.due || {}).length)
+             Object.keys(v.due || {}).length ||
+             Object.keys(snapshot.grace_rooms || {}).length ||
+             Object.keys(v.grace_rooms || {}).length)
           ) {
             snapshot.overrides = v.overrides;
+            snapshot.device_overrides = v.device_overrides;
             snapshot.due = v.due;
+            snapshot.grace_rooms = v.grace_rooms;
+            renderDevices();
             renderTakeoverBar();
-            if (el('envModal').open) renderEnvModal();
+            manageStudio?.refresh();
           }
         } catch {}
       }, 1000);

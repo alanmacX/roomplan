@@ -166,11 +166,13 @@ class HomeToolset:
             "ac": ("ac",),
             "shade": ("curtain",),
             "curtain": ("curtain",),
+            "camera": ("camera",),
+            "security": ("camera",),
         }
         allowed_types = cat_map.get(category or "", None)
         res = []
         for it in self.vis_plan["items"]:
-            if it["type"] not in ("lamp", "switch", "ac", "curtain"):
+            if it["type"] not in ("lamp", "switch", "ac", "curtain", "camera"):
                 continue
             if allowed_types and it["type"] not in allowed_types:
                 continue
@@ -573,6 +575,26 @@ class HomeAgentHarness:
 
         if target_rid:
             wants_off = any(w in c for w in ("关", "合上", "拉上", "熄"))
+            if "摄像头" in c or "监控" in c or "遮蔽" in c or "看护" in c:
+                cams = tools.query_devices(room_id=target_rid, category="camera")
+                if not cams:
+                    cams = tools.query_devices(category="camera")
+                if cams:
+                    cam = cams[0]
+                    if "遮蔽" in c:
+                        tools.control_device(cam["id"], "power", True)
+                        tools.control_device(cam["id"], "mode", "隐私遮蔽")
+                        tools.add_trace("act", f"遮蔽{cam['name']}", "看护模式 → 隐私遮蔽", room_id=cam["room_id"], device_id=cam["id"])
+                        return f"已将{cam['name']}设为隐私遮蔽", {"room_id": target_rid, "name": cam["room_name"]}
+                    if wants_off:
+                        tools.control_device(cam["id"], "power", False)
+                        tools.add_trace("act", f"休眠{cam['name']}", "已关闭", room_id=cam["room_id"], device_id=cam["id"])
+                        return f"已休眠{cam['name']}", {"room_id": target_rid, "name": cam["room_name"]}
+                    mode = "移动侦测" if "侦测" in c else "实时看护"
+                    tools.control_device(cam["id"], "power", True)
+                    tools.control_device(cam["id"], "mode", mode)
+                    tools.add_trace("act", f"开启{cam['name']}", f"看护模式 → {mode}", room_id=cam["room_id"], device_id=cam["id"])
+                    return f"已开启{cam['name']}（{mode}）", {"room_id": target_rid, "name": cam["room_name"]}
             if "窗帘" in c or "帘" in c:
                 curs = tools.query_devices(room_id=target_rid, category="curtain")
                 if not curs:
@@ -660,7 +682,7 @@ class HomeAgentHarness:
                         "type": "object",
                         "properties": {
                             "room_id": {"type": "string"},
-                            "category": {"type": "string", "enum": ["lighting", "ac", "curtain"]},
+                            "category": {"type": "string", "enum": ["lighting", "ac", "curtain", "camera"]},
                             "only_on": {"type": "boolean"},
                         },
                     },

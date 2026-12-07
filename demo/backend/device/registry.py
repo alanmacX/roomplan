@@ -15,6 +15,13 @@ DEFAULT_DEVICE_TYPES: dict[str, dict] = {
         "name": "可调光吸顶灯",
         "matter": "Dimmable Light 0x0101",
         "category": "lighting",
+        "clusters": [
+            {"id": "0x0006", "name": "开关控制"},
+            {"id": "0x0008", "name": "亮度控制"},
+            {"id": "0x0300", "name": "色温控制"},
+        ],
+        "participation": {"cap": "power", "on": True, "off": False},
+        "automation_roles": ["lighting"],
         "mark": "☼",
         "w": 37,
         "h": 37,
@@ -28,15 +35,22 @@ DEFAULT_DEVICE_TYPES: dict[str, dict] = {
             "color_temp": ["暖白", "自然光", "冷白"],
         },
         "cap_meta": {
-            "power": {"label": "电源开关", "kind": "bool", "default": False},
-            "level": {"label": "调光亮度", "kind": "range", "min": 1, "max": 100, "unit": "%", "default": 65, "staged_when_off": True},
-            "color_temp": {"label": "光色色温", "kind": "enum", "options": ["暖白", "自然光", "冷白"], "default": "暖白", "staged_when_off": True},
+            "power": {"label": "电源开关", "kind": "bool", "default": False, "cluster": "0x0006"},
+            "level": {"label": "亮度", "kind": "range", "min": 1, "max": 100, "step": 1, "unit": "%", "default": 65, "cluster": "0x0008", "staged_when_off": True},
+            "color_temp": {"label": "色温", "kind": "enum", "options": ["暖白", "自然光", "冷白"], "default": "暖白", "cluster": "0x0300", "staged_when_off": True},
         },
     },
     "ac": {
         "name": "多模式房间空调",
         "matter": "Room Air Conditioner 0x0072",
         "category": "hvac",
+        "clusters": [
+            {"id": "0x0006", "name": "开关控制"},
+            {"id": "0x0201", "name": "恒温控制"},
+            {"id": "0x0202", "name": "风速控制"},
+        ],
+        "participation": {"cap": "power", "on": True, "off": False},
+        "automation_roles": ["hvac"],
         "mark": "≈",
         "w": 74,
         "h": 28,
@@ -51,16 +65,21 @@ DEFAULT_DEVICE_TYPES: dict[str, dict] = {
             "fan_speed": ["静音", "自动", "强风"],
         },
         "cap_meta": {
-            "power": {"label": "空调电源", "kind": "bool", "default": False},
-            "mode": {"label": "运行模式", "kind": "enum", "options": ["制冷", "制热", "除湿", "送风"], "default": "制冷"},
-            "target": {"label": "目标温度", "kind": "range", "min": 16, "max": 30, "unit": "°C", "step": 0.5, "default": 26, "readonly_when": {"mode": "送风"}},
-            "fan_speed": {"label": "风速档位", "kind": "enum", "options": ["静音", "自动", "强风"], "default": "自动"},
+            "power": {"label": "空调电源", "kind": "bool", "default": False, "cluster": "0x0006"},
+            "mode": {"label": "运行模式", "kind": "enum", "options": ["制冷", "制热", "除湿", "送风"], "default": "制冷", "cluster": "0x0201"},
+            "target": {"label": "目标温度", "kind": "range", "min": 16, "max": 30, "unit": "°C", "step": 0.5, "default": 26, "cluster": "0x0201", "readonly_when": {"mode": "送风"}},
+            "fan_speed": {"label": "风速档位", "kind": "enum", "options": ["静音", "自动", "强风"], "default": "自动", "cluster": "0x0202"},
         },
     },
     "curtain": {
         "name": "电动遮阳窗帘",
         "matter": "Window Covering 0x0202",
         "category": "shade",
+        "clusters": [
+            {"id": "0x0102", "name": "窗帘开合"},
+        ],
+        "participation": {"cap": "position", "on": 80, "off": 0},
+        "automation_roles": ["shade"],
         "mark": "▥",
         "w": 110,
         "h": 20,
@@ -72,13 +91,49 @@ DEFAULT_DEVICE_TYPES: dict[str, dict] = {
             "position": [0, 100],
         },
         "cap_meta": {
-            "position": {"label": "窗帘开合度", "kind": "range", "min": 0, "max": 100, "unit": "%", "default": 50},
+            "position": {"label": "开合度", "kind": "range", "min": 0, "max": 100, "step": 5, "unit": "%", "default": 50, "cluster": "0x0102"},
+        },
+    },
+    "camera": {
+        "name": "智能室内摄像头",
+        "matter": "Indoor Camera 0x0142",
+        "category": "security",
+        "clusters": [
+            {"id": "0x0006", "name": "镜头开关"},
+            {"id": "0x0501", "name": "看护模式"},
+            {"id": "0x0502", "name": "云台视角"},
+        ],
+        "participation": {"cap": "power", "on": True, "off": False},
+        "automation_roles": ["security"],
+        "mark": "◎",
+        "w": 26,
+        "h": 26,
+        "height3d": 20,
+        "color": "#475569",
+        "lumens_gain": 0,
+        "svg": "<rect x='4' y='9' width='24' height='15' rx='4' fill='#e2e8f0' stroke='#334155' stroke-width='1.6'/><circle cx='16' cy='16.5' r='4.2' fill='#0f172a'/><circle cx='23' cy='12.5' r='1.3' fill='#22c55e'/>",
+        "caps": {
+            "power": [True, False],
+            "mode": ["实时看护", "移动侦测", "隐私遮蔽"],
+            "pan": [-60, 60],
+            "night_vision": ["自动", "开启", "关闭"],
+        },
+        "cap_meta": {
+            "power": {"label": "镜头开关", "kind": "bool", "default": True, "cluster": "0x0006"},
+            "mode": {"label": "看护模式", "kind": "enum", "options": ["实时看护", "移动侦测", "隐私遮蔽"], "default": "实时看护", "cluster": "0x0501"},
+            "pan": {"label": "云台水平角", "kind": "range", "min": -60, "max": 60, "step": 5, "unit": "°", "default": 0, "cluster": "0x0502", "readonly_when": {"mode": "隐私遮蔽"}},
+            "night_vision": {"label": "红外夜视", "kind": "enum", "options": ["自动", "开启", "关闭"], "default": "自动", "cluster": "0x0501"},
         },
     },
     "switch": {
         "name": "墙壁开关灯",
         "matter": "On/Off Light 0x0100",
         "category": "lighting",
+        "clusters": [
+            {"id": "0x0006", "name": "开关控制"},
+        ],
+        "participation": {"cap": "power", "on": True, "off": False},
+        "automation_roles": ["lighting"],
         "mark": "◉",
         "w": 34,
         "h": 34,
@@ -90,13 +145,20 @@ DEFAULT_DEVICE_TYPES: dict[str, dict] = {
             "power": [True, False],
         },
         "cap_meta": {
-            "power": {"label": "开关状态", "kind": "bool", "default": False},
+            "power": {"label": "开关状态", "kind": "bool", "default": False, "cluster": "0x0006"},
         },
     },
     "sensor": {
         "name": "四维环境与存在传感器",
         "matter": "Occupancy & Climate 0x0107",
         "category": "sensor",
+        "clusters": [
+            {"id": "0x0406", "name": "人体存在"},
+            {"id": "0x0400", "name": "环境照度"},
+            {"id": "0x0402", "name": "温度传感"},
+            {"id": "0x0405", "name": "湿度传感"},
+        ],
+        "automation_roles": ["sensor"],
         "mark": "◎",
         "w": 28,
         "h": 28,
@@ -172,8 +234,71 @@ class DeviceLayerService:
     def __init__(self, repo: IHomeRepository):
         self.repo = repo
 
+    @staticmethod
+    def _enrich_matter_metadata(code: str, spec: dict) -> dict:
+        """Backfill Matter-like clusters, participation, and automation_roles onto persisted or custom types."""
+        base = DEFAULT_DEVICE_TYPES.get(code)
+        out = dict(spec)
+        caps = out.get("caps") or {}
+        cap_meta = dict(out.get("cap_meta") or {})
+        if base:
+            out.setdefault("clusters", base.get("clusters", []))
+            if "participation" in base and "participation" not in out:
+                out["participation"] = dict(base["participation"])
+            out.setdefault("automation_roles", list(base.get("automation_roles", [])))
+            for ck, cm in base.get("cap_meta", {}).items():
+                if ck in cap_meta:
+                    cap_meta[ck] = {**cm, **cap_meta[ck]}
+                elif ck in caps:
+                    cap_meta[ck] = dict(cm)
+        else:
+            if "participation" not in out and caps:
+                if "power" in caps:
+                    out["participation"] = {"cap": "power", "on": True, "off": False}
+                elif "position" in caps:
+                    out["participation"] = {"cap": "position", "on": 80, "off": 0}
+            if "clusters" not in out:
+                cl = []
+                if "power" in caps:
+                    cl.append({"id": "0x0006", "name": "开关控制"})
+                if "level" in caps:
+                    cl.append({"id": "0x0008", "name": "亮度控制"})
+                if "color_temp" in caps:
+                    cl.append({"id": "0x0300", "name": "色温控制"})
+                if "target" in caps or "heat_temp" in caps:
+                    cl.append({"id": "0x0201", "name": "恒温控制"})
+                if "fan_speed" in caps or "fan_level" in caps:
+                    cl.append({"id": "0x0202", "name": "风速控制"})
+                if "position" in caps:
+                    cl.append({"id": "0x0102", "name": "窗帘开合"})
+                if "target_rh" in caps:
+                    cl.append({"id": "0x0405", "name": "湿度控制"})
+                out["clusters"] = cl
+            if "automation_roles" not in out:
+                roles = []
+                name_s = str(out.get("name", ""))
+                cat = str(out.get("category", ""))
+                if code == "purifier" or "fan_level" in caps or "净化" in name_s:
+                    roles.append("air_purifier")
+                if code == "dehumidifier" or ("target_rh" in caps and "除湿" in name_s):
+                    roles.append("dehumidifier")
+                if code == "humidifier" or ("target_rh" in caps and "加湿" in name_s):
+                    roles.append("humidifier")
+                if code == "floor_heat" or "heat_temp" in caps or "地暖" in name_s:
+                    roles.append("floor_heat")
+                if "position" in caps or cat == "shade":
+                    roles.append("shade")
+                if cat == "lighting" or "level" in caps:
+                    roles.append("lighting")
+                if cat == "hvac" or "target" in caps:
+                    roles.append("hvac")
+                out["automation_roles"] = roles
+        out["cap_meta"] = cap_meta
+        return out
+
     def get_types(self) -> dict[str, dict]:
-        return self.repo.read_types()
+        raw = self.repo.read_types()
+        return {code: self._enrich_matter_metadata(code, spec) for code, spec in raw.items()}
 
     def register_type(self, body: dict) -> dict:
         """Dynamic configuration-driven registration of a new device type (F2 OCP)."""
@@ -225,7 +350,7 @@ class DeviceLayerService:
             else:
                 raise Problem(f"不支持的能力数据类型：{kind}")
 
-        spec = {
+        spec = self._enrich_matter_metadata(code, {
             "name": name.strip(),
             "matter": str(body.get("matter", "Custom Matter Cluster"))[:48],
             "category": str(body.get("category", "appliance"))[:24],
@@ -238,7 +363,7 @@ class DeviceLayerService:
             "svg": "<rect x='5' y='5' width='22' height='22' rx='5' fill='#e0f2fe' stroke='#0369a1' stroke-width='1.6'/><circle cx='16' cy='16' r='4' fill='#0284c7'/>",
             "caps": caps,
             "cap_meta": cap_meta,
-        }
+        })
         self.repo.save_type(code, spec)
         return {code: spec}
 

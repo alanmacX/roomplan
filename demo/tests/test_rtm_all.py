@@ -145,7 +145,7 @@ class TestSmartHomeRTM(unittest.TestCase):
             # TC10: Anti-lux self-excitation! Study has low lux (90 lx) -> occupied turns lamp ON (level 75% -> adds lamp gain).
             # Even if total sensor lux rises to 190 lx because the lamp turned on, ambient_lux stays < 260 lx so lamp MUST NOT turn off!
             m = self.app.repo.read_model("apartment")
-            strat.update_environment("apartment", m, {"climate": {"stale_sim": False, "lux": 90}, "room": "study", "occupied": True})
+            strat.update_environment("apartment", m, {"set_room_autonomy": {"room": "study", "autonomy": "occupancy"}, "climate": {"stale_sim": False, "lux": 90}, "room": "study", "occupied": True})
             m = self.app.repo.read_model("apartment")
             study_lamp = next(x for x in m["plan"]["items"] if x["id"] == "study-lamp")
             self.assertTrue(study_lamp["power"])
@@ -372,42 +372,351 @@ class TestSmartHomeRTM(unittest.TestCase):
         strat = self.app.strategy_layer
         butler = self.app.butler_router
         with self.app.repo.lock, self.app.repo.db:
-            # 1. Auto occupancy turns ON study lamp when dark (lux=85) and occupied
+            # 1. Case A (Zero-Fallback Manual OFF while inside room):
+            #    Turning light OFF enters `manual` -> never overridden by lux/occupancy, AND NEVER falls back on exit!
             m = self.app.repo.read_model("apartment")
-            strat.update_environment("apartment", m, {"climate": {"lux": 85}, "room": "study", "occupied": True})
+            strat.update_environment("apartment", m, {"set_room_autonomy": {"room": "study", "autonomy": "occupancy"}, "climate": {"lux": 85}, "room": "study", "occupied": True})
             m = self.app.repo.read_model("apartment")
             self.assertTrue(next(x for x in m["plan"]["items"] if x["id"] == "study-lamp")["power"])
 
-            # 2. User manually turns OFF study lamp (e.g. watching projector) -> issues Override Lease!
             ctrl.dispatch_command("apartment", m, "study-lamp", {"capability": "power", "value": False}, role="admin")
             snap = ctrl.project_snapshot("apartment", "admin")
-            self.assertIn("study", snap["overrides"])
-            self.assertGreater(snap["overrides"]["study"], 0)
+            self.assertEqual(snap["device_overrides"]["study-lamp"]["kind"], "manual")
 
-            # While override lease is active, new occupancy/lux sensor reports MUST NOT turn lamp back ON!
+            # Even 2h later while occupied, light MUST stay OFF!
             m = self.app.repo.read_model("apartment")
-            strat.update_environment("apartment", m, {"climate": {"lux": 60}, "room": "study", "occupied": True})
+            strat.evaluate_ambient_and_occupancy("apartment", m, now=time.time() + 7200)
+            self.assertFalse(next(x for x in m["plan"]["items"] if x["id"] == "study-lamp")["power"])
+
+            # Device Independence: study-ac in the SAME room still responds to climate automation!
+            strat.update_environment("apartment", m, {"climate": {"season": "春", "indoor": 23, "humidity": 85}})
+            m = self.app.repo.read_model("apartment")
+            self.assertEqual(next(x for x in m["plan"]["items"] if x["id"] == "study-ac")["mode"], "除湿")
+
+            # Exiting study (`occupied=False`) must NOT silently clear `manual` (no implicit fallback)!
+            strat.update_environment("apartment", m, {"room": "study", "occupied": False})
+            self.assertEqual(ctrl.project_snapshot("apartment", "admin")["device_overrides"]["study-lamp"]["kind"], "manual")
+            m = self.app.repo.read_model("apartment")
+            strat.update_environment("apartment", m, {"climate": {"lux": 75}, "room": "study", "occupied": True})
             m = self.app.repo.read_model("apartment")
             self.assertFalse(next(x for x in m["plan"]["items"] if x["id"] == "study-lamp")["power"])
 
-            # 3. Pin manual hold on living room -> survives 'home' scene without overwriting manual state!
-            ctrl.dispatch_command("apartment", m, "living-lamp", {"capability": "power", "value": False}, role="admin")
+            # 2. Case B (User's Corridor/Room Energy-Saving Rule vs Manual ON — Zero Vacancy Fallback!):
+            #    Manually turning study-lamp ON & dimming to 40% holds MANUAL even in bright daylight
+            #    AND even when vacant for 60s (10x delay=6s), until explicit release or scene switch!
+            ctrl.dispatch_command("apartment", m, "study-lamp", {"capability": "power", "value": True}, role="admin")
             m = self.app.repo.read_model("apartment")
-            butler.handle_chat("apartment", m, {"text": "锁定客厅手动模式"}, "admin", "sess-bal")
-            snap_pin = ctrl.project_snapshot("apartment", "admin")
-            self.assertEqual(snap_pin["overrides"].get("living"), -1)
+            ctrl.dispatch_command("apartment", m, "study-lamp", {"capability": "level", "value": 40}, role="admin")
+            m = self.app.repo.read_model("apartment")
+            strat.update_environment("apartment", m, {"climate": {"lux": 420}})
+            m = self.app.repo.read_model("apartment")
+            self.assertTrue(next(x for x in m["plan"]["items"] if x["id"] == "study-lamp")["power"])
 
+            t0 = time.time()
+            strat.update_environment("apartment", m, {"delay": 6, "room": "study", "occupied": False})
             m = self.app.repo.read_model("apartment")
-            res_home = strat.trigger_scene("apartment", m, "home", "admin")
-            self.assertIn("客厅餐厅", res_home["skipped"])
+            strat.evaluate_ambient_and_occupancy("apartment", m, now=t0 + 60.0)
+            self.app.repo.write_model("apartment", m)
+            lp_manual = next(x for x in m["plan"]["items"] if x["id"] == "study-lamp")
+            self.assertTrue(lp_manual["power"], "MANUAL light MUST NEVER fall back to vacancy auto-off!")
+            self.assertEqual(lp_manual["level"], 40, "MANUAL light MUST NOT pre-dim while vacant!")
+
+            # 3. Case C (Releasing back to AUTO restores occupancy auto-on + two-stage grace auto-off):
+            butler.handle_chat("apartment", m, {"text": "恢复书房自动控制"}, "admin", "sess-auto")
             m = self.app.repo.read_model("apartment")
+            self.assertNotIn("study-lamp", m.get("device_overrides", {}))
+            strat.update_environment("apartment", m, {"climate": {"lux": 75}, "room": "study", "occupied": True})
+            m = self.app.repo.read_model("apartment")
+            self.assertTrue(next(x for x in m["plan"]["items"] if x["id"] == "study-lamp")["power"])
+
+            t1 = time.time()
+            strat.update_environment("apartment", m, {"delay": 6, "room": "study", "occupied": False})
+            m = self.app.repo.read_model("apartment")
+            strat.evaluate_ambient_and_occupancy("apartment", m, now=t1 + 4.5)
+            self.app.repo.write_model("apartment", m)
+            lp_grace = next(x for x in m["plan"]["items"] if x["id"] == "study-lamp")
+            self.assertTrue(lp_grace["power"])
+            self.assertLess(lp_grace["level"], 75)
+
+            strat.evaluate_ambient_and_occupancy("apartment", m, now=t1 + 6.5)
+            self.app.repo.write_model("apartment", m)
+            lp_off = next(x for x in m["plan"]["items"] if x["id"] == "study-lamp")
+            self.assertFalse(lp_off["power"])
+            self.assertGreaterEqual(lp_off["level"], 40)
+
+            # 4. Case D (Manual AC & Yielding Automations + Scene Release + Lutron Vacancy Mode):
+            ctrl.dispatch_command("apartment", m, "living-ac", {"capability": "mode", "value": "制冷"}, role="admin")
+            m = self.app.repo.read_model("apartment")
+            ctrl.dispatch_command("apartment", m, "living-ac", {"capability": "target", "value": 23}, role="admin")
+            self.assertEqual(ctrl.project_snapshot("apartment", "admin")["device_overrides"]["living-ac"]["kind"], "manual")
+            m = self.app.repo.read_model("apartment")
+            strat.update_environment("apartment", m, {"climate": {"season": "夏", "indoor": 32, "humidity": 75}})
+            m = self.app.repo.read_model("apartment")
+            self.assertEqual(next(x for x in m["plan"]["items"] if x["id"] == "living-ac")["target"], 23)
+            # Switching scene to 'sleep' releases `manual` hold cleanly!
+            strat.trigger_scene("apartment", m, "sleep", "admin")
+            self.assertNotIn("living-ac", ctrl.project_snapshot("apartment", "admin")["device_overrides"])
+
+            # Lutron Vacancy Mode ('仅离场关'): entering AUTO room does NOT auto-turn-on light!
+            m = self.app.repo.read_model("apartment")
+            butler.handle_chat("apartment", m, {"text": "恢复书房自动控制"}, "admin", "sess-vac")
+            m = self.app.repo.read_model("apartment")
+            ctrl.dispatch_command("apartment", m, "study-lamp", {"capability": "power", "value": False}, role="admin")
+            m = self.app.repo.read_model("apartment")
+            strat.update_environment("apartment", m, {"release_device": "study-lamp", "climate": {"lux": 60}, "set_room_autonomy": {"room": "study", "autonomy": "vacancy"}, "room": "study", "occupied": True})
+            m = self.app.repo.read_model("apartment")
+            self.assertFalse(next(x for x in m["plan"]["items"] if x["id"] == "study-lamp")["power"])
+
+    def test_tc18_scenes_guest_pass_log_undo_and_inspection(self) -> None:
+        ctrl = self.app.control_layer
+        strat = self.app.strategy_layer
+        butler = self.app.butler_router
+        with self.app.repo.lock, self.app.repo.db:
+            # 1) Arriving ("快到家"): global security disarm + AC pre-cool without turning on lights
+            m = self.app.repo.read_model("apartment")
+            strat.trigger_scene("apartment", m, "away", role="admin")
+            self.assertEqual(m["security"], "armed")
+            strat.trigger_scene("apartment", m, "arriving", role="admin")
+            self.assertEqual(m["security"], "disarmed")
             self.assertFalse(next(x for x in m["plan"]["items"] if x["id"] == "living-lamp")["power"])
 
-            # 4. One-click / voice release back to Auto immediately resumes occupancy lighting!
-            butler.handle_chat("apartment", m, {"text": "恢复书房自动控制"}, "admin", "sess-bal")
+            # 2) Temporary activity scene entry snapshot + 1-tap exit restore
+            ctrl.dispatch_command("apartment", m, "living-lamp", {"capability": "power", "value": True}, role="admin")
+            ctrl.dispatch_command("apartment", m, "living-lamp", {"capability": "level", "value": 88}, role="admin")
+            m = self.app.repo.read_model("apartment")
+            strat.upsert_scene("apartment", {
+                "id": "movie_test", "name": "客厅观影", "kind": "activity",
+                "actions": [{"deviceId": "living-lamp", "capability": "power", "value": False, "delay_sec": 0}]
+            }, role="admin")
+            strat.trigger_scene("apartment", m, "movie_test", role="admin")
+            self.assertFalse(next(x for x in m["plan"]["items"] if x["id"] == "living-lamp")["power"])
+            strat.exit_activity("apartment", m, "movie_test", role="admin")
+            self.assertTrue(next(x for x in m["plan"]["items"] if x["id"] == "living-lamp")["power"])
+
+            # 3) Multi-device voice command produces suggest_scene
+            m = self.app.repo.read_model("apartment")
+            r_multi = butler.handle_chat("apartment", m, {"text": "关闭客厅灯，顺便把客厅空调调到25度"}, "admin", "sess-sug")
+            self.assertIsNotNone(r_multi.get("suggest_scene"))
+
+            # 4) Guest Pass + temp bounds + Review & Grant 1-time request
+            m = self.app.repo.read_model("apartment")
+            gp = ctrl.create_guest_pass("apartment", m, {"preset": "party", "hours": 4}, role="admin")
+            self.assertEqual(len(gp["pin"]), 4)
+            with self.assertRaises(Problem):
+                ctrl.dispatch_command("apartment", m, "living-ac", {"capability": "target", "value": 19}, role="guest")
+            req = ctrl.submit_guest_request("apartment", m, {
+                "summary": "客厅空调临时调至21°C",
+                "actions": [{"deviceId": "living-ac", "capability": "target", "value": 21}]
+            })
+            ctrl.review_guest_request("apartment", m, req["req_id"], True, role="admin")
+            self.assertEqual(next(x for x in m["plan"]["items"] if x["id"] == "living-ac")["target"], 21)
+
+            # 5) Explainable log cause query + 1-tap undo + home inspection
+            m = self.app.repo.read_model("apartment")
+            r_log = butler.handle_chat("apartment", m, {"text": "刚刚客厅灯怎么变了？"}, "admin", "sess-log")
+            self.assertIn("变动记录", r_log["reply"])
+            self.assertIsNotNone(r_log.get("undo_entry"))
+            ctrl.undo_change("apartment", m, r_log["undo_entry"]["id"], role="admin")
+
+            m = self.app.repo.read_model("apartment")
+            m["occupied"]["study"] = False
+            ctrl.dispatch_command("apartment", m, "study-ac", {"capability": "power", "value": True}, role="admin")
+            alert = strat.run_home_inspection("apartment", m, force=True)
+            self.assertIsNotNone(alert)
+            strat.apply_inspection("apartment", m, role="admin")
+            self.assertFalse(next(x for x in m["plan"]["items"] if x["id"] == "study-ac")["power"])
+
+    def test_tc19_matter_clusters_scene_preview_and_automations(self) -> None:
+        with self.app.repo.lock, self.app.repo.db:
+            ctrl = self.app.control_layer
+            strat = self.app.strategy_layer
+            dev = ctrl.device_layer
+
+            # 1) Matter clusters, participation & automation_roles on builtin & custom types
+            types = dev.get_types()
+            self.assertEqual(types["ac"]["participation"], {"cap": "power", "on": True, "off": False})
+            self.assertEqual(types["curtain"]["participation"], {"cap": "position", "on": 80, "off": 0})
+            self.assertTrue(any(c["id"] == "0x0201" for c in types["ac"]["clusters"]))
+
+            reg = dev.register_type({
+                "code": "purifier_m",
+                "name": "客厅空气净化器",
+                "category": "appliance",
+                "capabilities": [
+                    {"key": "power", "label": "电源", "kind": "bool", "default": False},
+                    {"key": "mode", "label": "模式", "kind": "enum", "options": ["自动", "静音", "强力"]},
+                    {"key": "fan_level", "label": "档位", "kind": "range", "min": 1, "max": 5, "unit": "档"},
+                ],
+            })
+            self.assertIn("air_purifier", reg["purifier_m"]["automation_roles"])
+
+            # 2) Unsaved scene preview does NOT mutate persisted DB model
+            m_before = self.app.repo.read_model("apartment")
+            prev_living_power = next(x for x in m_before["plan"]["items"] if x["id"] == "living-lamp")["power"]
+            res_prev = strat.trigger_scene(
+                "apartment", m_before, "__new__", role="admin", preview=True,
+                draft={
+                    "name": "临时预览",
+                    "actions": [{"deviceId": "living-lamp", "capability": "power", "value": not prev_living_power, "delay_sec": 0}],
+                },
+            )
+            self.assertIn("sim_model", res_prev)
+            self.assertEqual(
+                next(x for x in res_prev["sim_model"]["plan"]["items"] if x["id"] == "living-lamp")["power"],
+                not prev_living_power,
+            )
             m_after = self.app.repo.read_model("apartment")
-            self.assertNotIn("study", ctrl.project_snapshot("apartment", "admin")["overrides"])
-            self.assertTrue(next(x for x in m_after["plan"]["items"] if x["id"] == "study-lamp")["power"])
+            self.assertEqual(
+                next(x for x in m_after["plan"]["items"] if x["id"] == "living-lamp")["power"],
+                prev_living_power,
+            )
+
+            # 3) Built-in scene reset restores group_actions defaults
+            strat.upsert_scene("apartment", {"id": "away", "name": "离家改", "group_actions": [], "actions": []}, role="admin")
+            self.assertEqual(len(self.app.repo.read_scenes("apartment")["away"].get("group_actions", [])), 0)
+            restored = strat.reset_scene("apartment", self.app.repo.read_model("apartment"), "away", role="admin")
+            self.assertEqual(restored["name"], "离家")
+            self.assertGreaterEqual(len(restored.get("group_actions", [])), 2)
+
+            # 4) Data-driven automation rules match paired Matter purifier by automation_roles
+            m = self.app.repo.read_model("apartment")
+            added = ctrl.add_device_to_room("apartment", m, {"room_id": "living", "type": "purifier_m", "name": "主厅净化器"}, role="admin")
+            m = self.app.repo.read_model("apartment")
+            m["climate"]["pm25"] = 95
+            note = strat.evaluate_environmental_appliances("apartment", m)
+            self.assertIsNotNone(note)
+            pur_item = next(x for x in m["plan"]["items"] if x["id"] == added["id"])
+            self.assertTrue(pur_item["power"])
+            self.assertEqual(pur_item["mode"], "强力")
+
+            # Toggle rule off -> reset brings it back
+            strat.upsert_automation("apartment", {"id": "auto_pm25_purify", "name": "空气偏重自动净化", "enabled": False}, role="admin")
+            self.assertFalse(next(r for r in self.app.repo.read_automations("apartment") if r["id"] == "auto_pm25_purify")["enabled"])
+            rules = strat.reset_automations("apartment", role="admin")
+            self.assertTrue(next(r for r in rules if r["id"] == "auto_pm25_purify")["enabled"])
+
+    def test_tc20_group_actions_overrides_three_part_rules_and_sunset_edge(self) -> None:
+        ctrl = self.app.control_layer
+        strat = self.app.strategy_layer
+        with self.app.repo.lock, self.app.repo.db:
+            # 1) Newly paired lamp joins 'away' via group_actions automatically without editing 'away'
+            m = self.app.repo.read_model("apartment")
+            floor_lamp = ctrl.add_device_to_room("apartment", m, {"room_id": "living", "type": "lamp", "name": "客厅落地灯"}, role="admin")
+            m = self.app.repo.read_model("apartment")
+            ctrl.dispatch_command("apartment", m, floor_lamp["id"], {"capability": "power", "value": True}, role="admin")
+            m = self.app.repo.read_model("apartment")
+            strat.trigger_scene("apartment", m, "away", role="admin")
+            m = self.app.repo.read_model("apartment")
+            self.assertFalse(next(x for x in m["plan"]["items"] if x["id"] == floor_lamp["id"])["power"])
+
+            # 2) Explicit delayed override on entry-lamp supersedes group immediate off & can be superseded by manual op
+            strat.upsert_scene("apartment", {
+                "id": "away",
+                "name": "离家",
+                "group_actions": [{"id": "ga_away_off", "scope": "whole_home", "role": "all", "caps": {"power": False}, "delay_sec": 0}],
+                "actions": [{"deviceId": "entry-lamp", "capability": "power", "value": False, "delay_sec": 30}],
+            }, role="admin")
+            m = self.app.repo.read_model("apartment")
+            ctrl.dispatch_command("apartment", m, "entry-lamp", {"capability": "power", "value": True}, role="admin")
+            m = self.app.repo.read_model("apartment")
+            strat.trigger_scene("apartment", m, "away", role="admin")
+            m = self.app.repo.read_model("apartment")
+            self.assertTrue(next(x for x in m["plan"]["items"] if x["id"] == "entry-lamp")["power"])
+            self.assertTrue(any(j["deviceId"] == "entry-lamp" and j.get("activation_id") for j in m["delayed_queue"]))
+
+            # Resident manually interacts with entry-lamp AFTER activation -> supersedes delayed off
+            time.sleep(0.02)
+            ctrl.dispatch_command("apartment", m, "entry-lamp", {"capability": "level", "value": 90}, role="admin")
+            m = self.app.repo.read_model("apartment")
+            for job in m["delayed_queue"]:
+                job["run_at"] = time.time() - 1
+            self.app.repo.write_model("apartment", m)
+            strat.tick_background()
+            m = self.app.repo.read_model("apartment")
+            self.assertTrue(next(x for x in m["plan"]["items"] if x["id"] == "entry-lamp")["power"])
+            self.assertEqual(next(x for x in m["plan"]["items"] if x["id"] == "entry-lamp")["level"], 90)
+
+            # 3) Partial capability scene action leaves untouched device attributes (fan_speed) intact
+            m = self.app.repo.read_model("apartment")
+            ctrl.dispatch_command("apartment", m, "living-ac", {"capability": "fan_speed", "value": "强风"}, role="admin")
+            strat.upsert_scene("apartment", {
+                "id": "partial_cool",
+                "name": "局部制冷",
+                "kind": "activity",
+                "actions": [
+                    {"deviceId": "living-ac", "capability": "power", "value": True, "delay_sec": 0},
+                    {"deviceId": "living-ac", "capability": "target", "value": 24, "delay_sec": 0},
+                ],
+            }, role="admin")
+            m = self.app.repo.read_model("apartment")
+            strat.trigger_scene("apartment", m, "partial_cool", role="admin")
+            m = self.app.repo.read_model("apartment")
+            ac = next(x for x in m["plan"]["items"] if x["id"] == "living-ac")
+            self.assertEqual(ac["target"], 24)
+            self.assertEqual(ac["fan_speed"], "强风")
+
+            # 4) auto_sleep_corridor governs sleep corridor nightlight (enabled / disabled / custom level)
+            m = self.app.repo.read_model("apartment")
+            strat.trigger_scene("apartment", m, "sleep", role="admin")
+            strat.upsert_automation("apartment", {
+                "id": "auto_sleep_corridor",
+                "name": "睡眠起夜走廊夜灯",
+                "enabled": True,
+                "trigger": {"kind": "occupancy", "room": "corridor", "state": "occupied"},
+                "conditions": [{"kind": "mode", "value": "sleep"}],
+                "action_type": "cluster_role",
+                "target_role": "lighting",
+                "scope": "corridor",
+                "actions": [
+                    {"capability": "power", "value": True},
+                    {"capability": "level", "value": 20},
+                    {"capability": "color_temp", "value": "暖白"},
+                ],
+            }, role="admin")
+            m = self.app.repo.read_model("apartment")
+            ctrl.dispatch_command("apartment", m, "entry-lamp", {"capability": "power", "value": False}, role="admin")
+            m = self.app.repo.read_model("apartment")
+            m.get("device_overrides", {}).pop("entry-lamp", None)
+            self.app.repo.write_model("apartment", m)
+            strat.update_environment("apartment", m, {"room": "entry", "occupied": True})
+            m = self.app.repo.read_model("apartment")
+            entry_l = next(x for x in m["plan"]["items"] if x["id"] == "entry-lamp")
+            self.assertTrue(entry_l["power"])
+            self.assertEqual(entry_l["level"], 20)
+
+            # Disabling auto_sleep_corridor stops corridor auto-on in sleep mode
+            strat.upsert_automation("apartment", {"id": "auto_sleep_corridor", "name": "睡眠起夜走廊夜灯", "enabled": False}, role="admin")
+            m = self.app.repo.read_model("apartment")
+            ctrl.dispatch_command("apartment", m, "entry-lamp", {"capability": "power", "value": False}, role="admin")
+            m = self.app.repo.read_model("apartment")
+            m.get("device_overrides", {}).pop("entry-lamp", None)
+            m["occupied"]["entry"] = False
+            self.app.repo.write_model("apartment", m)
+            strat.update_environment("apartment", m, {"room": "entry", "occupied": True})
+            m = self.app.repo.read_model("apartment")
+            self.assertFalse(next(x for x in m["plan"]["items"] if x["id"] == "entry-lamp")["power"])
+
+            # 5) auto_sunset_shade fires ONCE on 18.5 crossing, respects mode_not: away, and never loops
+            m = self.app.repo.read_model("apartment")
+            strat.trigger_scene("apartment", m, "home", role="admin")
+            m = self.app.repo.read_model("apartment")
+            ctrl.dispatch_command("apartment", m, "living-curtain", {"capability": "position", "value": 85}, role="admin")
+            m = self.app.repo.read_model("apartment")
+            m.get("device_overrides", {}).pop("living-curtain", None)
+            m["climate"]["sim_hour"] = 17.5
+            self.app.repo.write_model("apartment", m)
+            # Cross 18.5 -> closes shade to 20%
+            strat.update_environment("apartment", m, {"climate": {"sim_hour": 19.0}})
+            m = self.app.repo.read_model("apartment")
+            self.assertEqual(next(x for x in m["plan"]["items"] if x["id"] == "living-curtain")["position"], 20)
+            # User re-opens curtain at 19:15, advancing clock to 20:00 MUST NOT re-fire sunset rule!
+            ctrl.dispatch_command("apartment", m, "living-curtain", {"capability": "position", "value": 65}, role="admin")
+            m = self.app.repo.read_model("apartment")
+            m.get("device_overrides", {}).pop("living-curtain", None)
+            self.app.repo.write_model("apartment", m)
+            strat.update_environment("apartment", m, {"climate": {"sim_hour": 20.0}})
+            m = self.app.repo.read_model("apartment")
+            self.assertEqual(next(x for x in m["plan"]["items"] if x["id"] == "living-curtain")["position"], 65)
 
     def test_tc14_unidirectional_five_layer_architecture(self) -> None:
         allowed = {

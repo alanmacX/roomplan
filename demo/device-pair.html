@@ -1,0 +1,397 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>智能设备配对码</title>
+<style>
+  :root {
+    --ink: #1a242d;
+    --quiet: #5d6e7b;
+    --active: #273946;
+    --ease: cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    min-height: 100dvh;
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", sans-serif;
+    color: var(--ink);
+    background: radial-gradient(circle at 22% 18%, #f1f5f7, #dde5ea 68%, #cfd9e0);
+    display: grid;
+    place-items: center;
+    padding: 24px;
+  }
+  .shell {
+    width: min(860px, 100%);
+    display: grid;
+    grid-template-columns: 1.15fr 0.85fr;
+    gap: 20px;
+    padding: 24px;
+    border-radius: 30px;
+    background: rgba(244, 248, 250, 0.72);
+    border: 1px solid rgba(255, 255, 255, 0.88);
+    -webkit-backdrop-filter: blur(28px) saturate(1.4);
+    backdrop-filter: blur(28px) saturate(1.4);
+    box-shadow: 0 24px 64px rgba(15, 28, 40, 0.14);
+  }
+  h1 { margin: 0; font-size: 1.18rem; font-weight: 670; letter-spacing: -0.02em; }
+  .sub { margin: 4px 0 14px; font-size: 0.8rem; color: var(--quiet); }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  button {
+    font: inherit;
+    border: none;
+    cursor: pointer;
+    transition: transform 0.16s var(--ease), background 0.16s ease, box-shadow 0.16s ease;
+  }
+  button:active { transform: scale(0.96); }
+  .dev-btn {
+    text-align: left;
+    padding: 11px 13px;
+    border-radius: 16px;
+    background: rgba(255, 255, 255, 0.7);
+    border: 1px solid rgba(255, 255, 255, 0.92);
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+  }
+  .dev-btn:hover { background: #fff; transform: translateY(-1px); }
+  .dev-btn.is-on { background: var(--active); color: #fff; border-color: transparent; box-shadow: 0 8px 20px rgba(39, 57, 70, 0.22); }
+  .dev-btn strong { font-size: 0.86rem; }
+  .dev-btn span { font-size: 0.72rem; opacity: 0.74; }
+
+  .custom-box {
+    margin-top: 14px;
+    padding-top: 14px;
+    border-top: 1px solid rgba(26, 36, 45, 0.08);
+    display: flex;
+    flex-direction: column;
+    gap: 9px;
+  }
+  .section-head { display: flex; align-items: center; justify-content: space-between; font-size: 0.82rem; font-weight: 620; }
+  .pill-row { display: flex; flex-wrap: wrap; gap: 5px; }
+  .mini-pill {
+    height: 26px;
+    padding: 0 10px;
+    border-radius: 999px;
+    font-size: 0.74rem;
+    font-weight: 560;
+    background: rgba(26, 36, 45, 0.07);
+    color: var(--quiet);
+  }
+  .mini-pill.is-on { background: var(--active); color: #fff; }
+  .cap-list { display: flex; flex-direction: column; gap: 6px; }
+  .cap-row {
+    display: grid;
+    grid-template-columns: auto 1fr auto;
+    gap: 6px;
+    align-items: center;
+    padding: 8px 10px;
+    border-radius: 13px;
+    background: rgba(255, 255, 255, 0.74);
+  }
+  .cap-fields { display: flex; gap: 6px; flex-wrap: wrap; }
+  .cap-fields input { height: 32px; font-size: 0.78rem; padding: 0 8px; }
+  .cap-fields .w-sm { width: 64px; }
+  .cap-fields .w-md { width: 112px; }
+  .cap-fields .w-lg { flex: 1; min-width: 140px; }
+  input {
+    width: 100%;
+    height: 36px;
+    padding: 0 11px;
+    border-radius: 11px;
+    border: 1px solid rgba(26, 36, 45, 0.11);
+    background: rgba(255, 255, 255, 0.88);
+    font: inherit;
+    font-size: 0.84rem;
+    color: var(--ink);
+    outline: none;
+  }
+  .primary {
+    height: 38px;
+    border-radius: 999px;
+    background: var(--active);
+    color: #fff;
+    font-size: 0.84rem;
+    font-weight: 600;
+  }
+  .del-btn {
+    width: 26px;
+    height: 26px;
+    border-radius: 999px;
+    background: rgba(26, 36, 45, 0.06);
+    color: var(--quiet);
+    font-size: 0.72rem;
+  }
+
+  .sticker {
+    border-radius: 26px;
+    background: #fff;
+    padding: 24px 20px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 12px;
+    box-shadow: 0 12px 32px rgba(15, 28, 40, 0.08);
+    border: 1px solid rgba(26, 36, 45, 0.06);
+  }
+  .matter-tag {
+    font-size: 0.75rem;
+    font-weight: 660;
+    color: var(--quiet);
+    letter-spacing: 0.04em;
+  }
+  .qr-box {
+    width: 196px;
+    height: 196px;
+    padding: 10px;
+    border-radius: 20px;
+    border: 2px solid var(--ink);
+    display: grid;
+    place-items: center;
+    background: #fff;
+  }
+  .qr-box img { width: 100%; height: 100%; display: block; }
+  .pin {
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 1.55rem;
+    font-weight: 700;
+    letter-spacing: 0.12em;
+    color: var(--ink);
+  }
+  .dev-label { font-size: 0.96rem; font-weight: 650; color: var(--ink); }
+  .cap-tags { display: flex; flex-wrap: wrap; justify-content: center; gap: 5px; }
+  .cap-tag { padding: 3px 9px; border-radius: 999px; background: rgba(26, 36, 45, 0.065); font-size: 0.72rem; color: var(--quiet); }
+  .hint { font-size: 0.75rem; color: var(--quiet); text-align: center; line-height: 1.5; margin: 0; }
+  .act-row { display: flex; gap: 8px; }
+  .copy-btn {
+    height: 31px;
+    padding: 0 14px;
+    border-radius: 999px;
+    background: rgba(26, 36, 45, 0.075);
+    color: var(--ink);
+    font-size: 0.76rem;
+    font-weight: 590;
+    text-decoration: none;
+    display: inline-flex;
+    align-items: center;
+  }
+  @media (max-width: 720px) { .shell { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<main class="shell">
+  <section>
+    <h1>设备配对码</h1>
+    <p class="sub">选择常见设备或组合完整功能项，生成真实可扫的 Matter 二维码与 8 位配对码</p>
+    <div class="grid" id="presetGrid"></div>
+
+    <form class="custom-box" id="customForm">
+      <div class="section-head">
+        <span>自定义新设备</span>
+        <div class="pill-row">
+          <button type="button" class="mini-pill" id="addRangeCap">+ 数值滑块</button>
+          <button type="button" class="mini-pill" id="addEnumCap">+ 模式选项</button>
+        </div>
+      </div>
+      <input name="name" placeholder="设备名称，如 智能取暖器 / 香薰机" required>
+      <div class="pill-row" id="catRow">
+        <button type="button" class="mini-pill is-on" data-cat="appliance">通用电器（离家自动关）</button>
+        <button type="button" class="mini-pill" data-cat="climate">温湿环境</button>
+        <button type="button" class="mini-pill" data-cat="lighting">照明灯具</button>
+      </div>
+      <div class="cap-list" id="capList"></div>
+      <button type="submit" class="primary">生成配对二维码</button>
+    </form>
+  </section>
+
+  <section class="sticker" aria-live="polite">
+    <span class="matter-tag">Matter Setup Code</span>
+    <div class="qr-box"><img id="qrImg" alt="Matter 配对二维码"></div>
+    <div class="pin" id="pinText">---- ----</div>
+    <div class="dev-label" id="devLabel">正在生成…</div>
+    <div class="cap-tags" id="capTags"></div>
+    <div class="act-row">
+      <button type="button" class="copy-btn" id="copyBtn">复制配对码</button>
+      <a class="copy-btn" id="dlQrBtn" download="matter-qr.svg">保存二维码</a>
+    </div>
+    <p class="hint">可直接用手机或家庭端摄像头扫码<br>或在「家庭管理 → 添加配件」中输入 8 位配对码</p>
+  </section>
+</main>
+<script>
+(() => {
+  const PRESETS = [
+    {
+      code: 'camera', name: '智能室内摄像头', category: 'security', sub: '实时画面 · 云台 · 隐私遮蔽',
+      capabilities: [
+        { key: 'power', label: '镜头开关', kind: 'bool', default: true },
+        { key: 'mode', label: '看护模式', kind: 'enum', options: ['实时看护', '移动侦测', '隐私遮蔽'] },
+        { key: 'pan', label: '云台水平角', kind: 'range', min: -60, max: 60, unit: '°', default: 0 },
+        { key: 'night_vision', label: '红外夜视', kind: 'enum', options: ['自动', '开启', '关闭'] }
+      ]
+    },
+    {
+      code: 'dehumidifier', name: '新风除湿机', category: 'climate', sub: '模式 · 目标湿度 35–75%',
+      capabilities: [
+        { key: 'power', label: '电源', kind: 'bool', default: false },
+        { key: 'mode', label: '模式', kind: 'enum', options: ['自动', '除湿', '干衣', '静音'] },
+        { key: 'target_rh', label: '目标湿度', kind: 'range', min: 35, max: 75, unit: '%', default: 50 }
+      ]
+    },
+    {
+      code: 'purifier', name: '空气净化器', category: 'climate', sub: '模式 · 风速 1–5 档',
+      capabilities: [
+        { key: 'power', label: '电源', kind: 'bool', default: false },
+        { key: 'mode', label: '模式', kind: 'enum', options: ['自动', '睡眠', '强力'] },
+        { key: 'fan_level', label: '风速', kind: 'range', min: 1, max: 5, unit: '档', default: 2 }
+      ]
+    },
+    {
+      code: 'floor_heat', name: '地暖温控器', category: 'climate', sub: '模式 · 温度 18–32°C',
+      capabilities: [
+        { key: 'power', label: '电源', kind: 'bool', default: false },
+        { key: 'mode', label: '模式', kind: 'enum', options: ['舒适', '节能', '防冻'] },
+        { key: 'heat_temp', label: '设定温度', kind: 'range', min: 18, max: 32, unit: '°C', default: 22 }
+      ]
+    },
+    {
+      code: 'humidifier', name: '无雾加湿器', category: 'climate', sub: '模式 · 目标湿度 40–70%',
+      capabilities: [
+        { key: 'power', label: '电源', kind: 'bool', default: false },
+        { key: 'mode', label: '模式', kind: 'enum', options: ['恒湿', '睡眠', '强力'] },
+        { key: 'target_rh', label: '目标湿度', kind: 'range', min: 40, max: 70, unit: '%', default: 55 }
+      ]
+    },
+    { code: 'lamp', name: '智能吸顶灯', category: 'lighting', sub: '亮度 · 色温' },
+    { code: 'ac', name: '变频空调', category: 'climate', sub: '制冷 · 制热 · 除湿' }
+  ];
+
+  let activeIdx = 0;
+  let currentPin = '';
+  let customCategory = 'appliance';
+  let customCaps = [
+    { kind: 'enum', label: '模式', options: '自动,静音,强力' },
+    { kind: 'range', label: '目标温度', min: '18', max: '30', unit: '°C' }
+  ];
+
+  function renderCaps() {
+    const host = document.getElementById('capList');
+    host.innerHTML = customCaps.map((c, i) => `
+      <div class="cap-row" data-ci="${i}">
+        <span class="mini-pill is-on">${c.kind === 'enum' ? '模式' : '滑块'}</span>
+        <div class="cap-fields">
+          <input class="w-md" data-f="label" value="${c.label}" placeholder="名称">
+          ${c.kind === 'enum'
+            ? `<input class="w-lg" data-f="options" value="${c.options}" placeholder="选项用逗号隔开，如 自动,睡眠,强力">`
+            : `<input class="w-sm" type="number" data-f="min" value="${c.min}" placeholder="最小">
+               <input class="w-sm" type="number" data-f="max" value="${c.max}" placeholder="最大">
+               <input class="w-sm" data-f="unit" value="${c.unit}" placeholder="单位">`}
+        </div>
+        <button type="button" class="del-btn" data-del-cap="${i}" aria-label="删除">✕</button>
+      </div>
+    `).join('');
+  }
+
+  document.getElementById('capList').addEventListener('input', e => {
+    const row = e.target.closest('[data-ci]');
+    if (!row) return;
+    customCaps[Number(row.dataset.ci)][e.target.dataset.f] = e.target.value;
+  });
+  document.getElementById('capList').addEventListener('click', e => {
+    const del = e.target.closest('[data-del-cap]');
+    if (del) { customCaps.splice(Number(del.dataset.delCap), 1); renderCaps(); }
+  });
+  document.getElementById('addRangeCap').onclick = () => {
+    customCaps.push({ kind: 'range', label: '档位', min: '1', max: '5', unit: '档' });
+    renderCaps();
+  };
+  document.getElementById('addEnumCap').onclick = () => {
+    customCaps.push({ kind: 'enum', label: '模式', options: '标准,节能,强力' });
+    renderCaps();
+  };
+  document.getElementById('catRow').onclick = e => {
+    const b = e.target.closest('[data-cat]');
+    if (!b) return;
+    customCategory = b.dataset.cat;
+    document.querySelectorAll('#catRow [data-cat]').forEach(x => x.classList.toggle('is-on', x === b));
+  };
+
+  async function issue(payload) {
+    const r = await fetch('/api/pairing/devices', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+    const data = await r.json();
+    currentPin = data.setup_code;
+    const qrUrl = `/api/pairing/qr?code=${encodeURIComponent(data.setup_code)}&t=${Date.now()}`;
+    document.getElementById('qrImg').src = qrUrl;
+    document.getElementById('dlQrBtn').href = qrUrl;
+    document.getElementById('pinText').textContent = data.setup_code;
+    document.getElementById('devLabel').textContent = data.name;
+    const caps = data.capabilities || [];
+    document.getElementById('capTags').innerHTML = caps
+      .filter(c => c.key !== 'power')
+      .map(c => `<span class="cap-tag">${c.label}${c.kind === 'range' ? ` ${c.min}–${c.max}${c.unit || ''}` : ` · ${(c.options || []).join('/')}`}</span>`)
+      .join('');
+  }
+
+  function renderPresets() {
+    document.getElementById('presetGrid').innerHTML = PRESETS.map((p, i) => `
+      <button type="button" class="dev-btn ${i === activeIdx ? 'is-on' : ''}" data-i="${i}">
+        <strong>${p.name}</strong>
+        <span>${p.sub}</span>
+      </button>
+    `).join('');
+  }
+
+  document.getElementById('presetGrid').onclick = e => {
+    const b = e.target.closest('[data-i]');
+    if (!b) return;
+    activeIdx = Number(b.dataset.i);
+    renderPresets();
+    issue(PRESETS[activeIdx]);
+  };
+
+  document.getElementById('customForm').onsubmit = e => {
+    e.preventDefault();
+    const name = e.target.elements.name.value.trim();
+    if (!name) return;
+    activeIdx = -1;
+    renderPresets();
+    const capabilities = [{ key: 'power', label: '电源', kind: 'bool', default: false }];
+    customCaps.forEach((c, idx) => {
+      if (c.kind === 'enum') {
+        const opts = String(c.options || '').split(/[,，、/]/).map(s => s.trim()).filter(Boolean);
+        if (opts.length >= 2) capabilities.push({ key: idx === 0 ? 'mode' : `mode_${idx}`, label: c.label || '模式', kind: 'enum', options: opts });
+      } else {
+        const lo = Number(c.min), hi = Number(c.max);
+        if (Number.isFinite(lo) && Number.isFinite(hi) && lo < hi) {
+          capabilities.push({ key: `val_${idx}`, label: c.label || '调节', kind: 'range', min: lo, max: hi, unit: c.unit || '', default: Math.round((lo + hi) / 2) });
+        }
+      }
+    });
+    issue({
+      code: 'dev_' + Date.now().toString(36).slice(-4),
+      name,
+      category: customCategory,
+      capabilities
+    });
+  };
+
+  document.getElementById('copyBtn').onclick = async () => {
+    if (!currentPin) return;
+    try { await navigator.clipboard.writeText(currentPin); } catch {}
+    const btn = document.getElementById('copyBtn');
+    btn.textContent = '已复制';
+    setTimeout(() => { btn.textContent = '复制配对码'; }, 1200);
+  };
+
+  renderPresets();
+  renderCaps();
+  issue(PRESETS[activeIdx]);
+})();
+</script>
+</body>
+</html>

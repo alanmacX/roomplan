@@ -29,9 +29,8 @@ window.homeAPI = (() => {
             ${allowClose ? '<button type="button" class="close-circle" data-cancel aria-label="关闭">✕</button>' : ''}
           </div>
           <div class="seg-bar" id="pinRoleBar">
-            <button type="button" data-pin="2468" aria-pressed="true">管理员</button>
-            <button type="button" data-pin="1357" aria-pressed="false">长辈</button>
-            <button type="button" data-pin="0000" aria-pressed="false">访客</button>
+            <button type="button" data-pin="2468" aria-pressed="true">家庭成员</button>
+            <button type="button" data-pin="0000" aria-pressed="false">访客模式</button>
           </div>
           <label class="field-box">
             <span>口令</span>
@@ -105,18 +104,56 @@ window.homeAPI = (() => {
     registerType: body => api('/types', 'POST', body),
     get: key => api(resource(key)),
     save: (key, plan, rev, replace = false, force = false) => api(resource(key), 'PUT', { plan, rev, replace, force }),
-    importBatch: (key, format, content) => api(resource(key, '/import'), 'POST', { format, content }),
+    importPreview: (key, format, content, mode = 'merge') => api(resource(key, '/import/preview'), 'POST', { format, content, mode }),
+    importBatch: (key, format, content, mode = 'merge') => api(resource(key, '/import'), 'POST', { format, content, mode }),
     exportCsvUrl: key => `/api/plans/${encodeURIComponent(key)}/export?format=csv`,
-    scene: (key, mode) => api(resource(key, '/scene'), 'POST', { mode }),
+    exportJsonUrl: key => `/api/plans/${encodeURIComponent(key)}/export?format=json&download=1`,
+    addDevice: (key, body) => api(resource(key, '/devices'), 'POST', body),
+    updateDevice: (key, id, body) => api(resource(key, '/devices/' + encodeURIComponent(id)), 'PUT', body),
+    scene: async (key, mode, opts = {}) => {
+      if (opts.preview && opts.draft) {
+        const result = await api(resource(key, '/scenes/' + encodeURIComponent(mode) + '/trigger'), 'POST', opts);
+        return result.snapshot ?? result;
+      }
+      return api(resource(key, '/scene'), 'POST', { mode, ...opts });
+    },
+    captureScene: (key, body) => api(resource(key, '/scenes/capture'), 'POST', body),
+    exitScene: (key, id) => api(resource(key, '/scenes/' + encodeURIComponent(id) + '/exit'), 'POST', {}),
     saveScene: (key, body) => api(resource(key, '/scenes'), 'POST', body),
+    deleteScene: (key, id) => api(resource(key, '/scenes/' + encodeURIComponent(id)), 'DELETE'),
+    resetScene: (key, id) => api(resource(key, '/scenes/' + encodeURIComponent(id) + '/reset'), 'POST', {}),
+    listAutomations: key => api(resource(key, '/automations')),
+    upsertAutomation: (key, payload) => api(resource(key, '/automations'), 'POST', payload),
+    deleteAutomation: (key, id) => api(resource(key, '/automations/' + encodeURIComponent(id)), 'DELETE'),
+    resetAutomations: key => api(resource(key, '/automations/reset'), 'POST', {}),
     environment: (key, data) => api(resource(key, '/environment'), 'POST', data),
-    command: (key, id, capability, value, outcome = 'ok') =>
-      api(resource(key, '/devices/' + encodeURIComponent(id) + '/command'), 'POST', { capability, value, outcome }),
+    syncWeather: (key, city = '上海') => api(resource(key, '/weather/sync'), 'POST', { city }),
+    command: (key, id, capability, value, outcome = 'ok', actorId = null) =>
+      api(resource(key, '/devices/' + encodeURIComponent(id) + '/command'), 'POST', {
+        capability, value, outcome, ...(actorId ? { actor_id: actorId } : {})
+      }),
+    resolveConflict: (key, accept) => api(resource(key, '/conflict/resolve'), 'POST', { accept }),
     history: (key, id) => api(resource(key, '/devices/' + encodeURIComponent(id) + '/history')),
     mount: (key, u, v) => api(resource(key, '/mount'), 'POST', { u, v }),
     remove: (key, id, force = false) =>
       api(resource(key, '/devices/' + encodeURIComponent(id) + (force ? '?force=1' : '')), 'DELETE'),
     butlerChat: (key, body) => api(resource(key, '/butler/chat'), 'POST', body),
     butlerConfirm: (key, confirm_token) => api(resource(key, '/butler/confirm'), 'POST', { confirm_token }),
+    setMemberPreset: (key, preset) => api(resource(key, '/members/preset'), 'POST', { preset }),
+    setActiveMember: (key, memberId) => api(resource(key, '/members/active'), 'POST', { member_id: memberId }),
+    saveMember: (key, body) => api(resource(key, '/members'), 'POST', body),
+    deleteMember: (key, id) => api(resource(key, '/members/' + encodeURIComponent(id)), 'DELETE'),
+    memberEvent: (key, id, event) => api(resource(key, '/members/' + encodeURIComponent(id) + '/event'), 'POST', { event }),
+    applyMemberComfort: (key, id, roomId = null) =>
+      api(resource(key, '/members/' + encodeURIComponent(id) + '/apply'), 'POST', roomId ? { room_id: roomId } : {}),
+    createGuestPass: (key, body) => api(resource(key, '/guest/pass'), 'POST', body),
+    revokeGuestPass: key => api(resource(key, '/guest/pass'), 'DELETE'),
+    requestGuestAction: (key, body) => api(resource(key, '/guest/requests'), 'POST', body),
+    reviewGuestRequest: (key, reqId, approve) => api(resource(key, '/guest/requests/' + encodeURIComponent(reqId) + '/review'), 'POST', { approve }),
+    undoChange: (key, undoId) => api(resource(key, '/undo/' + encodeURIComponent(undoId)), 'POST', {}),
+    runInspection: key => api(resource(key, '/inspect'), 'POST', {}),
+    applyInspection: key => api(resource(key, '/inspect/apply'), 'POST', {}),
+    dismissInspection: key => api(resource(key, '/inspect/dismiss'), 'POST', {}),
+    lookupPairing: (code, latest = false) => request('/pairing/lookup?' + (latest ? 'latest=1' : 'code=' + encodeURIComponent(code))),
   };
 })();

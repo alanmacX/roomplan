@@ -869,6 +869,10 @@ body { transition: background 0.35s ease; }
 .acc-tile.is-on .acc-orb.is-ac-heat { background: #f97316; color: #fff; box-shadow: 0 3px 10px rgba(249, 115, 22, 0.32); }
 .acc-tile.is-on .acc-orb.is-curtain { background: #14b8a6; color: #fff; box-shadow: 0 3px 10px rgba(20, 184, 166, 0.3); }
 .acc-tile.is-on .acc-orb.is-camera { background: #10b981; color: #fff; box-shadow: 0 3px 10px rgba(16, 185, 129, 0.32); }
+.acc-tile.is-on .acc-orb.is-lock { background: #f59e0b; color: #fff; box-shadow: 0 3px 10px rgba(245, 158, 11, 0.32); }
+.acc-tile.is-on .acc-orb.is-outlet { background: #0284c7; color: #fff; box-shadow: 0 3px 10px rgba(2, 132, 199, 0.28); }
+.acc-tile.is-on .acc-orb.is-fan { background: #0d9488; color: #fff; box-shadow: 0 3px 10px rgba(13, 148, 136, 0.30); }
+.acc-tile.is-on .acc-orb.is-media { background: #7c3aed; color: #fff; box-shadow: 0 3px 10px rgba(124, 58, 237, 0.30); }
 .acc-tile.is-on .acc-orb.is-generic { background: #10b981; color: #fff; box-shadow: 0 3px 10px rgba(16, 185, 129, 0.3); }
 
 /* Smart Camera Device Live Feed Inside Controls */
@@ -1219,9 +1223,77 @@ body { transition: background 0.35s ease; }
 .siri-reply {
   font-size: 0.82rem;
   font-weight: 540;
-  line-height: 1.42;
+  line-height: 1.44;
   color: var(--ink);
 }
+.siri-reply strong { font-weight: 680; color: #0f172a; }
+.siri-reply code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.74rem;
+  padding: 1px 5px;
+  border-radius: 6px;
+  background: rgba(26, 36, 45, 0.08);
+}
+.siri-md-p + .siri-md-p { margin-top: 3px; }
+.siri-md-h { font-size: 0.78rem; font-weight: 680; margin: 4px 0 2px; color: #0f172a; }
+.siri-md-list { margin: 4px 0 0; padding-left: 16px; display: flex; flex-direction: column; gap: 2px; }
+.siri-w-box {
+  margin-top: 7px;
+  padding: 7px 9px;
+  border-radius: 13px;
+  background: rgba(255, 255, 255, 0.56);
+  border: 1px solid rgba(255, 255, 255, 0.78);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.siri-w-head {
+  font-size: 0.7rem;
+  font-weight: 650;
+  color: var(--muted);
+  letter-spacing: 0.02em;
+}
+.siri-w-timeline { display: flex; flex-direction: column; gap: 4px; }
+.siri-w-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 0.75rem;
+  line-height: 1.3;
+}
+.siri-w-time {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.7rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+  flex-shrink: 0;
+}
+.siri-w-title { flex: 1; min-width: 0; color: var(--ink); font-weight: 550; }
+.siri-w-tag {
+  font-size: 0.66rem;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(26, 36, 45, 0.07);
+  color: var(--quiet);
+  flex-shrink: 0;
+}
+.siri-w-metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(84px, 1fr));
+  gap: 6px;
+}
+.siri-w-metric {
+  padding: 6px 8px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.65);
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.siri-w-mlabel { font-size: 0.67rem; color: var(--muted); }
+.siri-w-mval { font-size: 0.86rem; font-weight: 690; color: var(--ink); font-variant-numeric: tabular-nums; }
+.siri-w-msub { font-size: 0.65rem; color: var(--quiet); }
 .siri-close {
   position: absolute;
   top: 7px;
@@ -1664,6 +1736,50 @@ dialog::backdrop {
   box-shadow: 0 28px 72px rgba(15, 28, 40, 0.24);
 }
 .manage-modal::backdrop { background: rgba(18, 28, 36, 0.28); -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px); }
+
+.siri-risk-box {
+  margin-top: 8px;
+  padding: 9px 11px;
+  border-radius: 14px;
+  background: rgba(254, 243, 199, 0.56);
+  border: 1px solid rgba(245, 158, 11, 0.34);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.siri-risk-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.76rem;
+  font-weight: 660;
+  color: #92400e;
+}
+.siri-risk-badge {
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 0.67rem;
+  font-weight: 680;
+  background: rgba(245, 158, 11, 0.22);
+  color: #92400e;
+}
+.siri-risk-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 0.75rem;
+  color: var(--ink);
+}
+.siri-risk-acts {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+  margin-top: 2px;
+}
+.siri-risk-confirm { background: #d97706 !important; color: #fff !important; }
 .manage-shell { display: grid; grid-template-columns: 168px minmax(0, 1fr); height: 100%; }
 .manage-rail {
   display: flex;

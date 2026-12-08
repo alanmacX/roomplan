@@ -15,10 +15,15 @@ window.createHomeManageStudio = function createHomeManageStudio(ctx) {
     { setupCode: '8821-4059', code: 'ac', name: '变频空调', sub: '制冷 · 制热 · 除湿', builtin: true },
     { setupCode: '5104-7730', code: 'curtain', name: '电动窗帘', sub: '开合比例', builtin: true },
     { setupCode: '5910-3348', code: 'camera', name: '智能室内摄像头', sub: '实时画面 · 云台 · 隐私遮蔽', builtin: true },
-    { setupCode: '6219-8340', code: 'dehumidifier', name: '新风除湿机', sub: '目标湿度 35–75%', cap: { key: 'target_rh', label: '目标湿度', min: 35, max: 75, unit: '%' } },
-    { setupCode: '4092-1185', code: 'purifier', name: '空气净化器', sub: '风速 1–5 档', cap: { key: 'fan_level', label: '净化档位', min: 1, max: 5, unit: '档' } },
-    { setupCode: '7731-6502', code: 'floor_heat', name: '地暖温控器', sub: '温度 18–32°C', cap: { key: 'heat_temp', label: '设定温度', min: 18, max: 32, unit: '°C' } },
-    { setupCode: '2950-4418', code: 'humidifier', name: '无雾加湿器', sub: '目标湿度 40–70%', cap: { key: 'target_rh', label: '目标湿度', min: 40, max: 70, unit: '%' } }
+    { setupCode: '9012-4401', code: 'lock', name: '智能门锁', sub: '门锁锁定 · 自动上锁', builtin: true },
+    { setupCode: '7120-5508', code: 'outlet', name: '智能插座', sub: '通断控制 · 待机断电', builtin: true },
+    { setupCode: '3381-2094', code: 'fan', name: '智能落地扇', sub: '风速 1–4 档 · 摇头', builtin: true },
+    { setupCode: '4418-9920', code: 'speaker', name: '智能音箱', sub: '音量 · 静音', builtin: true },
+    { setupCode: '6650-7183', code: 'vacuum', name: '扫拖机器人', sub: '自动清扫 · 回充 · 吸力', builtin: true },
+    { setupCode: '6219-8340', code: 'dehumidifier', name: '新风除湿机', sub: '目标湿度 35–70%', builtin: true },
+    { setupCode: '7731-9042', code: 'purifier', name: '空气净化器', sub: '风速 1–5 档 · 童锁', builtin: true },
+    { setupCode: '8840-1265', code: 'floor_heat', name: '智能地暖', sub: '温控 16–32°C', builtin: true },
+    { setupCode: '5142-8830', code: 'humidifier', name: '无雾加湿器', sub: '目标湿度 40–75%', builtin: true }
   ];
 
   const state = {

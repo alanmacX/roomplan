@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+import re
 import sqlite3
 import threading
 import time
@@ -32,6 +33,8 @@ class IHomeRepository(Protocol):
     def record_event(self, key: str, device_id: str | None, status: str,
                      message: str, state: dict | None = None, source: str = "system") -> None: ...
     def query_events(self, key: str, device_id: str | None = None, limit: int = 35) -> list[dict]: ...
+    def query_events_sql(self, key: str, sql: str, allowed_devices: list[str] | None = None,
+                         max_rows: int = 20) -> list[dict]: ...
 
 
 def _build_multigen_apartment() -> dict:
@@ -952,3 +955,68 @@ class SQLiteRepository:
             }
             for r in rows
         ]
+
+    _SQL_FORBIDDEN_RE = re.compile(
+        r"\b(?:INSERT|UPDATE|DELETE|DROP|ALTER|CREATE|ATTACH|DETACH|PRAGMA|REPLACE|"
+        r"VACUUM|REINDEX|TRIGGER|VIEW|PLANS|SCENES|AUTOMATIONS|DEVICE_TYPES|"
+        r"SQLITE_MASTER|SQLITE_SCHEMA|SQLITE_TEMP_MASTER)\b",
+        re.IGNORECASE,
+    )
+
+    def query_events_sql(self, key: str, sql: str, allowed_devices: list[str] | None = None,
+                         max_rows: int = 20) -> list[dict]:
+        """Execute a sandboxed read-only SELECT/aggregation query over plan-scoped `logs`."""
+        q = (sql or "").strip().rstrip(";").strip()
+        if not q or ";" in q or "--" in q or "/*" in q or "*/" in q:
+            raise Problem("SQL 查询仅支持单条只读 SELECT 语句，不允许分号或注释。", 400)
+        if not re.match(r"^SELECT\b", q, re.IGNORECASE):
+            raise Problem("SQL 查询必须以 SELECT 开头。", 400)
+        if self._SQL_FORBIDDEN_RE.search(q):
+            raise Problem("安全拦截：SQL 包含禁止的操作或受限表名。", 400)
+
+        scoped_sql = re.sub(r"\b(FROM|JOIN)\s+events\b", r"\1 logs", q, flags=re.IGNORECASE)
+        params: list[object] = [key]
+        dev_clause = ""
+        if allowed_devices is not None:
+            clean_devs = [str(d) for d in allowed_devices if d]
+            if not clean_devs:
+                dev_clause = " AND 1=0"
+            else:
+                placeholders = ",".join("?" for _ in clean_devs)
+                dev_clause = f" AND device IN ({placeholders})"
+                params.extend(clean_devs)
+
+        cte_sql = (
+            "WITH logs AS ("
+            " SELECT id, device, ts,"
+            " strftime('%Y-%m-%d %H:%M:%S', ts, 'unixepoch', 'localtime') AS time_str,"
+            " status, source, message, state"
+            f" FROM events WHERE plan = ?{dev_clause}"
+            f") {scoped_sql}"
+        )
+
+        if self.db.in_transaction:
+            self.db.commit()
+
+        ro_uri = f"{Path(self.db_path).resolve().as_uri()}?mode=ro"
+        ro_conn = sqlite3.connect(ro_uri, uri=True, check_same_thread=False)
+        try:
+            cur = ro_conn.execute(cte_sql, params)
+            cols = [d[0] for d in (cur.description or [])]
+            raw_rows = cur.fetchmany(max(1, min(50, int(max_rows))))
+        except sqlite3.Error as exc:
+            raise Problem(f"SQL 查询语法错误：{exc}", 400) from exc
+        finally:
+            ro_conn.close()
+
+        out: list[dict] = []
+        for row in raw_rows:
+            item: dict[str, object] = {}
+            for col, val in zip(cols, row):
+                if val is None:
+                    continue
+                if isinstance(val, str) and len(val) > 240:
+                    val = val[:237] + "..."
+                item[col] = val
+            out.append(item)
+        return out

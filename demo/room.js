@@ -25,6 +25,10 @@
     camera: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.95" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>`,
     power: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 2v10M18.4 6.6a9 9 0 1 1-12.8 0"/></svg>`,
     sun: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></svg>`,
+    lock: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>`,
+    fan: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="2.2"/><path d="M12 10c0-4 3.5-6 5-3s-1 5-5 3zm2 2c4 0 6 3.5 3 5s-5-1-3-5zm-2 2c0 4-3.5 6-5 3s1-5 5-3zm-2-2c-4 0-6-3.5-3-5s5 1 3 5z"/></svg>`,
+    outlet: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="4" y="4" width="16" height="16" rx="4"/><path d="M9 9v4M15 9v4M12 15.5v1.5"/></svg>`,
+    speaker: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="6" y="3" width="12" height="18" rx="3"/><circle cx="12" cy="14" r="3"/><circle cx="12" cy="7.5" r="1"/></svg>`,
     check: `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg>`
   };
 
@@ -851,7 +855,8 @@
       document.body.style.background = `radial-gradient(circle at 25% 18%, #${cBgA.getHexString()} 0%, #${cBgB.getHexString()} 100%)`;
 
       const clk = fmtHourClock(h);
-      if (el('clockText')) el('clockText').textContent = clk;
+      const isSimPinned = localScrubHour !== null || (typeof snapshot?.climate?.sim_hour === 'number' && Number.isFinite(snapshot.climate.sim_hour));
+      if (el('clockText')) el('clockText').textContent = isSimPinned ? `模拟 ${clk}` : clk;
       if (el('twClockBig')) el('twClockBig').textContent = clk;
       const outT = clim.outdoor !== undefined ? `${Math.round(Number(clim.outdoor))}°` : '24°';
       if (el('weatherText')) el('weatherText').textContent = `${weather} ${outT}`;
@@ -1493,7 +1498,18 @@
         base = p <= 3 ? '已关' : p >= 97 ? '全开' : `${p}%`;
       } else if (it.type === 'camera') {
         base = !it.power ? '已休眠' : (it.mode || '实时看护');
-      } else if ('power' in it) base = it.power ? '开启' : '关闭';
+      } else if (it.type === 'lock' || ('locked' in it && !('power' in it))) {
+        base = it.locked ? '已上锁' : '已开锁';
+      } else if ('power' in it) {
+        if (!it.power) base = '关闭';
+        else if (it.type === 'floor_heat' && it.heat_temp != null) base = `${it.heat_temp}°`;
+        else if ((it.type === 'dehumidifier' || it.type === 'humidifier') && it.target_rh != null) base = `${it.target_rh}%`;
+        else if (it.type === 'purifier' && it.fan_level != null) base = `${it.fan_level}档`;
+        else if (it.type === 'fan' && it.fan_speed != null) base = `${it.fan_speed}档`;
+        else if (it.type === 'speaker') base = it.mute ? '静音' : `音量 ${it.volume ?? 45}%`;
+        else if (it.type === 'vacuum') base = it.mode || '清扫中';
+        else base = '开启';
+      }
 
       if (inGrace) return `${base} · 即将关`;
       if (dOv) return `${base} · 手动`;
@@ -1502,6 +1518,7 @@
 
     function isItemOn(it) {
       if ('power' in it) return Boolean(it.power);
+      if ('locked' in it) return !Boolean(it.locked);
       if ('position' in it) return Number(it.position ?? 0) > 5;
       return false;
     }
@@ -1511,6 +1528,10 @@
       if (it.type === 'ac') return { cls: it.mode === '制热' ? 'is-ac-heat' : 'is-ac-cool', svg: it.mode === '制热' ? ICONS.flame : ICONS.snow };
       if (it.type === 'curtain') return { cls: 'is-curtain', svg: ICONS.curtain };
       if (it.type === 'camera') return { cls: 'is-camera', svg: ICONS.camera };
+      if (it.type === 'lock') return { cls: 'is-lock', svg: ICONS.lock };
+      if (it.type === 'fan' || it.type === 'purifier') return { cls: 'is-fan', svg: ICONS.fan };
+      if (it.type === 'outlet') return { cls: 'is-outlet', svg: ICONS.outlet };
+      if (it.type === 'speaker') return { cls: 'is-media', svg: ICONS.speaker };
       return { cls: 'is-generic', svg: ICONS.power };
     }
 
@@ -1864,11 +1885,12 @@
       const vis = deviceVisuals.get(item.id);
       const canCloseup = Boolean(vis?.isCeilingBulb);
       const isCloseup = closeupBulbId === item.id;
-      const canRemove = Boolean(snapshot?.permissions?.canEditLayout) && (item.mount === 'ceiling' || !isScanMode() || item.type === 'camera');
+      const canRemove = Boolean(snapshot?.permissions?.canEditLayout) && (item.mount === 'ceiling' || !isScanMode() || !['lamp', 'ac', 'curtain', 'switch', 'sensor'].includes(item.type));
       const camActive = item.type === 'camera' && Boolean(item.power) && item.mode !== '隐私遮蔽';
+      const hasOvRow = Boolean(snapshot?.role !== 'guest' && snapshot?.device_overrides?.[item.id]);
       const schemaKey = item.type === 'camera'
-        ? `camera|${camActive ? 1 : 0}|${canRemove ? 1 : 0}`
-        : `${item.type}|${canCloseup ? 1 : 0}|${canRemove && item.mount === 'ceiling' ? 1 : 0}`;
+        ? `camera|${camActive ? 1 : 0}|${canRemove ? 1 : 0}|ov${hasOvRow ? 1 : 0}`
+        : `${item.type}|${canCloseup ? 1 : 0}|${canRemove ? 1 : 0}|ov${hasOvRow ? 1 : 0}`;
 
       // 2. Patch Controls In-Place when same control schema is mounted (smooth slider glide & pill slide!)
       if (schemaKey === prevCtrlSchemaKey && box.children.length > 0 && !sliderDrag) {
@@ -1973,6 +1995,37 @@
           syncSlidingPills(box);
           return;
         }
+        box.querySelectorAll('[data-drag-cap]').forEach(track => {
+          const ck = track.dataset.dragCap;
+          const dom = caps[ck] || [0, 100];
+          const meta = capMeta[ck] || {};
+          const unit = meta.unit || '';
+          const val = Number(item[ck] ?? dom[0]);
+          const pct = Math.round(((val - dom[0]) / Math.max(1, dom[1] - dom[0])) * 100);
+          track.style.setProperty('--pct', `${pct}%`);
+          const ro = meta.readonly_when;
+          const locked = ro && Object.entries(ro).some(([gk, gv]) => item[gk] === gv);
+          track.classList.toggle('is-locked', Boolean(locked));
+          const vEl = el(`val-${ck}`);
+          if (vEl) vEl.textContent = `${val}${unit}`;
+        });
+        box.querySelectorAll('[data-enum-cap]').forEach(b => {
+          b.setAttribute('aria-pressed', String(item[b.dataset.enumCap] === b.dataset.enumVal));
+          b.disabled = busy;
+        });
+        box.querySelectorAll('[data-bool-cap]').forEach(b => {
+          const cur = Boolean(item[b.dataset.boolCap]);
+          const meta = capMeta[b.dataset.boolCap] || {};
+          b.setAttribute('aria-pressed', String(b.dataset.boolCap === 'locked' ? !cur : cur));
+          b.dataset.boolVal = String(!cur);
+          b.disabled = busy;
+          const lbl = meta.label || b.dataset.boolCap;
+          b.textContent = b.dataset.boolCap === 'locked'
+            ? (cur ? (meta.true_label || '已上锁 · 点击开锁') : (meta.false_label || '已开锁 · 点击上锁'))
+            : `${lbl} · ${cur ? '已开' : '已关'}`;
+        });
+        syncSlidingPills(box);
+        return;
       }
 
       const animateSchemaSwap = prevCtrlSchemaKey && prevCtrlSchemaKey !== schemaKey;
@@ -2081,13 +2134,18 @@
           </div>`;
         if (camActive) scheduleCamFeedRefresh(item);
       } else {
-        box.innerHTML = Object.keys(caps).filter(k => k !== 'power').map(ck => {
+        const capKeys = Object.keys(caps).filter(k => k !== 'power');
+        const boolKeys = capKeys.filter(k => typeof caps[k][0] === 'boolean');
+        const otherKeys = capKeys.filter(k => typeof caps[k][0] !== 'boolean');
+        const mainHtml = otherKeys.map(ck => {
           const dom = caps[ck], meta = capMeta[ck] || {};
           const label = meta.label || ck, unit = meta.unit || '', val = item[ck];
           if (typeof dom[0] === 'number') {
             const pct = Math.round(((Number(val) - dom[0]) / Math.max(1, dom[1] - dom[0])) * 100);
+            const ro = meta.readonly_when;
+            const locked = ro && Object.entries(ro).some(([gk, gv]) => item[gk] === gv);
             return `
-              <div class="thick-slider" data-drag-cap="${esc(ck)}" data-min="${dom[0]}" data-max="${dom[1]}" data-unit="${esc(unit)}" style="--pct:${pct}%;--fill-grad:linear-gradient(90deg,#a7f3d0,#34d399)">
+              <div class="thick-slider ${locked ? 'is-locked' : ''}" data-drag-cap="${esc(ck)}" data-min="${dom[0]}" data-max="${dom[1]}" data-unit="${esc(unit)}" style="--pct:${pct}%;--fill-grad:linear-gradient(90deg,#a7f3d0,#34d399)">
                 <div class="thick-slider-fill"></div>
                 <div class="thick-slider-overlay">
                   <span class="thick-slider-label">${esc(label)}</span>
@@ -2095,8 +2153,22 @@
                 </div>
               </div>`;
           }
-          return `<div class="seg-bar">${dom.map(opt => `<button type="button" data-enum-cap="${esc(ck)}" data-enum-val="${esc(opt)}" aria-pressed="${val === opt}">${esc(opt)}</button>`).join('')}</div>`;
+          return `<div class="seg-bar">${dom.map(opt => `<button type="button" data-enum-cap="${esc(ck)}" data-enum-val="${esc(opt)}" aria-pressed="${val === opt}" ${busy ? 'disabled' : ''}>${esc(opt)}</button>`).join('')}</div>`;
         }).join('');
+        const boolRowHtml = (boolKeys.length || canRemove) ? `
+          <div class="ctrl-sub-row" style="flex-wrap:wrap">
+            ${boolKeys.map(ck => {
+              const meta = capMeta[ck] || {};
+              const cur = Boolean(item[ck]);
+              const txt = ck === 'locked'
+                ? (cur ? (meta.true_label || '已上锁 · 点击开锁') : (meta.false_label || '已开锁 · 点击上锁'))
+                : `${meta.label || ck} · ${cur ? '已开' : '已关'}`;
+              const pressed = ck === 'locked' ? !cur : cur;
+              return `<button type="button" class="sub-pill" data-bool-cap="${esc(ck)}" data-bool-val="${String(!cur)}" aria-pressed="${pressed}" ${busy ? 'disabled' : ''}>${esc(txt)}</button>`;
+            }).join('')}
+            ${canRemove ? `<button type="button" class="sub-pill is-danger" data-remove ${busy ? 'disabled' : ''}>移除</button>` : ''}
+          </div>` : '';
+        box.innerHTML = mainHtml + boolRowHtml;
       }
 
       if (snapshot?.role !== 'guest' && snapshot?.device_overrides?.[item.id]) {
@@ -2776,6 +2848,7 @@
         const it = localPlan?.items.find(x => x.id === did);
         if (it) {
           if ('power' in (types[it.type]?.caps || {})) sendCmd(did, 'power', !it.power);
+          else if ('locked' in (types[it.type]?.caps || {})) sendCmd(did, 'locked', !it.locked);
           else if ('position' in (types[it.type]?.caps || {})) sendCmd(did, 'position', Number(it.position ?? 0) > 5 ? 0 : 100);
         }
         return;
@@ -2813,6 +2886,9 @@
 
       const enumBtn = e.target.closest('[data-enum-cap]');
       if (enumBtn) return sendCmd(item.id, enumBtn.dataset.enumCap, enumBtn.dataset.enumVal);
+
+      const boolBtn = e.target.closest('[data-bool-cap]');
+      if (boolBtn) return sendCmd(item.id, boolBtn.dataset.boolCap, boolBtn.dataset.boolVal === 'true');
 
       const wakeCam = e.target.closest('[data-cam-wake]');
       if (wakeCam) {
@@ -3151,6 +3227,74 @@
       box.querySelector('.siri-close').onclick = () => { clearTraceTimers(); box.hidden = true; };
     }
 
+    function renderMiniMarkdown(raw) {
+      const inline = s => esc(s)
+        .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
+        .replace(/`([^`]+)`/g, '<code>$1</code>');
+      const lines = String(raw || '').trim().split(/\r?\n/);
+      const out = [];
+      let inList = false;
+      for (const ln of lines) {
+        const t = ln.trim();
+        const bullet = t.match(/^(?:[-*•]|\d+\.)\s+(.+)$/);
+        if (bullet) {
+          if (!inList) { out.push('<ul class="siri-md-list">'); inList = true; }
+          out.push(`<li>${inline(bullet[1])}</li>`);
+          continue;
+        }
+        if (inList) { out.push('</ul>'); inList = false; }
+        if (!t) continue;
+        const head = t.match(/^#{1,4}\s+(.+)$/);
+        if (head) out.push(`<div class="siri-md-h">${inline(head[1])}</div>`);
+        else out.push(`<div class="siri-md-p">${inline(t)}</div>`);
+      }
+      if (inList) out.push('</ul>');
+      return out.join('');
+    }
+
+    function renderSiriWidgets(widgets) {
+      if (!Array.isArray(widgets) || !widgets.length) return '';
+      return widgets.map(w => {
+        const items = Array.isArray(w.items) ? w.items : [];
+        if (!items.length) return '';
+        if (w.kind === 'timeline') {
+          return `
+            <div class="siri-w-box">
+              ${w.title ? `<div class="siri-w-head">${esc(w.title)}</div>` : ''}
+              <div class="siri-w-timeline">
+                ${items.map(it => `
+                  <div class="siri-w-row">
+                    ${it.time ? `<span class="siri-w-time">${esc(it.time)}</span>` : ''}
+                    <span class="siri-w-title">${esc(it.title)}</span>
+                    ${it.tag ? `<span class="siri-w-tag">${esc(it.tag)}</span>` : ''}
+                  </div>`).join('')}
+              </div>
+            </div>`;
+        }
+        if (w.kind === 'metrics') {
+          return `
+            <div class="siri-w-box">
+              ${w.title ? `<div class="siri-w-head">${esc(w.title)}</div>` : ''}
+              <div class="siri-w-metrics">
+                ${items.map(it => `
+                  <div class="siri-w-metric">
+                    <span class="siri-w-mlabel">${esc(it.label)}</span>
+                    <strong class="siri-w-mval">${esc(it.value)}</strong>
+                    ${it.sub ? `<span class="siri-w-msub">${esc(it.sub)}</span>` : ''}
+                  </div>`).join('')}
+              </div>
+            </div>`;
+        }
+        if (w.kind === 'actions') {
+          return `
+            <div class="siri-options">
+              ${items.map(it => `<button type="button" class="siri-opt-pill" data-siri-opt="${esc(it.prompt || it.label)}">${esc(it.label)}</button>`).join('')}
+            </div>`;
+        }
+        return '';
+      }).join('');
+    }
+
     function renderSiriCard(quoteText, res) {
       clearTraceTimers();
       const box = el('replyBubble');
@@ -3191,10 +3335,29 @@
 
       let actionsHTML = '';
       if (res.requires_confirm) {
+        const itemsById = new Map((localPlan?.items || []).map(x => [x.id, x]));
+        const riskItems = (res.proposed_actions || []).map(a => {
+          const it = itemsById.get(a.deviceId);
+          const nm = it ? it.name : a.deviceId;
+          const desc = a.capability === 'locked' ? (a.value ? '上锁' : '开锁') : `${a.capability} → ${a.value}`;
+          return `<li>• <strong>${esc(nm)}</strong>：${esc(desc)}</li>`;
+        });
+        if (!riskItems.length && Array.isArray(res.trace)) {
+          res.trace.filter(s => s.kind === 'guard').forEach(s => {
+            riskItems.push(`<li>• <strong>${esc(s.title)}</strong>：${esc(s.detail)}</li>`);
+          });
+        }
         actionsHTML = `
-          <div class="siri-options">
-            <button type="button" class="btn-primary" data-cf="${esc(res.confirm_token)}" style="height:27px;padding:0 12px;font-size:.75rem">确认执行</button>
-            <button type="button" class="btn-secondary" data-cf-no style="height:27px;padding:0 11px;font-size:.75rem">取消</button>
+          <div class="siri-risk-box" id="siriRiskBox">
+            <div class="siri-risk-head">
+              <span class="siri-risk-badge">安全二次确认</span>
+              <span>${esc(res.risk_summary || '确认执行以下高风险操作？')}</span>
+            </div>
+            ${riskItems.length ? `<ul class="siri-risk-list">${riskItems.join('')}</ul>` : ''}
+            <div class="siri-risk-acts">
+              <button type="button" class="btn-secondary" data-cf-no style="height:27px;padding:0 11px;font-size:.74rem">暂不执行</button>
+              <button type="button" class="btn-primary siri-risk-confirm" data-cf="${esc(res.confirm_token)}" style="height:27px;padding:0 12px;font-size:.74rem">确认执行</button>
+            </div>
           </div>`;
       } else if (res.options?.length) {
         actionsHTML = `
@@ -3229,12 +3392,15 @@
           </span>
         </div>` : '';
 
+      const widgetsHTML = renderSiriWidgets(res.ui_widgets);
+
       box.innerHTML = `
         <button type="button" class="siri-close" aria-label="关闭">✕</button>
         ${quoteText ? `<div class="siri-quote">“${esc(quoteText)}”</div>` : ''}
         ${traceHTML}
-        <div class="siri-reply">${esc(res.reply || res.explanation)}</div>
+        <div class="siri-reply">${renderMiniMarkdown(res.reply || res.explanation)}</div>
         ${cardsHTML ? `<div class="siri-platter-list">${cardsHTML}</div>` : ''}
+        ${widgetsHTML}
         ${actionsHTML}
         ${suggestHTML}
         ${undoHTML}
@@ -3334,9 +3500,17 @@
       const cfBtn = box.querySelector('[data-cf]');
       if (cfBtn) {
         cfBtn.onclick = async ev => {
-          const cRes = await api.butlerConfirm(currentKey, ev.currentTarget.dataset.cf);
-          applySnapshot(cRes.snapshot, false);
-          renderSiriCard(quoteText, { reply: '好的，已全部执行。', cards: [] });
+          const btn = ev.currentTarget;
+          btn.disabled = true;
+          try {
+            const cRes = await api.butlerConfirm(currentKey, btn.dataset.cf);
+            applySnapshot(cRes.snapshot, false);
+            showToast('已确认并执行');
+            renderSiriCard(quoteText, { reply: cRes.reply || cRes.explanation || '好的，已全部执行。', cards: [] });
+          } catch (err) {
+            btn.disabled = false;
+            showToast(err.message, true);
+          }
         };
       }
       const cfNo = box.querySelector('[data-cf-no]');
@@ -3424,7 +3598,7 @@
           sync3DStatesFromPlan();
           repaint();
         }
-      }, 30000);
+      }, 5000);
       const pairParam = new URLSearchParams(location.search).get('pair');
       if (pairParam && initial?.permissions?.canEditLayout) {
         manageStudio?.openWithPairCode?.(pairParam);

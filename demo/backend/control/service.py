@@ -16,7 +16,7 @@ from backend.common import (
     ZONE_TYPES, Problem, distance_to_edges, good_id, good_name,
     is_num, is_point, is_polygon, point_in_poly, room_for_item, segment_distance_to_box
 )
-from backend.data.repository import IHomeRepository
+from backend.data.repository import IHomeRepository, normalize_member_profile
 from backend.device.registry import DeviceLayerService
 
 
@@ -239,14 +239,15 @@ class ControlLayerService:
         self.repo.write_model(key, m)
         return {"restored": f"{item['name']}已恢复为{info}"}
 
-    @staticmethod
-    def _format_cap_change(item: dict, cap: str, val: object) -> str:
+    def _format_cap_change(self, item: dict, cap: str, val: object) -> str:
         if cap == "power":
             if item["type"] in ("lamp", "switch"):
                 return "开灯" if val else "关灯"
             if item["type"] == "camera":
                 return "开启镜头" if val else "休眠镜头"
             return "开机" if val else "关机"
+        if cap == "locked":
+            return "已上锁" if val else "已开锁"
         if cap == "level":
             return f"亮度 {val}%"
         if cap == "color_temp":
@@ -263,7 +264,16 @@ class ControlLayerService:
             return f"模式 {val}"
         if cap == "fan_speed":
             return f"风速 {val}"
-        return f"{cap}={val}"
+        meta = self.device_layer.get_types().get(item.get("type", ""), {}).get("cap_meta", {}).get(cap, {})
+        label = meta.get("label", cap)
+        if isinstance(val, bool):
+            if val and meta.get("true_label"):
+                return str(meta["true_label"])
+            if (not val) and meta.get("false_label"):
+                return str(meta["false_label"])
+            return f"{'开启' if val else '关闭'}{label}"
+        unit = meta.get("unit", "")
+        return f"{label} {val}{unit}"
 
     def dispatch_command(self, key: str, m: dict, device_id: str, body: dict,
                          role: str = "admin", on_manual_override=None,
@@ -293,6 +303,8 @@ class ControlLayerService:
         if role == "guest":
             if item.get("type") == "camera":
                 raise Problem("访客模式无权操作室内摄像头。", 403)
+            if item.get("type") == "lock":
+                raise Problem("访客模式无权操作智能门锁。", 403)
             gp = m.get("guest_pass")
             if isinstance(gp, dict) and gp.get("active") and float(gp.get("expires_at", 0)) > time.time():
                 if cap == "target" and isinstance(gp.get("temp_bounds"), list) and len(gp["temp_bounds"]) == 2:
@@ -386,27 +398,46 @@ class ControlLayerService:
     # --------------------------------------------------------------------------
     # High-Impact Action Secondary Confirmation Tokens (E3 Safety Guardrail)
     # --------------------------------------------------------------------------
-    def create_confirm_token(self, key: str, actions: list[dict], explanation: str, tier_used: str) -> str:
+    def create_confirm_token(self, key: str, actions: list[dict], explanation: str, tier_used: str,
+                             scene_request: dict | None = None, risk_summary: str = "") -> str:
         tok = secrets.token_urlsafe(16)
         now = time.time()
         self.pending_confirms = {k: v for k, v in self.pending_confirms.items() if v["exp"] > now}
         self.pending_confirms[tok] = {
             "key": key,
             "actions": actions,
+            "scene_request": scene_request,
+            "risk_summary": risk_summary or explanation,
             "explanation": explanation,
             "tier_used": tier_used,
             "exp": now + 180,
         }
         return tok
 
-    def execute_confirmed_token(self, key: str, m: dict, token: str, role: str) -> dict:
+    def execute_confirmed_token(self, key: str, m: dict, token: str, role: str,
+                                scene_runner=None) -> dict:
         entry = self.pending_confirms.pop(token, None)
         if not entry or entry["key"] != key or entry["exp"] < time.time():
             raise Problem("确认令牌已过期或无效，请重新发起指令。", 400)
-        applied = self.execute_action_batch(key, m, entry["actions"], role, source=entry["tier_used"], reason="二次确认执行")
-        m["last_explanation"] = entry["explanation"]
+        applied = []
+        if entry.get("actions"):
+            applied.extend(self.execute_action_batch(
+                key, m, entry["actions"], role, source=entry["tier_used"], reason="二次确认执行"
+            ))
+        sc_req = entry.get("scene_request")
+        if sc_req and scene_runner:
+            sc_res = scene_runner(sc_req)
+            applied.append({"name": f"场景：{sc_req.get('mode')}", "capability": "scene", "value": sc_req.get("mode")})
+            expl = sc_res.get("explanation") or "已确认并切换场景。"
+        else:
+            bits = "、".join(
+                f"{a.get('name', a.get('deviceId', ''))}{'已开锁' if a.get('capability') == 'locked' and a.get('value') is False else '已完成'}"
+                for a in applied
+            )
+            expl = f"已确认执行：{bits}。" if bits else "已确认并全部执行。"
+        m["last_explanation"] = expl
         self.repo.write_model(key, m)
-        return {"applied": applied, "explanation": entry["explanation"], "tier_used": entry["tier_used"]}
+        return {"applied": applied, "reply": expl, "explanation": expl, "tier_used": entry["tier_used"]}
 
     def execute_action_batch(self, key: str, m: dict, actions: list[dict], role: str,
                              source: str, reason: str) -> list[dict]:
@@ -553,6 +584,15 @@ class ControlLayerService:
         }
         if body.get("replace"):
             m.update(mode="normal", occupied={}, overrides={}, due={})
+        if removed_ids:
+            self._cleanup_removed_devices(key, m, removed_ids, force=bool(body.get("force")))
+        valid_room_ids = {r["id"] for r in clean_rooms}
+        if isinstance(m.get("occupied"), dict):
+            m["occupied"] = {rid: v for rid, v in m["occupied"].items() if rid in valid_room_ids}
+        if isinstance(m.get("due"), dict):
+            m["due"] = {rid: v for rid, v in m["due"].items() if rid in valid_room_ids}
+        if isinstance(m.get("members"), list):
+            m["members"] = [normalize_member_profile(mb, m["plan"]) for mb in m["members"]]
         m["rev"] += 1
         msg = "已保存户型与空间资产布局" + (f"（{portal_warning}）" if portal_warning else "")
         self.repo.record_event(key, None, "ok", msg, source="layout")
@@ -560,6 +600,43 @@ class ControlLayerService:
             on_after_change(key, m)
         self.repo.write_model(key, m)
         return portal_warning
+
+    def _cleanup_removed_devices(self, key: str, m: dict, removed_ids: set[str], force: bool = False) -> None:
+        """Cascade-clean per-device overrides, actor/scene ownership, delayed timers, scenes, and automations."""
+        if not removed_ids:
+            return
+        for map_key in ("overrides", "device_overrides", "device_last_actor", "device_scene_owner"):
+            bucket = m.get(map_key)
+            if isinstance(bucket, dict):
+                for did in list(bucket.keys()):
+                    if did in removed_ids:
+                        bucket.pop(did, None)
+        if isinstance(m.get("delayed_queue"), list):
+            m["delayed_queue"] = [q for q in m["delayed_queue"] if q.get("deviceId") not in removed_ids]
+        if force:
+            scenes = self.repo.read_scenes(key)
+            for sid, sdata in scenes.items():
+                orig = sdata.get("actions") or []
+                kept = [a for a in orig if a.get("deviceId") not in removed_ids]
+                if len(kept) != len(orig):
+                    sdata["actions"] = kept
+                    self.repo.save_scene(key, sid, sdata)
+            for rule in self.repo.read_automations(key):
+                dirty = False
+                for key_list in ("actions", "then"):
+                    if isinstance(rule.get(key_list), list):
+                        orig_a = rule[key_list]
+                        kept_a = [a for a in orig_a if a.get("deviceId") not in removed_ids]
+                        if len(kept_a) != len(orig_a):
+                            rule[key_list] = kept_a
+                            dirty = True
+                            if not kept_a:
+                                rule["enabled"] = False
+                if rule.get("deviceId") in removed_ids or rule.get("trigger_device") in removed_ids:
+                    rule["enabled"] = False
+                    dirty = True
+                if dirty:
+                    self.repo.save_automation(key, rule["id"], rule)
 
     def _check_scene_references(self, key: str, removed_ids: set[str], old_items: dict[str, dict]) -> None:
         scenes = self.repo.read_scenes(key)
@@ -624,6 +701,7 @@ class ControlLayerService:
         if not force:
             self._check_scene_references(key, {device_id}, {device_id: obj})
         m["plan"]["items"].remove(obj)
+        self._cleanup_removed_devices(key, m, {device_id}, force=force)
         m["rev"] += 1
         self.repo.record_event(key, device_id, "ok", f"已移除资产 {obj['name']}", source="layout")
         if on_after_change:
@@ -852,26 +930,33 @@ class ControlLayerService:
                 if itype in types:
                     self.device_layer.ensure_defaults(obj, types[itype])
                     caps = types[itype].get("caps", {})
-                    if str(row.get("power", "")).strip().lower() in ("true", "1", "false", "0") and "power" in caps:
-                        obj["power"] = str(row["power"]).strip().lower() in ("true", "1")
-                    for num_k in ("level", "target", "position"):
-                        if num_k in caps and str(row.get(num_k, "")).strip() != "":
+                    for ck, dom in caps.items():
+                        raw_v = row.get(ck)
+                        if raw_v is None or str(raw_v).strip() == "":
+                            continue
+                        s_v = str(raw_v).strip()
+                        if isinstance(dom[0], bool):
+                            lo_s = s_v.lower()
+                            if lo_s not in ("true", "1", "yes", "on", "false", "0", "no", "off"):
+                                row_err = f"字段 {ck} 布尔值无效 '{s_v}'。"
+                                break
+                            obj[ck] = lo_s in ("true", "1", "yes", "on")
+                        elif type(dom[0]) in (int, float):
                             try:
-                                nv = float(row[num_k])
+                                nv = float(s_v)
                                 nv = int(nv) if nv.is_integer() else nv
                             except ValueError:
-                                row_err = f"字段 {num_k} 不是有效数字。"
+                                row_err = f"字段 {ck} 不是有效数字。"
                                 break
-                            if not self.device_layer.valid_cap_value(caps[num_k], nv):
-                                row_err = f"字段 {num_k}={nv} 超出允许值域 {caps[num_k]}。"
+                            if not self.device_layer.valid_cap_value(dom, nv):
+                                row_err = f"字段 {ck}={nv} 超出允许值域 {dom}。"
                                 break
-                            obj[num_k] = nv
-                    if not row_err and "mode" in caps and str(row.get("mode", "")).strip():
-                        mv = str(row["mode"]).strip()
-                        if not self.device_layer.valid_cap_value(caps["mode"], mv):
-                            row_err = f"不支持的运行模式 '{mv}'。"
+                            obj[ck] = nv
                         else:
-                            obj["mode"] = mv
+                            if not self.device_layer.valid_cap_value(dom, s_v):
+                                row_err = f"不支持的 {ck} 取值 '{s_v}'。"
+                                break
+                            obj[ck] = s_v
 
             if row_err:
                 if not dry_run:

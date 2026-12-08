@@ -30,6 +30,7 @@ from backend.common import Problem, room_for_item
 from backend.control.service import ControlLayerService
 from backend.strategy.engine import StrategyEngine
 from backend.strategy.harness import HomeAgentHarness, compute_room_environments, needs_agent_harness
+from backend.strategy.jev_adapter import IntelligentRouterPolicy, StubJEVModelProvider
 from backend.strategy.hassil_grammar import (
     has_negation_guard,
     is_interrogative_sentence,
@@ -1589,7 +1590,27 @@ class HomeHubButlerRouter:
         self.slot_engine = IntentSlotEngine()
         self.vlm_provider = vlm_provider or EdgeVisualButlerProvider()
         self.harness = HomeAgentHarness(control, strategy, analyze_frame_luminance)
+        self.jev_provider = StubJEVModelProvider()
+        self.router_policy = IntelligentRouterPolicy(
+            self.jev_provider,
+            llm_available_fn=self._is_llm_online,
+            vlm_available_fn=lambda: bool(os.environ.get("HOME_VLM_BASE_URL", "").strip()),
+        )
         self.sessions: dict[str, dict] = {}
+
+    @staticmethod
+    def _is_llm_online() -> bool:
+        api_key = (
+            os.environ.get("DEEPSEEK_API_KEY")
+            or os.environ.get("HOME_LLM_API_KEY")
+            or os.environ.get("OPENAI_API_KEY")
+            or ""
+        ).strip()
+        llm_url = os.environ.get("HOME_LLM_BASE_URL", "").strip()
+        return bool(api_key or any(h in llm_url for h in ("127.0.0.1", "localhost", "::1")))
+
+    def get_router_status(self) -> dict:
+        return self.router_policy.get_status()
 
     def handle_chat(self, key: str, m: dict, body: dict, role: str, session_key: str) -> dict:
         t0 = time.perf_counter()
@@ -1597,6 +1618,7 @@ class HomeHubButlerRouter:
         camera_b64 = body.get("camera_frame")
         camera_room = body.get("camera_room")
         active_room = body.get("active_room")
+        actor_id = None if role == "guest" else (body.get("active_member_id") or m.get("active_member_id"))
         router_mode = body.get("router_mode", "auto")
 
         if not text and not camera_b64:
@@ -1635,6 +1657,23 @@ class HomeHubButlerRouter:
                 "reply": den["reply"],
                 "explanation": den["explanation"],
             }
+
+        has_visual = bool(camera_b64)
+        has_pending = bool(session.get("pending_intent")) and (time.time() - session["pending_intent"].get("ts", 0) < 120.0)
+        is_cancel = any(text == w or text.startswith(w) for w in CANCEL_WORDS)
+        llm_online = self._is_llm_online()
+
+        # When DeepSeek / external LLM is online, route all normal utterances through Mini-Home-Harness first
+        if llm_online and router_mode not in ("force_offline", "force_vlm") and not has_pending and not is_cancel:
+            h_res = self.harness.run(
+                key, m, vis_plan, text, role,
+                camera_b64=camera_b64,
+                camera_room=camera_room,
+                room_Normalizer=self.slot_engine._extract_rooms,
+                actor_id=actor_id,
+            )
+            if h_res is not None:
+                return self._format_harness_reply(key, m, text, role, session, t0, h_res)
 
         # 0. Explainable Event Log Cause Query ("刚刚客厅灯怎么灭了？", "谁动了空调？", "巡检一下有没有忘关")
         if role != "guest" and re.search(r"(?:怎么|为什么|啥时候|谁).*(?:关|开|灭|亮|变|动)|最近发生了什么|操作记录|事件日志", text):
@@ -1698,7 +1737,7 @@ class HomeHubButlerRouter:
                     "tier_used": "slot_engine", "latency_ms": elapsed_ms, "requires_confirm": False,
                     "applied": [], "cards": [], "reply": ex["explanation"], "explanation": ex["explanation"],
                 }
-            tr = self.strategy.trigger_scene(key, m, sid, role=role, active_room=active_room)
+            tr = self.strategy.trigger_scene(key, m, sid, role=role, active_room=active_room, actor_id=actor_id)
             return {
                 "tier_used": "slot_engine", "latency_ms": elapsed_ms, "requires_confirm": False,
                 "applied": [{"name": f"场景：{sname}", "capability": "scene", "value": sid}],
@@ -1750,43 +1789,18 @@ class HomeHubButlerRouter:
                         "explanation": ev_res["explanation"],
                     }
 
-        # Path 1: Bounded Multi-Step Smart Home Agent Harness (`HomeAgentHarness`)
-        has_pending = bool(session.get("pending_intent")) and (time.time() - session["pending_intent"].get("ts", 0) < 120.0)
-        is_cancel = any(text == w or text.startswith(w) for w in CANCEL_WORDS)
+        # Offline Path 1: Bounded Multi-Step Symbolic Harness (`HomeAgentHarness`)
         if not has_pending and not is_cancel and router_mode != "force_offline" and needs_agent_harness(text):
             h_res = self.harness.run(
                 key, m, vis_plan, text, role,
                 camera_b64=camera_b64,
                 camera_room=camera_room,
                 room_Normalizer=self.slot_engine._extract_rooms,
+                actor_id=actor_id,
             )
             if h_res is not None:
-                elapsed_ms = round((time.perf_counter() - t0) * 1000, 1)
-                by_id = {it["id"]: it for it in m["plan"]["items"]}
-                cards = [format_device_card(m["plan"], by_id[did]) for did in h_res["touched_ids"] if did in by_id]
-                if h_res["touched_ids"]:
-                    last_did = h_res["touched_ids"][-1]
-                    last_rm = room_for_item(m["plan"], by_id[last_did]) if last_did in by_id else None
-                    session["device_id"] = last_did
-                    session["room_id"] = last_rm["id"] if last_rm else session.get("room_id")
-                    session["focus_ts"] = time.time()
-                m["last_explanation"] = h_res["explanation"]
-                self.control.repo.write_model(key, m)
-                suggest = self._build_suggest_scene(text, h_res["actions_applied"], m["plan"]) if role != "guest" else None
-                return {
-                    "tier_used": "home_harness",
-                    "latency_ms": elapsed_ms,
-                    "requires_confirm": False,
-                    "applied": h_res["actions_applied"],
-                    "cards": cards,
-                    "trace": h_res["trace"],
-                    "suggest_scene": suggest,
-                    "focus": {"room_id": session.get("room_id"), "device_id": session.get("device_id")},
-                    "reply": h_res["reply"],
-                    "explanation": h_res["explanation"],
-                }
+                return self._format_harness_reply(key, m, text, role, session, t0, h_res)
 
-        has_visual = bool(camera_b64)
         vlm_configured = bool(os.environ.get("HOME_VLM_BASE_URL", "").strip())
         tier_used = "slot_engine"
         parsed = None
@@ -1869,13 +1883,14 @@ class HomeHubButlerRouter:
             }
 
         if parsed.get("scene"):
-            s_res = self.strategy.trigger_scene(key, m, parsed["scene"], role=role)
+            s_res = self.strategy.trigger_scene(key, m, parsed["scene"], role=role, active_room=active_room, actor_id=actor_id)
             return {
                 "tier_used": tier_used,
                 "latency_ms": elapsed_ms,
                 "requires_confirm": False,
                 "applied": [{"name": f"场景：{parsed['scene']}", "capability": "scene", "value": parsed["scene"]}],
                 "cards": [],
+                "router_status": self.get_router_status(),
                 "reply": parsed.get("reply") or s_res["explanation"],
                 "explanation": f"{parsed['explanation']} {s_res['explanation']}",
             }
@@ -1885,14 +1900,16 @@ class HomeHubButlerRouter:
         reply_text = parsed.get("reply") or explanation
 
         if parsed.get("high_risk"):
-            tok = self.control.create_confirm_token(key, actions, explanation, tier_used)
+            tok = self.control.create_confirm_token(key, actions, explanation, tier_used, risk_summary=reply_text)
             return {
                 "tier_used": tier_used,
                 "latency_ms": elapsed_ms,
                 "requires_confirm": True,
                 "confirm_token": tok,
+                "risk_summary": reply_text,
                 "proposed_actions": actions,
                 "cards": [],
+                "router_status": self.get_router_status(),
                 "reply": reply_text,
                 "explanation": explanation,
             }
@@ -1924,9 +1941,68 @@ class HomeHubButlerRouter:
             "cards": cards,
             "suggest_scene": suggest,
             "camera_summary": parsed.get("camera_summary"),
+            "router_status": self.get_router_status(),
             "focus": {"room_id": session.get("room_id"), "device_id": session.get("device_id")},
             "reply": reply_text,
             "explanation": explanation,
+        }
+
+    def _format_harness_reply(self, key: str, m: dict, text: str, role: str,
+                              session: dict, t0: float, h_res: dict) -> dict:
+        elapsed_ms = round((time.perf_counter() - t0) * 1000, 1)
+        by_id = {it["id"]: it for it in m["plan"]["items"]}
+        cards = [format_device_card(m["plan"], by_id[did]) for did in h_res["touched_ids"] if did in by_id]
+        if h_res["touched_ids"]:
+            last_did = h_res["touched_ids"][-1]
+            last_rm = room_for_item(m["plan"], by_id[last_did]) if last_did in by_id else None
+            session["device_id"] = last_did
+            session["room_id"] = last_rm["id"] if last_rm else session.get("room_id")
+            session["focus_ts"] = time.time()
+        m["last_explanation"] = h_res["explanation"]
+        self.control.repo.write_model(key, m)
+
+        pend_hr = h_res.get("pending_high_risk") or []
+        pend_sc = h_res.get("pending_scene_requests") or []
+        if pend_hr or pend_sc:
+            risk_sum = "；".join(h_res.get("high_risk_reasons") or []) or h_res["reply"]
+            tok = self.control.create_confirm_token(
+                key, pend_hr, h_res["explanation"], "home_harness",
+                scene_request=(pend_sc[0] if pend_sc else None),
+                risk_summary=risk_sum,
+            )
+            return {
+                "tier_used": "home_harness",
+                "latency_ms": elapsed_ms,
+                "requires_confirm": True,
+                "confirm_token": tok,
+                "risk_summary": risk_sum,
+                "proposed_actions": pend_hr,
+                "applied": h_res["actions_applied"],
+                "cards": cards,
+                "trace": h_res["trace"],
+                "ui_widgets": h_res.get("ui_widgets") or [],
+                "router_status": self.get_router_status(),
+                "llm_usage": h_res.get("llm_usage"),
+                "focus": {"room_id": session.get("room_id"), "device_id": session.get("device_id")},
+                "reply": h_res["reply"],
+                "explanation": h_res["explanation"],
+            }
+
+        suggest = self._build_suggest_scene(text, h_res["actions_applied"], m["plan"]) if role != "guest" else None
+        return {
+            "tier_used": "home_harness",
+            "latency_ms": elapsed_ms,
+            "requires_confirm": False,
+            "applied": h_res["actions_applied"],
+            "cards": cards,
+            "trace": h_res["trace"],
+            "suggest_scene": suggest,
+            "ui_widgets": h_res.get("ui_widgets") or [],
+            "router_status": self.get_router_status(),
+            "llm_usage": h_res.get("llm_usage"),
+            "focus": {"room_id": session.get("room_id"), "device_id": session.get("device_id")},
+            "reply": h_res["reply"],
+            "explanation": h_res["explanation"],
         }
 
     @staticmethod

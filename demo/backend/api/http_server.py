@@ -79,6 +79,62 @@ class SmartHomeApp:
                 ],
                 "ts": time.time(),
             },
+            "90124401": {
+                "setup_code": "9012-4401",
+                "code": "lock",
+                "name": "智能门锁",
+                "category": "security",
+                "ts": time.time(),
+            },
+            "71205508": {
+                "setup_code": "7120-5508",
+                "code": "outlet",
+                "name": "智能插座",
+                "category": "power",
+                "ts": time.time(),
+            },
+            "33812094": {
+                "setup_code": "3381-2094",
+                "code": "fan",
+                "name": "智能落地扇",
+                "category": "hvac",
+                "ts": time.time(),
+            },
+            "44189920": {
+                "setup_code": "4418-9920",
+                "code": "speaker",
+                "name": "智能音箱",
+                "category": "media",
+                "ts": time.time(),
+            },
+            "66507183": {
+                "setup_code": "6650-7183",
+                "code": "vacuum",
+                "name": "扫拖机器人",
+                "category": "appliance",
+                "ts": time.time(),
+            },
+            "51428830": {
+                "setup_code": "5142-8830",
+                "code": "humidifier",
+                "name": "智能加湿器",
+                "category": "air",
+                "ts": time.time(),
+            },
+            "77319042": {
+                "setup_code": "7731-9042",
+                "code": "purifier",
+                "name": "空气净化器",
+                "category": "air",
+                "ts": time.time(),
+            },
+            "88401265": {
+                "setup_code": "8840-1265",
+                "code": "floor_heat",
+                "name": "智能地暖",
+                "category": "hvac",
+                "ts": time.time(),
+            },
         }
         self.latest_pairing_code: str = "62198340"
 
@@ -210,11 +266,15 @@ class SmartHomeHTTPHandler(BaseHTTPRequestHandler):
                 return self.send_json(hit)
 
             if path == "/api/status" and method == "GET":
+                r_stat = app.butler_router.get_router_status() if hasattr(app.butler_router, "get_router_status") else {
+                    "jev_online": False, "stage": "next_stage_reserved",
+                }
                 return self.send_json({
                     "service": "smart-home-demo",
                     "architecture": "5-layer",
                     "signedIn": tok is not None,
                     "role": role if tok else None,
+                    "router_status": r_stat,
                 })
 
             if path in ("/api/login", "/api/auth/login") and method == "POST":
@@ -481,7 +541,15 @@ class SmartHomeHTTPHandler(BaseHTTPRequestHandler):
             return {**reply, "snapshot": ctrl.project_snapshot(key, role)}
 
         if action == "butler/confirm" and method == "POST":
-            confirmed = ctrl.execute_confirmed_token(key, m, str(body.get("confirm_token", "")), role=role)
+            confirmed = ctrl.execute_confirmed_token(
+                key, m, str(body.get("confirm_token", "")), role=role,
+                scene_runner=lambda sc: strat.trigger_scene(
+                    key, m, sc["mode"], role=role,
+                    active_room=sc.get("active_room"),
+                    actor_id=sc.get("actor_id"),
+                    force_whole_home=bool(sc.get("force_whole_home", False)),
+                ),
+            )
             return {**confirmed, "snapshot": ctrl.project_snapshot(key, role)}
 
         dev_match = re.fullmatch(r"devices/([A-Za-z0-9_-]{1,80})(?:/(history|state-logs|command))?", action or "")

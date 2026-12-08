@@ -17,7 +17,7 @@ import os
 import re
 import urllib.request
 
-from backend.common import room_for_item
+from backend.common import Problem, room_for_item
 from backend.control.service import ControlLayerService
 from backend.strategy.engine import StrategyEngine
 
@@ -49,6 +49,8 @@ HARNESS_TRIGGER_CUES: tuple[str, ...] = (
     "如果", "要是", "假如", "当", "超过", "高于", "低于", "大于", "小于", "不足",
     "没人", "无人", "空着", "有人在", "没人的房间", "有人的房间",
     "找到", "找出", "排查", "巡检", "看看哪个", "哪个房间", "哪间房", "哪盏灯",
+    "门锁", "开锁", "解锁", "上锁", "隐私遮蔽", "全屋离家", "全部离家",
+    "落地扇", "风扇", "净化器", "除湿机", "加湿器", "地暖", "音箱", "扫拖", "扫地", "插座",
 )
 
 
@@ -133,7 +135,7 @@ class HomeToolset:
 
     def __init__(self, key: str, m: dict, vis_plan: dict, role: str,
                  control: ControlLayerService, strategy: StrategyEngine,
-                 analyze_cam_fn):
+                 analyze_cam_fn, actor_id: str | None = None):
         self.key = key
         self.m = m
         self.vis_plan = vis_plan
@@ -141,9 +143,15 @@ class HomeToolset:
         self.control = control
         self.strategy = strategy
         self.analyze_cam_fn = analyze_cam_fn
+        self.actor_id = actor_id or (None if role == "guest" else m.get("active_member_id"))
         self.applied_actions: list[dict] = []
         self.touched_ids: list[str] = []
         self.trace: list[dict] = []
+        self.pending_high_risk: list[dict] = []
+        self.pending_scene_requests: list[dict] = []
+        self.high_risk_reasons: list[str] = []
+        self.ui_widgets: list[dict] = []
+        self._off_count = 0
 
     def _sync_vis(self) -> None:
         live = {it["id"]: it for it in self.m["plan"]["items"]}
@@ -156,46 +164,95 @@ class HomeToolset:
         envs = compute_room_environments({"plan": self.vis_plan, "climate": self.m["climate"], "occupied": self.m.get("occupied", {})})
         return envs
 
+    def get_household_state(self) -> dict:
+        members = [
+            {
+                "id": mb["id"],
+                "name": mb["name"],
+                "presence": mb.get("presence", "home"),
+                "asleep": bool(mb.get("asleep", False)),
+                "sleep_room": mb.get("sleep_room"),
+                "pref_temp": mb.get("pref_temp"),
+            }
+            for mb in (self.m.get("members") or [])
+        ]
+        return {
+            "mode": self.m.get("mode", "normal"),
+            "active_member_id": self.actor_id,
+            "members": members,
+            "manual_override_devices": list((self.m.get("device_overrides") or {}).keys()),
+        }
+
     def query_devices(self, room_id: str | None = None, category: str | None = None,
                       only_on: bool = False) -> list[dict]:
         self._sync_vis()
-        cat_map = {
+        types_map = self.control.device_layer.get_types()
+        cat_aliases: dict[str, tuple[str, ...]] = {
             "lighting": ("lamp", "switch"),
             "lamp": ("lamp", "switch"),
-            "hvac": ("ac",),
+            "hvac": ("ac", "floor_heat", "fan"),
             "ac": ("ac",),
+            "air": ("purifier", "dehumidifier", "humidifier"),
             "shade": ("curtain",),
             "curtain": ("curtain",),
             "camera": ("camera",),
-            "security": ("camera",),
+            "lock": ("lock",),
+            "security": ("camera", "lock"),
+            "media": ("speaker",),
+            "speaker": ("speaker",),
+            "power": ("outlet", "switch"),
+            "outlet": ("outlet",),
+            "cleaning": ("vacuum",),
+            "vacuum": ("vacuum",),
         }
-        allowed_types = cat_map.get(category or "", None)
+        allowed_types = cat_aliases.get(category or "", None)
+        dev_ovs = self.m.get("device_overrides") or {}
         res = []
         for it in self.vis_plan["items"]:
-            if it["type"] not in ("lamp", "switch", "ac", "curtain", "camera"):
+            tspec = types_map.get(it["type"], {})
+            caps = tspec.get("caps") or {}
+            if not caps:
                 continue
-            if allowed_types and it["type"] not in allowed_types:
-                continue
+            if category:
+                if allowed_types:
+                    if it["type"] not in allowed_types and tspec.get("category") != category:
+                        continue
+                elif it["type"] != category and tspec.get("category") != category and category not in (tspec.get("automation_roles") or []):
+                    continue
             rm = room_for_item(self.vis_plan, it)
             rid = rm["id"] if rm else ("living" if it.get("mount") == "ceiling" else None)
             if room_id and rid != room_id:
                 continue
-            is_on = bool(it.get("power")) if "power" in it else (int(it.get("position", 0)) > 5)
+            if "power" in caps:
+                is_on = bool(it.get("power"))
+            elif "locked" in caps:
+                is_on = not bool(it.get("locked", True))
+            elif "position" in caps:
+                is_on = int(it.get("position", 0)) > 5
+            else:
+                is_on = False
             if only_on and not is_on:
                 continue
+            state_dict = {ck: it.get(ck) for ck in caps if ck in it}
             res.append({
                 "id": it["id"],
                 "name": it["name"],
                 "type": it["type"],
+                "category": tspec.get("category", "appliance"),
+                "risk_level": tspec.get("risk_level", "normal"),
                 "room_id": rid,
-                "room_name": rm["name"] if rm else "客厅",
+                "room_name": rm["name"] if rm else "公共区",
                 "on": is_on,
+                "manual_override": it["id"] in dev_ovs,
+                "state": state_dict,
+                "caps": list(caps.keys()),
                 "level": int(it.get("level", 65)) if it["type"] == "lamp" else (100 if is_on and it["type"] == "switch" else 0),
                 "color_temp": it.get("color_temp"),
                 "target": it.get("target"),
                 "mode": it.get("mode"),
                 "fan_speed": it.get("fan_speed"),
                 "position": it.get("position"),
+                "locked": it.get("locked"),
             })
         return res
 
@@ -214,7 +271,40 @@ class HomeToolset:
             "lamps": lamps,
         }
 
+    def _is_high_risk_action(self, it: dict | None, capability: str, value: object) -> str | None:
+        if not it:
+            return None
+        if it.get("type") == "lock" and capability == "locked" and value is False:
+            return f"开启门锁「{it['name']}」"
+        if it.get("type") == "camera":
+            if (capability == "power" and value is False) or (capability == "mode" and value == "隐私遮蔽"):
+                return f"关闭或遮蔽摄像头「{it['name']}」"
+        return None
+
     def control_device(self, device_id: str, capability: str, value: object, reason_label: str = "") -> dict:
+        self._sync_vis()
+        it = next((x for x in self.vis_plan["items"] if x["id"] == device_id), None)
+        if not it:
+            return {"ok": False, "error": f"当前权限下未找到设备 {device_id}"}
+        risk_reason = self._is_high_risk_action(it, capability, value)
+        if capability == "power" and value is False and it.get("power"):
+            self._off_count += 1
+            if self._off_count >= 4 and not risk_reason:
+                risk_reason = f"批量关闭第 {self._off_count} 台设备「{it['name']}」"
+        if risk_reason:
+            self.pending_high_risk.append({"deviceId": device_id, "capability": capability, "value": value})
+            if risk_reason not in self.high_risk_reasons:
+                self.high_risk_reasons.append(risk_reason)
+            rm_r = room_for_item(self.vis_plan, it)
+            self.add_trace("guard", f"待确认：{it['name']}", risk_reason, room_id=rm_r["id"] if rm_r else None, device_id=device_id)
+            return {
+                "ok": False,
+                "deferred_confirm": True,
+                "device_id": device_id,
+                "name": it["name"],
+                "reason": f"{risk_reason}属于高风险操作，需主人弹窗二次确认。",
+            }
+
         batch = [{"deviceId": device_id, "capability": capability, "value": value}]
         applied = self.control.execute_action_batch(
             self.key, self.m, batch, role=self.role, source="home_harness",
@@ -224,16 +314,112 @@ class HomeToolset:
         if device_id not in self.touched_ids:
             self.touched_ids.append(device_id)
         self._sync_vis()
-        it = next((x for x in self.vis_plan["items"] if x["id"] == device_id), None)
-        rm = room_for_item(self.vis_plan, it) if it else None
+        it_after = next((x for x in self.vis_plan["items"] if x["id"] == device_id), None)
+        rm = room_for_item(self.vis_plan, it_after) if it_after else None
         return {
             "ok": True,
             "device_id": device_id,
-            "name": it["name"] if it else device_id,
+            "name": it_after["name"] if it_after else device_id,
             "room_id": rm["id"] if rm else None,
             "capability": capability,
             "value": value,
         }
+
+    def trigger_scene(self, mode: str, actor_id: str | None = None,
+                      active_room: str | None = None, force_whole_home: bool = False) -> dict:
+        eff_actor = actor_id or self.actor_id
+        if mode == "away" and (force_whole_home or not eff_actor or len(self.m.get("members") or []) <= 1):
+            reason = "执行全屋离家关闭"
+            self.pending_scene_requests.append({
+                "mode": mode, "force_whole_home": bool(force_whole_home),
+                "active_room": active_room, "actor_id": eff_actor,
+            })
+            if reason not in self.high_risk_reasons:
+                self.high_risk_reasons.append(reason)
+            self.add_trace("guard", "待确认：离家模式", reason)
+            return {"ok": False, "deferred_confirm": True, "reason": "全屋离家关闭需弹窗确认。"}
+        res = self.strategy.trigger_scene(
+            self.key, self.m, mode, role=self.role,
+            active_room=active_room, actor_id=eff_actor, force_whole_home=force_whole_home
+        )
+        self._sync_vis()
+        self.add_trace("act", f"切换场景 {mode}", res.get("explanation", mode))
+        return {"ok": True, "mode": mode, "explanation": res.get("explanation", "")}
+
+    def member_event(self, member_name_or_id: str, event: str) -> dict:
+        members = self.m.get("members") or []
+        mb = next((x for x in members if x["id"] == member_name_or_id or x.get("name") == member_name_or_id), None)
+        if not mb and self.actor_id:
+            mb = next((x for x in members if x["id"] == self.actor_id), None)
+        if not mb:
+            return {"ok": False, "error": f"未找到家庭成员 {member_name_or_id}"}
+        res = self.strategy.member_event(self.key, self.m, mb["id"], event, role=self.role)
+        self._sync_vis()
+        self.add_trace("act", f"{mb['name']} · {event}", res.get("explanation", ""))
+        return {"ok": True, "member": mb["name"], "event": event, "explanation": res.get("explanation", "")}
+
+    def release_manual(self, device_id: str | None = None, room_id: str | None = None) -> dict:
+        if device_id:
+            res = self.strategy.update_environment(self.key, self.m, {"release_device": device_id})
+            detail = "已恢复设备自动托管"
+        else:
+            res = self.strategy.update_environment(self.key, self.m, {"release_override": room_id or "__all__"})
+            detail = f"已恢复{'全屋' if not room_id else room_id}自动控制"
+        self._sync_vis()
+        self.add_trace("act", "释放手动覆盖", detail, room_id=room_id, device_id=device_id)
+        return {"ok": True, "notes": res.get("notes", [])}
+
+    def query_logs_sql(self, sql: str) -> dict:
+        allowed_devs = [it["id"] for it in self.vis_plan["items"]] if self.role == "guest" else None
+        try:
+            rows = self.control.repo.query_events_sql(
+                self.key, sql, allowed_devices=allowed_devs, max_rows=20
+            )
+            self.add_trace("probe", "SQL 查询使用日志", f"返回 {len(rows)} 条聚合/明细结果")
+            return {"ok": True, "count": len(rows), "rows": rows}
+        except Problem as exc:
+            self.add_trace("guard", "SQL 查询拦截", str(exc))
+            return {"ok": False, "error": str(exc)}
+
+    def present_ui_card(self, kind: str, title: str = "", items: list[dict] | None = None) -> dict:
+        """Render a concise glass UI widget inside the assistant bubble instead of verbose text."""
+        k = str(kind or "").strip().lower()
+        if k not in ("timeline", "metrics", "actions"):
+            return {"ok": False, "error": f"不支持的 UI 卡片类型：{kind}"}
+        if len(self.ui_widgets) >= 3:
+            return {"ok": False, "error": "单轮最多展示 3 张 UI 卡片"}
+        raw_items = items if isinstance(items, list) else []
+        clean_items: list[dict] = []
+        if k == "timeline":
+            for it in raw_items[:6]:
+                if not isinstance(it, dict):
+                    continue
+                clean_items.append({
+                    "time": str(it.get("time", ""))[:16],
+                    "title": str(it.get("title", ""))[:60],
+                    "tag": str(it.get("tag", ""))[:18],
+                })
+        elif k == "metrics":
+            for it in raw_items[:6]:
+                if not isinstance(it, dict):
+                    continue
+                clean_items.append({
+                    "label": str(it.get("label", ""))[:24],
+                    "value": str(it.get("value", ""))[:24],
+                    "sub": str(it.get("sub", ""))[:24],
+                })
+        else:  # actions
+            for it in raw_items[:4]:
+                if not isinstance(it, dict):
+                    continue
+                lbl = str(it.get("label", "")).strip()[:20]
+                prm = str(it.get("prompt", lbl)).strip()[:80]
+                if lbl:
+                    clean_items.append({"label": lbl, "prompt": prm})
+        if not clean_items:
+            return {"ok": False, "error": "卡片列表为空"}
+        self.ui_widgets.append({"kind": k, "title": str(title or "")[:36], "items": clean_items})
+        return {"ok": True, "kind": k, "rendered": len(clean_items)}
 
     def add_trace(self, kind: str, title: str, detail: str,
                   room_id: str | None = None, device_id: str | None = None) -> None:
@@ -259,12 +445,19 @@ class HomeAgentHarness:
 
     def run(self, key: str, m: dict, vis_plan: dict, text: str, role: str,
             camera_b64: str | None = None, camera_room: str | None = None,
-            room_Normalizer=None) -> dict | None:
-        tools = HomeToolset(key, m, vis_plan, role, self.control, self.strategy, self.analyze_cam_fn)
+            room_Normalizer=None, actor_id: str | None = None) -> dict | None:
+        tools = HomeToolset(key, m, vis_plan, role, self.control, self.strategy, self.analyze_cam_fn, actor_id=actor_id)
 
-        # 1. Try external OpenAI-compatible Tool-Calling LLM if configured (`HOME_LLM_BASE_URL`)
-        llm_url = os.environ.get("HOME_LLM_BASE_URL", "").strip()
-        if llm_url:
+        # 1. Try external OpenAI-compatible Tool-Calling LLM when an API key (or local Ollama URL) is configured
+        api_key = (
+            os.environ.get("DEEPSEEK_API_KEY")
+            or os.environ.get("HOME_LLM_API_KEY")
+            or os.environ.get("OPENAI_API_KEY")
+            or ""
+        ).strip()
+        llm_url = os.environ.get("HOME_LLM_BASE_URL", "").strip() or ("https://api.deepseek.com" if api_key else "")
+        is_local_llm = any(h in llm_url for h in ("127.0.0.1", "localhost", "::1"))
+        if llm_url and (api_key or is_local_llm):
             llm_res = self._run_external_llm_loop(llm_url, tools, text, camera_b64, camera_room)
             if llm_res is not None:
                 return llm_res
@@ -292,10 +485,10 @@ class HomeAgentHarness:
             if step_note:
                 summaries.append(step_note)
 
-        if not tools.trace and not summaries:
+        if not tools.trace and not summaries and not tools.pending_high_risk and not tools.pending_scene_requests:
             return None
 
-        reply = "；".join(summaries)
+        reply = "；".join(summaries) if summaries else "检测到高风险操作，请确认后执行"
         if not reply.endswith(("。", "？", "！")):
             reply += "。"
         return {
@@ -303,6 +496,9 @@ class HomeAgentHarness:
             "actions_applied": tools.applied_actions,
             "touched_ids": tools.touched_ids,
             "trace": tools.trace,
+            "pending_high_risk": tools.pending_high_risk,
+            "pending_scene_requests": tools.pending_scene_requests,
+            "high_risk_reasons": tools.high_risk_reasons,
             "reply": reply,
             "explanation": f"家居智能体多步编排（共执行 {len(tools.trace)} 步工具调用）：{reply}",
         }
@@ -573,6 +769,63 @@ class HomeAgentHarness:
                 tools.add_trace("act", f"开启{lp['name']}", f"补光至 {lvl}%", room_id=rid_cam, device_id=lp["id"])
                 return f"{cam_info['room_name']}室内画面{cam_info['perceived']}，已开启{lp['name']}至 {lvl}%", {"room_id": rid_cam, "name": cam_info["room_name"]}
 
+        if any(w in c for w in ("门锁", "开锁", "解锁", "上锁", "锁门")):
+            locks = tools.query_devices(room_id=target_rid, category="lock") or tools.query_devices(category="lock")
+            if locks:
+                lk = locks[0]
+                want_lock = any(w in c for w in ("上锁", "锁上", "关锁", "锁门")) and not any(w in c for w in ("开锁", "解锁", "打开"))
+                if not want_lock:
+                    tools.control_device(lk["id"], "locked", False, "解锁门锁")
+                    return f"开启「{lk['name']}」需确认安全后执行", {"room_id": lk["room_id"], "name": lk["room_name"]}
+                tools.control_device(lk["id"], "locked", True, "门锁上锁")
+                tools.add_trace("act", f"锁定{lk['name']}", "已上锁", room_id=lk["room_id"], device_id=lk["id"])
+                return f"已为{lk['name']}上锁", {"room_id": lk["room_id"], "name": lk["room_name"]}
+
+        if any(w in c for w in ("全屋离家", "全部离家")):
+            tools.trigger_scene("away", force_whole_home=True)
+            return "执行全屋离家需弹窗确认后生效", prev_room
+
+        # Generic real-world appliance control (offline symbolic parity with newly added Matter devices)
+        generic_cues = (
+            (("落地扇", "风扇"), "fan"),
+            (("净化器", "空净"), "purifier"),
+            (("除湿机",), "dehumidifier"),
+            (("加湿器",), "humidifier"),
+            (("地暖",), "floor_heat"),
+            (("音箱", "音响"), "speaker"),
+            (("扫拖", "扫地", "机器人"), "vacuum"),
+            (("插座",), "outlet"),
+        )
+        for cues, gtype in generic_cues:
+            if any(w in c for w in cues):
+                devs = tools.query_devices(room_id=target_rid, category=gtype) or tools.query_devices(category=gtype)
+                if devs:
+                    gd = devs[0]
+                    wants_off = any(w in c for w in ("关", "停", "回充"))
+                    if wants_off and gtype == "vacuum" and "回充" in c:
+                        tools.control_device(gd["id"], "mode", "回充")
+                        tools.control_device(gd["id"], "power", False)
+                        tools.add_trace("act", f"{gd['name']}回充", "已返航充电", room_id=gd["room_id"], device_id=gd["id"])
+                        return f"已让{gd['name']}回充", {"room_id": gd["room_id"], "name": gd["room_name"]}
+                    if wants_off:
+                        tools.control_device(gd["id"], "power", False)
+                        tools.add_trace("act", f"关闭{gd['name']}", "已关闭", room_id=gd["room_id"], device_id=gd["id"])
+                        return f"已关闭{gd['name']}", {"room_id": gd["room_id"], "name": gd["room_name"]}
+                    tools.control_device(gd["id"], "power", True)
+                    if num_val is not None:
+                        if gtype == "floor_heat":
+                            tools.control_device(gd["id"], "heat_temp", int(max(16, min(32, num_val))))
+                        elif gtype in ("dehumidifier", "humidifier"):
+                            tools.control_device(gd["id"], "target_rh", int(max(35, min(75, num_val))))
+                        elif gtype == "speaker":
+                            tools.control_device(gd["id"], "volume", int(max(0, min(100, num_val))))
+                        elif gtype == "purifier":
+                            tools.control_device(gd["id"], "fan_level", int(max(1, min(5, num_val))))
+                        elif gtype == "fan":
+                            tools.control_device(gd["id"], "fan_speed", int(max(1, min(4, num_val))))
+                    tools.add_trace("act", f"开启{gd['name']}", "已运行", room_id=gd["room_id"], device_id=gd["id"])
+                    return f"已开启{gd['name']}", {"room_id": gd["room_id"], "name": gd["room_name"]}
+
         if target_rid:
             wants_off = any(w in c for w in ("关", "合上", "拉上", "熄"))
             if "摄像头" in c or "监控" in c or "遮蔽" in c or "看护" in c:
@@ -658,18 +911,23 @@ class HomeAgentHarness:
         return env["temp_c"] > t_deg, f"室温 {env['temp_c']}°C"
 
     # --------------------------------------------------------------------------
-    # External OpenAI-Compatible Tool-Calling Loop (`HOME_LLM_BASE_URL`)
+    # External OpenAI-Compatible Tool-Calling Loop (`HOME_LLM_BASE_URL` / DeepSeek)
     # --------------------------------------------------------------------------
     def _run_external_llm_loop(self, base_url: str, tools: HomeToolset, text: str,
                                camera_b64: str | None, camera_room: str | None) -> dict | None:
-        api_key = os.environ.get("HOME_LLM_API_KEY", os.environ.get("OPENAI_API_KEY", "ollama"))
-        model = os.environ.get("HOME_LLM_MODEL", "qwen2.5-7b-instruct")
+        api_key = (
+            os.environ.get("DEEPSEEK_API_KEY")
+            or os.environ.get("HOME_LLM_API_KEY")
+            or os.environ.get("OPENAI_API_KEY")
+            or "ollama"
+        ).strip()
+        model = os.environ.get("HOME_LLM_MODEL", "deepseek-flash").strip() or "deepseek-flash"
         tool_schemas = [
             {
                 "type": "function",
                 "function": {
                     "name": "get_home_environment",
-                    "description": "获取所有房间的实时温度、湿度、照度、是否有人及睡眠免打扰状态",
+                    "description": "获取所有房间的实时温度、湿度、照度、有人状态、睡眠免打扰，以及当前家庭模式、成员在离家状态与手动覆盖清单",
                     "parameters": {"type": "object", "properties": {}},
                 },
             },
@@ -677,12 +935,12 @@ class HomeAgentHarness:
                 "type": "function",
                 "function": {
                     "name": "query_devices",
-                    "description": "按房间或类别查询智能设备实时状态（开关、亮度、温度、开合度）",
+                    "description": "按房间或类别查询全部已接入设备（灯具、空调、窗帘、摄像头、门锁、插座、净化器、除湿加湿、地暖、风扇、音箱、扫地机器人及自定义设备）状态",
                     "parameters": {
                         "type": "object",
                         "properties": {
                             "room_id": {"type": "string"},
-                            "category": {"type": "string", "enum": ["lighting", "ac", "curtain", "camera"]},
+                            "category": {"type": "string"},
                             "only_on": {"type": "boolean"},
                         },
                     },
@@ -691,34 +949,173 @@ class HomeAgentHarness:
             {
                 "type": "function",
                 "function": {
+                    "name": "inspect_room_camera",
+                    "description": "检测指定房间的室内摄像头画面亮度/光感状态及可用灯具",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {"room_id": {"type": "string"}},
+                        "required": ["room_id"],
+                    },
+                },
+            },
+            {
+                "type": "function",
+                "function": {
                     "name": "control_device",
-                    "description": "控制单个智能设备能力参数",
+                    "description": "控制任意智能设备能力（power/locked/level/color_temp/mode/target/fan_speed/position/pan/heat_temp/target_rh/volume/mute等）。解锁门锁或关闭摄像头会自动进入确认弹窗",
                     "parameters": {
                         "type": "object",
                         "properties": {
                             "device_id": {"type": "string"},
-                            "capability": {"type": "string", "enum": ["power", "level", "color_temp", "mode", "target", "fan_speed", "position"]},
+                            "capability": {"type": "string"},
                             "value": {},
                         },
                         "required": ["device_id", "capability", "value"],
                     },
                 },
             },
+            {
+                "type": "function",
+                "function": {
+                    "name": "trigger_scene",
+                    "description": "切换家庭或个人场景模式（home/sleep/away/normal/自定义场景），遵循个人原子化（仅调操作者所在区，最后一人离家才全屋关）",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "mode": {"type": "string"},
+                            "force_whole_home": {"type": "boolean"},
+                        },
+                        "required": ["mode"],
+                    },
+                },
+            },
+            {
+                "type": "function",
+                "function": {
+                    "name": "member_event",
+                    "description": "触发成员在离家或作息事件（arriving快到家/arrive到家/leave出门/sleep入睡/wake起床），自动处理首个到家与最后一人离家边界",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "member_name_or_id": {"type": "string"},
+                            "event": {"type": "string", "enum": ["arriving", "arrive", "leave", "sleep", "wake"]},
+                        },
+                        "required": ["member_name_or_id", "event"],
+                    },
+                },
+            },
+            {
+                "type": "function",
+                "function": {
+                    "name": "release_manual",
+                    "description": "仅当用户明确要求恢复自动托管时调用，清除设备或房间的手动锁定",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "device_id": {"type": "string"},
+                            "room_id": {"type": "string"},
+                        },
+                    },
+                },
+            },
+            {
+                "type": "function",
+                "function": {
+                    "name": "query_logs_sql",
+                    "description": (
+                        "用只读 SELECT SQL 查询设备与家庭使用日志，适合排查谁/什么时候开关了设备、统计操作次数等（比拉全量列表更省token）。"
+                        "可用只读视图 `logs(id, device, ts, time_str, status, source, message, state)`，"
+                        "如 `SELECT device, COUNT(*) AS cnt FROM logs WHERE device IS NOT NULL GROUP BY device ORDER BY cnt DESC LIMIT 5` "
+                        "或 `SELECT time_str, source, message FROM logs WHERE device='living-lamp' ORDER BY id DESC LIMIT 8`。"
+                    ),
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "sql": {"type": "string", "description": "单条以 SELECT 开头的只读 SQL 查询（最多返回20行）"}
+                        },
+                        "required": ["sql"],
+                    },
+                },
+            },
+            {
+                "type": "function",
+                "function": {
+                    "name": "present_ui_card",
+                    "description": (
+                        "向助手气泡推送极简交互式 UI 卡片，替代冗长文本列表（强烈推荐用于日志时间线、数据对比、快捷追问按钮）。"
+                        "kind='timeline' 时 items 为 [{time, title, tag}]；"
+                        "kind='metrics' 时 items 为 [{label, value, sub}]；"
+                        "kind='actions' 时 items 为 [{label, prompt}]（点击即发下一条指令）。"
+                    ),
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "kind": {"type": "string", "enum": ["timeline", "metrics", "actions"]},
+                            "title": {"type": "string"},
+                            "items": {"type": "array", "items": {"type": "object"}},
+                        },
+                        "required": ["kind", "items"],
+                    },
+                },
+            },
         ]
+
+        user_prompt = text
+        if camera_b64:
+            cam_snap = tools.inspect_room_camera(camera_room or "living", camera_b64)
+            tools.add_trace("probe", f"读取{cam_snap['room_name']}视觉画面", f"画面亮度 {cam_snap['luma']} ({cam_snap['perceived']})", room_id=cam_snap["room_id"])
+            user_prompt = (
+                f"{text}\n\n[视觉传感器画面分析]\n"
+                f"- 目标房间：{cam_snap['room_name']} (room_id={cam_snap['room_id']})\n"
+                f"- 实测亮度：{cam_snap['luma']}/255 ({cam_snap['perceived']})\n"
+                f"- 该房可调灯具：{json.dumps(cam_snap['lamps'], ensure_ascii=False)}"
+            )
+
         messages: list[dict] = [
-            {"role": "system", "content": "你是家庭智能体编排中枢。对多步指令，先调用查询工具核实设备或各房环境数据，再调用控制工具执行，最后用一句简短自然的中文总结结果。"},
-            {"role": "user", "content": text},
+            {
+                "role": "system",
+                "content": (
+                    "你是极简高效的家庭智能管家，风格克制优雅。"
+                    "回复规则：1) **正文极度精简**：最终 text 回复限 **1 句、40 字以内**，绝不写长段流水账；可用 `**加粗**` 突出关键结果。"
+                    "2) **优先用 UI 卡片展示结构化信息**：查到多条日志时调用 `present_ui_card(kind='timeline')`；统计/室温对比时调用 `present_ui_card(kind='metrics')`；需要提供后续选项时调用 `present_ui_card(kind='actions')` 生成快捷按钮，不要在正文反问长句子。"
+                    "3) **安全与手动优先**：除非用户明确要求，勿覆盖 `manual_override` 设备；门锁解锁/关摄像头/全屋离家会自动进助手栏二次确认，简短提醒即可。"
+                    "4) 可同一轮并行发出多个 tool_calls 以省时省 token；无论是否调工具，最终回复必须简洁非空。"
+                ),
+            },
+            {"role": "user", "content": user_prompt},
         ]
+        is_deepseek = ("deepseek" in base_url.lower()) or ("deepseek" in model.lower())
+        thinking_mode = os.environ.get("HOME_LLM_THINKING", "").strip().lower()
+        usage_acc = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0, "calls": 0}
         try:
-            for _ in range(6):
+            for _ in range(5):
+                payload: dict = {
+                    "model": model,
+                    "messages": messages,
+                    "tools": tool_schemas,
+                    "temperature": 0.1,
+                    "max_tokens": 256,
+                }
+                if is_deepseek:
+                    if thinking_mode == "low":
+                        payload["thinking"] = {"type": "enabled"}
+                        payload["reasoning_effort"] = "low"
+                    else:
+                        payload["thinking"] = {"type": "disabled"}
                 req = urllib.request.Request(
                     base_url.rstrip("/") + "/chat/completions",
-                    data=json.dumps({"model": model, "messages": messages, "tools": tool_schemas, "temperature": 0.1}).encode("utf-8"),
+                    data=json.dumps(payload).encode("utf-8"),
                     headers={"Content-Type": "application/json", "Authorization": f"Bearer {api_key}"},
                     method="POST",
                 )
-                with urllib.request.urlopen(req, timeout=5.0) as resp:
-                    msg = json.loads(resp.read().decode("utf-8"))["choices"][0]["message"]
+                with urllib.request.urlopen(req, timeout=15.0) as resp:
+                    raw_body = json.loads(resp.read().decode("utf-8"))
+                u = raw_body.get("usage") or {}
+                usage_acc["calls"] += 1
+                usage_acc["prompt_tokens"] += int(u.get("prompt_tokens") or 0)
+                usage_acc["completion_tokens"] += int(u.get("completion_tokens") or 0)
+                usage_acc["total_tokens"] += int(u.get("total_tokens") or 0)
+                msg = raw_body["choices"][0]["message"]
                 messages.append(msg)
                 tcalls = msg.get("tool_calls") or []
                 if not tcalls:
@@ -728,24 +1125,86 @@ class HomeAgentHarness:
                         "actions_applied": tools.applied_actions,
                         "touched_ids": tools.touched_ids,
                         "trace": tools.trace,
+                        "pending_high_risk": tools.pending_high_risk,
+                        "pending_scene_requests": tools.pending_scene_requests,
+                        "high_risk_reasons": tools.high_risk_reasons,
+                        "ui_widgets": tools.ui_widgets,
+                        "llm_usage": usage_acc,
                         "reply": reply,
                         "explanation": f"外部大模型工具编排完成：{reply}",
                     }
                 for tc in tcalls:
                     fn = tc["function"]["name"]
-                    args = json.loads(tc["function"].get("arguments") or "{}")
+                    try:
+                        args = json.loads(tc["function"].get("arguments") or "{}")
+                    except ValueError:
+                        args = {}
+                    if not isinstance(args, dict):
+                        args = {}
                     if fn == "get_home_environment":
-                        obs = tools.get_home_environment()
-                        tools.add_trace("probe", "读取各房环境", f"共 {len(obs)} 个房间传感快照")
+                        envs = tools.get_home_environment()
+                        hh = tools.get_household_state()
+                        obs = {"rooms": envs, **hh}
+                        tools.add_trace("probe", "读取各房与家庭状态", f"共 {len(envs)} 个房间 · 模式 {hh['mode']}")
                     elif fn == "query_devices":
-                        obs = tools.query_devices(**args)
+                        obs = tools.query_devices(
+                            room_id=args.get("room_id"),
+                            category=args.get("category"),
+                            only_on=bool(args.get("only_on", False)),
+                        )
                         tools.add_trace("probe", "检索家庭设备", f"匹配 {len(obs)} 台设备")
+                    elif fn == "inspect_room_camera":
+                        obs = tools.inspect_room_camera(args.get("room_id", "living"), camera_b64)
+                        tools.add_trace("probe", f"巡检{obs['room_name']}镜头", f"亮度 {obs['luma']} ({obs['perceived']})", room_id=obs["room_id"])
                     elif fn == "control_device":
                         obs = tools.control_device(args["device_id"], args["capability"], args["value"])
-                        tools.add_trace("act", f"调节{obs['name']}", f"{args['capability']} → {args['value']}", room_id=obs["room_id"], device_id=obs["device_id"])
+                        if obs.get("ok"):
+                            tools.add_trace("act", f"调节{obs['name']}", f"{args['capability']} → {args['value']}", room_id=obs["room_id"], device_id=obs["device_id"])
+                    elif fn == "trigger_scene":
+                        obs = tools.trigger_scene(args.get("mode", "normal"), force_whole_home=bool(args.get("force_whole_home", False)))
+                    elif fn == "member_event":
+                        obs = tools.member_event(args.get("member_name_or_id", ""), args.get("event", "arrive"))
+                    elif fn == "release_manual":
+                        obs = tools.release_manual(device_id=args.get("device_id"), room_id=args.get("room_id"))
+                    elif fn == "query_logs_sql":
+                        obs = tools.query_logs_sql(str(args.get("sql", "")))
+                    elif fn == "present_ui_card":
+                        obs = tools.present_ui_card(
+                            kind=str(args.get("kind", "")),
+                            title=str(args.get("title", "")),
+                            items=args.get("items"),
+                        )
                     else:
                         obs = {"error": "unknown_tool"}
                     messages.append({"role": "tool", "tool_call_id": tc["id"], "content": json.dumps(obs, ensure_ascii=False)})
+            if tools.trace or tools.applied_actions or tools.pending_high_risk or tools.pending_scene_requests:
+                return {
+                    "tier_used": "home_harness",
+                    "actions_applied": tools.applied_actions,
+                    "touched_ids": tools.touched_ids,
+                    "trace": tools.trace,
+                    "pending_high_risk": tools.pending_high_risk,
+                    "pending_scene_requests": tools.pending_scene_requests,
+                    "high_risk_reasons": tools.high_risk_reasons,
+                    "ui_widgets": tools.ui_widgets,
+                    "llm_usage": usage_acc,
+                    "reply": "已完成多步工具编排控制。",
+                    "explanation": "外部大模型工具编排完成（达到单次最大步数上限）。",
+                }
         except Exception:
+            if tools.trace or tools.applied_actions or tools.pending_high_risk or tools.pending_scene_requests:
+                return {
+                    "tier_used": "home_harness",
+                    "actions_applied": tools.applied_actions,
+                    "touched_ids": tools.touched_ids,
+                    "trace": tools.trace,
+                    "pending_high_risk": tools.pending_high_risk,
+                    "pending_scene_requests": tools.pending_scene_requests,
+                    "high_risk_reasons": tools.high_risk_reasons,
+                    "ui_widgets": tools.ui_widgets,
+                    "llm_usage": usage_acc,
+                    "reply": "已完成已下发步骤的控制。",
+                    "explanation": "外部大模型工具编排完成。",
+                }
             return None
         return None

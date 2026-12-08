@@ -5,6 +5,7 @@ from __future__ import annotations
 import ast
 import base64
 import io
+import os
 from pathlib import Path
 import sys
 import tempfile
@@ -733,6 +734,100 @@ class TestSmartHomeRTM(unittest.TestCase):
                     if isinstance(node, ast.ImportFrom) and node.module and node.module.startswith("backend."):
                         dep = node.module.split(".")[1]
                         self.assertIn(dep, ok_deps, f"Illegal reverse/cross-layer import: {layer} -> {dep}")
+
+    def test_tc21_full_hardware_catalog_cascade_and_jev_stage(self) -> None:
+        ctrl = self.app.control_layer
+        strat = self.app.strategy_layer
+        butler = self.app.butler_router
+        dev = self.app.device_layer
+
+        types = dev.get_types()
+        for code in ("lock", "outlet", "purifier", "dehumidifier", "humidifier", "floor_heat", "fan", "speaker", "vacuum"):
+            self.assertIn(code, types, f"{code} should be registered in default Matter hardware catalog")
+            self.assertTrue(types[code].get("cap_meta"), f"{code} should carry cap_meta")
+
+        # Next-stage JEV router interface check
+        r_stat = butler.get_router_status()
+        self.assertFalse(r_stat["jev_online"])
+        self.assertEqual(r_stat["stage"], "next_stage_reserved")
+
+        with self.app.repo.lock, self.app.repo.db:
+            m = self.app.repo.read_model("apartment")
+            # Generic CSV import supporting lock + fan capabilities directly
+            csv_txt = (
+                "id,name,type,room,locked,auto_lock,fan_speed,oscillate\n"
+                "entry-lock,玄关门锁,lock,玄关,true,true,,\n"
+                "study-fan,书房落地扇,fan,书房,,,3,true\n"
+            )
+            imported = ctrl.import_items_batch("apartment", m, {"format": "csv", "content": csv_txt, "mode": "merge"}, role="admin")
+            self.assertEqual(imported, 2)
+            m = self.app.repo.read_model("apartment")
+
+            # Guest cannot operate smart lock (403)
+            with self.assertRaises(Problem) as g_err:
+                ctrl.dispatch_command("apartment", m, "entry-lock", {"capability": "locked", "value": False}, role="guest")
+            self.assertEqual(g_err.exception.status, 403)
+
+            # High-risk door unlock through Mini-Home-Harness returns confirm token -> confirm executes
+            prev_key = os.environ.pop("DEEPSEEK_API_KEY", None)
+            try:
+                res_hr = butler.handle_chat(
+                    "apartment", m,
+                    {"text": "把玄关门锁打开", "router_mode": "auto"},
+                    "admin", "sess-lock-hr",
+                )
+            finally:
+                if prev_key is not None:
+                    os.environ["DEEPSEEK_API_KEY"] = prev_key
+            self.assertTrue(res_hr["requires_confirm"])
+            self.assertTrue(res_hr["confirm_token"])
+            m = self.app.repo.read_model("apartment")
+            self.assertTrue(next(x for x in m["plan"]["items"] if x["id"] == "entry-lock")["locked"])
+
+            ctrl.execute_confirmed_token("apartment", m, res_hr["confirm_token"], role="admin")
+            m = self.app.repo.read_model("apartment")
+            self.assertFalse(next(x for x in m["plan"]["items"] if x["id"] == "entry-lock")["locked"])
+
+            # Cascade cleanup check on force delete: overrides, scenes, and automations referencing device are purged
+            ctrl.dispatch_command("apartment", m, "study-fan", {"capability": "fan_speed", "value": 4}, role="admin")
+            m = self.app.repo.read_model("apartment")
+            self.assertIn("study-fan", m.get("device_overrides", {}))
+            strat.upsert_scene("apartment", {
+                "id": "sc_fan_test", "name": "扇风测试", "kind": "activity", "scope": "rooms",
+                "actions": [{"deviceId": "study-fan", "capability": "power", "value": True, "delay_sec": 0}],
+            }, role="admin")
+            ctrl.remove_device("apartment", m, "study-fan", role="admin", force=True)
+            m = self.app.repo.read_model("apartment")
+            self.assertNotIn("study-fan", m.get("device_overrides", {}))
+            sc_after = self.app.repo.read_scenes("apartment")["sc_fan_test"]
+            self.assertEqual(sc_after["actions"], [])
+
+            # Sandboxed SQL log query: aggregation, guest RBAC filtering, and SQL injection blocking
+            agg_rows = self.app.repo.query_events_sql(
+                "apartment",
+                "SELECT device, COUNT(*) AS cnt FROM logs WHERE device IS NOT NULL GROUP BY device ORDER BY cnt DESC LIMIT 5",
+            )
+            self.assertTrue(len(agg_rows) >= 1 and agg_rows[0]["cnt"] >= 1)
+
+            # Guest must NOT see private bedroom device logs (e.g. master-lamp)
+            ctrl.dispatch_command("apartment", m, "master-lamp", {"capability": "power", "value": True}, role="admin")
+            guest_vis = ctrl.project_snapshot("apartment", "guest")["plan"]
+            guest_devs = [it["id"] for it in guest_vis["items"]]
+            guest_logs = self.app.repo.query_events_sql(
+                "apartment",
+                "SELECT device, message FROM logs WHERE device='master-lamp'",
+                allowed_devices=guest_devs,
+            )
+            self.assertEqual(guest_logs, [])
+
+            for bad_sql in (
+                "DELETE FROM events",
+                "SELECT * FROM plans",
+                "SELECT 1; DROP TABLE events",
+                "SELECT * FROM logs -- comment",
+            ):
+                with self.assertRaises(Problem):
+                    self.app.repo.query_events_sql("apartment", bad_sql)
 
 
 if __name__ == "__main__":

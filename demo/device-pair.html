@@ -264,7 +264,45 @@
       ]
     },
     { code: 'lamp', name: '智能吸顶灯', category: 'lighting', sub: '亮度 · 色温' },
-    { code: 'ac', name: '变频空调', category: 'climate', sub: '制冷 · 制热 · 除湿' }
+    { code: 'ac', name: '变频空调', category: 'climate', sub: '制冷 · 制热 · 除湿' },
+    {
+      code: 'lock', name: '智能门锁', category: 'security', sub: '门锁锁定 · 自动上锁',
+      capabilities: [
+        { key: 'locked', label: '门锁锁定', kind: 'bool', default: true },
+        { key: 'auto_lock', label: '自动上锁', kind: 'bool', default: true }
+      ]
+    },
+    {
+      code: 'fan', name: '智能落地扇', category: 'hvac', sub: '风速 1–4 档 · 摇头',
+      capabilities: [
+        { key: 'power', label: '电源', kind: 'bool', default: false },
+        { key: 'mode', label: '模式', kind: 'enum', options: ['直吹', '自然风', '睡眠风'] },
+        { key: 'fan_speed', label: '风速', kind: 'range', min: 1, max: 4, unit: '档', default: 2 }
+      ]
+    },
+    {
+      code: 'speaker', name: '智能音箱', category: 'media', sub: '音量 · 静音',
+      capabilities: [
+        { key: 'power', label: '电源', kind: 'bool', default: true },
+        { key: 'volume', label: '音量', kind: 'range', min: 0, max: 100, unit: '%', default: 45 },
+        { key: 'mute', label: '静音', kind: 'bool', default: false }
+      ]
+    },
+    {
+      code: 'vacuum', name: '扫拖机器人', category: 'appliance', sub: '自动清扫 · 回充 · 吸力',
+      capabilities: [
+        { key: 'power', label: '清扫运行', kind: 'bool', default: false },
+        { key: 'mode', label: '工作模式', kind: 'enum', options: ['自动清扫', '沿边', '回充'] },
+        { key: 'suction', label: '吸力档位', kind: 'enum', options: ['轻柔', '标准', '强力'] }
+      ]
+    },
+    {
+      code: 'outlet', name: '智能插座', category: 'power', sub: '供电开关 · 待机断电',
+      capabilities: [
+        { key: 'power', label: '供电开关', kind: 'bool', default: false },
+        { key: 'eco_cut', label: '待机断电保护', kind: 'bool', default: true }
+      ]
+    }
   ];
 
   let activeIdx = 0;

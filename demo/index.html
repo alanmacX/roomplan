@@ -12,6 +12,13 @@
   <div class="workspace">
     <!-- Left Stage: Continuous 3D/2D WebGL Viewport + Floating visionOS Ornaments -->
     <section class="stage-shell" aria-label="空间视图">
+      <div id="skyBackdrop" class="sky-backdrop" aria-hidden="true">
+        <div class="sky-celestial" id="skyCelestial"></div>
+        <div class="sky-stars"></div>
+        <div class="sky-clouds"><span class="cloud c1"></span><span class="cloud c2"></span><span class="cloud c3"></span></div>
+        <div class="sky-rain"></div>
+        <div class="sky-haze"></div>
+      </div>
       <div class="viewport" id="viewport" aria-label="2D 与 3D 连续视图">
         <img id="fallback" src="assets/apple-roomplan/original-perspective.png" alt="客厅预览" hidden>
         <p id="renderError" class="render-error" role="status" hidden>无法启动 3D 渲染</p>

@@ -852,7 +852,54 @@
       sun.shadow.needsUpdate = true;
       if (localPlan) sync3DStatesFromPlan();
 
-      document.body.style.background = `radial-gradient(circle at 25% 18%, #${cBgA.getHexString()} 0%, #${cBgB.getHexString()} 100%)`;
+      const isOvercast = weather === '阴';
+      const isCloudy = weather.includes('多云');
+      const isHaze = weather.includes('雾') || Number(clim.pm25 || 0) >= 75;
+      const isClear = !isRain && !isOvercast && !isCloudy && !isHaze;
+
+      if (isRain) {
+        cBgA.lerp(new T.Color('#5a7088'), 0.48);
+        cBgB.lerp(new T.Color('#273649'), 0.52);
+      } else if (isOvercast) {
+        cBgA.lerp(new T.Color('#97a7b8'), 0.42);
+        cBgB.lerp(new T.Color('#5c6c7d'), 0.36);
+      } else if (isHaze) {
+        cBgA.lerp(new T.Color('#aba393'), 0.46);
+        cBgB.lerp(new T.Color('#6f7479'), 0.42);
+      } else if (isCloudy) {
+        cBgA.lerp(new T.Color('#bccad8'), 0.24);
+        cBgB.lerp(new T.Color('#7f94ab'), 0.18);
+      } else if (isClear && dayBlend > 0.35) {
+        cBgA.lerp(new T.Color('#dff0ff'), 0.28);
+        cBgB.lerp(new T.Color('#9fc4e8'), 0.24);
+      }
+
+      const skyBd = el('skyBackdrop');
+      if (skyBd) {
+        const sunFrac = Math.max(0, Math.min(1, (h - 5.5) / 14.0));
+        const celX = dayBlend > 0.18 ? (14 + sunFrac * 68) : 24;
+        const celY = dayBlend > 0.18 ? (62 - Math.sin(sunFrac * Math.PI) * 44) : 18;
+        const celColor = dayBlend > 0.18
+          ? (dayBlend < 0.75 ? 'rgba(255, 198, 130, 0.85)' : 'rgba(255, 249, 224, 0.80)')
+          : 'rgba(205, 226, 255, 0.72)';
+        const weatherVis = isRain ? 0.14 : isOvercast ? 0.24 : isHaze ? 0.32 : isCloudy ? 0.64 : 0.95;
+        const celOp = (dayBlend > 0.18 ? dayBlend : (1 - dayBlend) * 0.76) * weatherVis;
+        const starsOp = Math.max(0, 1 - dayBlend) * (isRain || isOvercast ? 0.06 : isHaze ? 0.18 : isCloudy ? 0.44 : 0.90);
+        const cloudsOp = isRain ? 0.82 : isOvercast ? 0.86 : isCloudy ? 0.64 : isHaze ? 0.44 : 0.16;
+        const rainOp = isRain ? (weather.includes('暴') ? 0.68 : 0.46) : 0;
+        const hazeOp = isHaze ? 0.62 : isOvercast ? 0.26 : isRain ? 0.20 : 0;
+
+        skyBd.style.setProperty('--cel-x', `${celX.toFixed(1)}%`);
+        skyBd.style.setProperty('--cel-y', `${celY.toFixed(1)}%`);
+        skyBd.style.setProperty('--cel-color', celColor);
+        skyBd.style.setProperty('--cel-op', celOp.toFixed(2));
+        skyBd.style.setProperty('--stars-op', starsOp.toFixed(2));
+        skyBd.style.setProperty('--clouds-op', cloudsOp.toFixed(2));
+        skyBd.style.setProperty('--rain-op', rainOp.toFixed(2));
+        skyBd.style.setProperty('--haze-op', hazeOp.toFixed(2));
+      }
+
+      document.body.style.background = `radial-gradient(circle at 22% 16%, #${cBgA.getHexString()} 0%, #${cBgB.getHexString()} 100%)`;
 
       const clk = fmtHourClock(h);
       const isSimPinned = localScrubHour !== null || (typeof snapshot?.climate?.sim_hour === 'number' && Number.isFinite(snapshot.climate.sim_hour));

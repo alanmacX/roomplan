@@ -71,15 +71,17 @@ EOF
 ./demo/start.sh --port 8768
 ```
 
-### 汇报前 API 必测 5 项
-- [ ] **规则路径命中**：输入 `把客厅灯调成暖白 60%`，检查是否 50ms 内响应且走规则路径；
-- [ ] **跨房比对**：输入 `现在哪个房间最热？`，检查步骤列表是否依次查询房间环境并给出正确排序；
-- [ ] **条件编排**：输入 `如果书房温度高于24度就开书房空调制冷23度`，确认执行后三维与面板状态同步更新；
-- [ ] **摄像头视觉联动**：选中 `客厅摄像头` 点击 `问管家`，发送 `看看现在房间光线是不是偏暗？`，确认返回状态码 200 且建议合理；
-- [ ] **断网降级预演**：临时清空 `HOME_LLM_API_KEY`，确认系统不报错崩溃，规则路径与内置规划逻辑正常完成控制。
+### 汇报前 API 必测 5 项（已实测通过，详见 [验收测试与性能基准报告.md](./验收测试与性能基准报告.md)）
+- [x] **规则路径命中**：输入 `把客厅灯调成暖白 60%`，JEV 路由至 `local_rules`，实测 `5.1 ms` 走 `slot_engine`（有 DeepSeek Key 也不绕行外部大模型）；
+- [x] **跨房比对**：输入 `现在哪个房间最热？`，JEV 路由至 `llm_harness`，DeepSeek Harness 依次查询各房环境并正确排序；
+- [x] **条件编排**：输入 `如果书房温度高于24度就开书房空调制冷23度`，正确判断条件并联动三维与面板状态；
+- [x] **无房名多动作 / 摄像头视觉联动**：`开灯，关空调` 由 JEV 分流至 `llm_harness` 编排执行；选中 `客厅摄像头` 点击 `问管家` 可完成室内亮度评估；
+- [x] **断网降级预演**：临时清空 `HOME_LLM_API_KEY`，系统不报错崩溃，JEV + 规则路径与内置规划逻辑在 `8.5 ms` 内完成控制。
 
 ---
 
-## 四、下一阶段（Next Stage）JEV 模型融合预留说明
+## 四、JEV-BGE-MLX 前置概率路由实现说明
 
-当前阶段路由保持 **“无 LLM 走规则匹配/符号规划，有 LLM 走 DeepSeek Mini-Home-Harness”**。系统已在 [jev_adapter.py](../demo/backend/strategy/jev_adapter.py) 预留 `IJEVModelProvider` 与 `IntelligentRouterPolicy`（`stage="next_stage_reserved"`，`GET /api/status` 可查看实时 `router_status`）；下一阶段只需实现 `IJEVModelProvider` 并置位 `is_online()=True`，即可按 `(jev_online, llm_online)` 在 `symbolic_rules` / `llm_harness` / `jev_edge` / `jev_llm_hybrid` 四态间无缝切换。
+系统已在 [jev_adapter.py](../demo/backend/strategy/jev_adapter.py) 落地基于 Apple Silicon MLX 的无解码器前置路由器 `MLXJEVMicroRouter`（`stage="jev_mlx_active"`，`GET /api/status` 可查看实时 `router_status`）：
+- **架构选型**：基于 `BAAI/bge-small-zh-v1.5`（23.76M 参数）全 4 层 LoRA（`rank=16`，`1,285.7 KB`）微调并加载时合并为 `float16` 权重，零手写关键词/正则规则；默认运行在 Apple Silicon CPU/AMX 流（`mx.cpu`，不频繁唤醒 Metal GPU 发热）并配 256 条 LRU 缓存。
+- **实测表现**：零泄漏验证集（156 条）准确率 **`90.38%`**，26 条未见对抗集 **`26/26 (100%)`**，未命中缓存延迟 **`P50 = 3.05 ms / P95 = 3.86 ms`**；按 `P(local_rules) ≥ 0.85` 将简单指令直达本地 `slot_engine`、复合/模糊指令分流至 `HomeAgentHarness`。

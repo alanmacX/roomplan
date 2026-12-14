@@ -30,7 +30,13 @@ from backend.common import Problem, room_for_item
 from backend.control.service import ControlLayerService
 from backend.strategy.engine import StrategyEngine
 from backend.strategy.harness import HomeAgentHarness, compute_room_environments, needs_agent_harness
-from backend.strategy.jev_adapter import IntelligentRouterPolicy, StubJEVModelProvider
+from backend.strategy.jev_adapter import (
+    IJEVModelProvider,
+    IntelligentRouterPolicy,
+    JEVPerceptionInput,
+    MLXJEVMicroRouter,
+    StubJEVModelProvider,
+)
 from backend.strategy.hassil_grammar import (
     has_negation_guard,
     is_interrogative_sentence,
@@ -87,17 +93,6 @@ def normalize_chinese_numbers(text: str) -> str:
     t = t.replace("百分之百", "100%").replace("一百", "100")
     t = t.replace("一半", "50%").replace("半开", "50%").replace("全满", "100%").replace("拉满", "100%")
 
-    # e.g. 八成 -> 80%
-    def _cheng(m: re.Match) -> str:
-        d = _CN_DIGITS.get(m.group(1), 5)
-        return f"{d * 10}%"
-    t = re.sub(r"([一二三四五六七八九])成", _cheng, t)
-
-    # e.g. 百分之八十五 -> 85%
-    def _pct(m: re.Match) -> str:
-        return _parse_cn_int(m.group(1)) + "%"
-    t = re.sub(r"百分之([零一二两三四五六七八九十]+)", _pct, t)
-
     # e.g. 二十五点五 / 二十六 / 十五
     def _parse_cn_int(s: str) -> str:
         if s == "十":
@@ -110,6 +105,17 @@ def normalize_chinese_numbers(text: str) -> str:
         if len(s) == 1 and s in _CN_DIGITS:
             return str(_CN_DIGITS[s])
         return s
+
+    # e.g. 八成 -> 80%
+    def _cheng(m: re.Match) -> str:
+        d = _CN_DIGITS.get(m.group(1), 5)
+        return f"{d * 10}%"
+    t = re.sub(r"([一二三四五六七八九])成", _cheng, t)
+
+    # e.g. 百分之八十五 -> 85%
+    def _pct(m: re.Match) -> str:
+        return _parse_cn_int(m.group(1)) + "%"
+    t = re.sub(r"百分之([零一二两三四五六七八九十]+)", _pct, t)
 
     def _num_repl(m: re.Match) -> str:
         whole = _parse_cn_int(m.group(1))
@@ -1043,6 +1049,7 @@ class IntentSlotEngine:
         combined_actions: list[dict] = []
         replies: list[str] = []
         carry_rooms: list[dict] = []
+        prev_pending = session.get("pending_intent")
 
         for cl in clauses:
             rms = self._extract_rooms(cl, plan, include_restricted=False)
@@ -1066,6 +1073,7 @@ class IntentSlotEngine:
                     replies.append(r_txt)
 
         if not combined_actions:
+            session["pending_intent"] = prev_pending
             return None
         reply_joined = "好的，" + "，并".join(replies) + "。"
         return {
@@ -1350,7 +1358,7 @@ def analyze_frame_luminance(camera_b64: str | None) -> dict | None:
         raw = base64.b64decode(payload)
         with Image.open(io.BytesIO(raw)) as img:
             rgb = img.convert("RGB").resize((64, 64))
-            pixels = list(rgb.getdata())
+            pixels = list(rgb.get_flattened_data() if hasattr(rgb, "get_flattened_data") else rgb.getdata())
             total_w = 0.0
             weighted_luma = 0.0
             for idx, (r, g, b) in enumerate(pixels):
@@ -1584,13 +1592,18 @@ class EdgeVisualButlerProvider:
 # ------------------------------------------------------------------------------
 class HomeHubButlerRouter:
     def __init__(self, control: ControlLayerService, strategy: StrategyEngine,
-                 vlm_provider: ILlmProvider | None = None):
+                 vlm_provider: ILlmProvider | None = None,
+                 jev_provider: IJEVModelProvider | None = None):
         self.control = control
         self.strategy = strategy
         self.slot_engine = IntentSlotEngine()
         self.vlm_provider = vlm_provider or EdgeVisualButlerProvider()
         self.harness = HomeAgentHarness(control, strategy, analyze_frame_luminance)
-        self.jev_provider = StubJEVModelProvider()
+        if jev_provider is not None:
+            self.jev_provider = jev_provider
+        else:
+            mlx_router = MLXJEVMicroRouter()
+            self.jev_provider = mlx_router if mlx_router.is_online() else StubJEVModelProvider()
         self.router_policy = IntelligentRouterPolicy(
             self.jev_provider,
             llm_available_fn=self._is_llm_online,
@@ -1611,6 +1624,12 @@ class HomeHubButlerRouter:
 
     def get_router_status(self) -> dict:
         return self.router_policy.get_status()
+
+    def _attach_routing(self, resp: dict, jev_routing: dict | None) -> dict:
+        resp.setdefault("router_status", self.get_router_status())
+        if jev_routing is not None:
+            resp["jev_routing"] = jev_routing
+        return resp
 
     def handle_chat(self, key: str, m: dict, body: dict, role: str, session_key: str) -> dict:
         t0 = time.perf_counter()
@@ -1648,7 +1667,7 @@ class HomeHubButlerRouter:
         if mentioned_all and any(r.get("restricted") for r in mentioned_all):
             elapsed_ms = round((time.perf_counter() - t0) * 1000, 1)
             den = self.slot_engine._rbac_denied_reply()
-            return {
+            return self._attach_routing({
                 "tier_used": "slot_engine",
                 "latency_ms": elapsed_ms,
                 "requires_confirm": False,
@@ -1656,15 +1675,80 @@ class HomeHubButlerRouter:
                 "cards": [],
                 "reply": den["reply"],
                 "explanation": den["explanation"],
-            }
+            }, None)
 
         has_visual = bool(camera_b64)
         has_pending = bool(session.get("pending_intent")) and (time.time() - session["pending_intent"].get("ts", 0) < 120.0)
+        is_pending_reply = has_pending and not self.slot_engine._has_action_or_query_verb(text)
         is_cancel = any(text == w or text.startswith(w) for w in CANCEL_WORDS)
         llm_online = self._is_llm_online()
 
-        # When DeepSeek / external LLM is online, route all normal utterances through Mini-Home-Harness first
-        if llm_online and router_mode not in ("force_offline", "force_vlm") and not has_pending and not is_cancel:
+        # JEV Decoder-Free Pre-Routing Classifier (Apple Silicon MLX)
+        jev_res = None
+        jev_routing: dict | None = None
+        if self.jev_provider.is_online() and not is_pending_reply and not is_cancel and router_mode != "force_offline":
+            jev_res = self.jev_provider.predict(
+                JEVPerceptionInput(
+                    text=text,
+                    room_id=active_room,
+                    actor_id=actor_id,
+                    camera_b64=camera_b64,
+                    camera_room=camera_room,
+                )
+            )
+            jev_routing = {
+                "intent": jev_res.intent_type,
+                "confidence": round(jev_res.confidence, 4),
+                "probs": jev_res.probs,
+                "threshold": jev_res.threshold,
+                "route": jev_res.route_target,
+                "latency_ms": jev_res.latency_ms,
+                "backend": jev_res.backend,
+            }
+
+        res = self._handle_chat_routed(
+            key, m, body, role, text, camera_b64, camera_room, active_room,
+            actor_id, router_mode, session, vis_plan, types_map, t0,
+            has_visual, is_pending_reply, is_cancel, llm_online, jev_res,
+        )
+        return self._attach_routing(res, jev_routing)
+
+    def _handle_chat_routed(
+        self, key: str, m: dict, body: dict, role: str, text: str,
+        camera_b64: str | None, camera_room: str | None, active_room: str | None,
+        actor_id: str | None, router_mode: str, session: dict, vis_plan: dict,
+        types_map: dict, t0: float, has_visual: bool, is_pending_reply: bool,
+        is_cancel: bool, llm_online: bool, jev_res,
+    ) -> dict:
+        if has_visual:
+            if llm_online and router_mode not in ("force_offline", "force_vlm"):
+                h_res = self.harness.run(
+                    key, m, vis_plan, text, role,
+                    camera_b64=camera_b64,
+                    camera_room=camera_room,
+                    room_Normalizer=self.slot_engine._extract_rooms,
+                    actor_id=actor_id,
+                )
+                if h_res is not None:
+                    return self._format_harness_reply(key, m, text, role, session, t0, h_res)
+        elif jev_res is not None and router_mode != "force_vlm":
+            is_log_or_inspect = role != "guest" and bool(
+                re.search(
+                    r"(?:怎么|为什么|啥时候|谁).*(?:关|开|灭|亮|变|动)|最近发生了什么|操作记录|事件日志|巡检|检查.*忘关|有没有忘关|耗电|浪费",
+                    text,
+                )
+            )
+            if jev_res.route_target == "llm_harness" and (llm_online or not is_log_or_inspect):
+                h_res = self.harness.run(
+                    key, m, vis_plan, text, role,
+                    camera_b64=camera_b64,
+                    camera_room=camera_room,
+                    room_Normalizer=self.slot_engine._extract_rooms,
+                    actor_id=actor_id,
+                )
+                if h_res is not None:
+                    return self._format_harness_reply(key, m, text, role, session, t0, h_res)
+        elif llm_online and router_mode not in ("force_offline", "force_vlm") and not is_pending_reply and not is_cancel:
             h_res = self.harness.run(
                 key, m, vis_plan, text, role,
                 camera_b64=camera_b64,
@@ -1790,7 +1874,7 @@ class HomeHubButlerRouter:
                     }
 
         # Offline Path 1: Bounded Multi-Step Symbolic Harness (`HomeAgentHarness`)
-        if not has_pending and not is_cancel and router_mode != "force_offline" and needs_agent_harness(text):
+        if not is_pending_reply and not is_cancel and router_mode != "force_offline" and needs_agent_harness(text):
             h_res = self.harness.run(
                 key, m, vis_plan, text, role,
                 camera_b64=camera_b64,
@@ -1827,6 +1911,17 @@ class HomeHubButlerRouter:
             elif has_visual or vlm_configured:
                 tier_used = "local_vlm"
                 parsed = self.vlm_provider.infer_multimodal(text, vis_plan, m["climate"], camera_b64, camera_room, session)
+            elif llm_online and not is_pending_reply and not is_cancel and router_mode != "force_vlm":
+                # Graceful escalation when local slot rules could not parse an utterance routed as local_rules
+                h_res = self.harness.run(
+                    key, m, vis_plan, text, role,
+                    camera_b64=camera_b64,
+                    camera_room=camera_room,
+                    room_Normalizer=self.slot_engine._extract_rooms,
+                    actor_id=actor_id,
+                )
+                if h_res is not None:
+                    return self._format_harness_reply(key, m, text, role, session, t0, h_res)
 
         if parsed is None:
             elapsed_ms = round((time.perf_counter() - t0) * 1000, 1)

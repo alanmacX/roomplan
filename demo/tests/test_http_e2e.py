@@ -73,11 +73,14 @@ class TestHTTPEndToEnd(unittest.TestCase):
         admin = _Client(self.base_url)
         guest = _Client(self.base_url)
 
-        # 1. Status + JEV next_stage_reserved metadata
+        # 1. Status + JEV MLX active metadata
         st, status_res = admin.req("GET", "/api/status")
         self.assertEqual(st, 200)
-        self.assertEqual(status_res["router_status"]["stage"], "next_stage_reserved")
-        self.assertFalse(status_res["router_status"]["jev_online"])
+        self.assertEqual(status_res["router_status"]["stage"], "jev_mlx_active")
+        self.assertTrue(status_res["router_status"]["jev_online"])
+        self.assertEqual(status_res["router_status"]["jev_model"]["backbone"], "BAAI/bge-small-zh-v1.5")
+        self.assertTrue(status_res["router_status"]["jev_model"]["zero_manual_rules"])
+        self.assertLess(status_res["router_status"]["jev_model"]["weights_kb"], 3000)
 
         # 2. Login as admin (2468) and guest (0000) via real HTTP Cookie sessions
         st_a, res_a = admin.req("POST", "/api/login", {"pin": "2468"})
@@ -87,6 +90,16 @@ class TestHTTPEndToEnd(unittest.TestCase):
         st_g, res_g = guest.req("POST", "/api/login", {"pin": "0000"})
         self.assertEqual(st_g, 200)
         self.assertEqual(res_g["role"], "guest")
+
+        # 2b. Fast JEV local_rules routing over HTTP
+        st_fast, fast_res = admin.req("POST", "/api/plans/apartment/butler/chat", {
+            "text": "把客厅灯调成暖白 60%",
+            "router_mode": "auto",
+        })
+        self.assertEqual(st_fast, 200)
+        self.assertEqual(fast_res["tier_used"], "slot_engine")
+        self.assertEqual(fast_res["jev_routing"]["route"], "local_rules")
+        self.assertLess(fast_res["jev_routing"]["latency_ms"], 50.0)
 
         # 3. Pairing lookup -> add smart lock -> guest RBAC guard (403) -> admin lock/unlock
         st_l, lock_info = admin.req("GET", "/api/pairing/lookup?code=9012-4401")
@@ -114,6 +127,10 @@ class TestHTTPEndToEnd(unittest.TestCase):
         })
         self.assertEqual(st_chat, 200)
         self.assertTrue(chat_res["requires_confirm"])
+        self.assertIn("jev_routing", chat_res)
+        jr = chat_res["jev_routing"]
+        self.assertAlmostEqual(sum(jr["probs"].values()), 1.0, places=2)
+        self.assertLess(jr["latency_ms"], 50.0)
         tok = chat_res["confirm_token"]
         self.assertTrue(tok)
         lock_before = next(x for x in chat_res["snapshot"]["plan"]["items"] if x["id"] == lock_id)

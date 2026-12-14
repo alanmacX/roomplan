@@ -1,0 +1,22 @@
+{
+  "backbone": "BAAI/bge-small-zh-v1.5",
+  "arch": "BGE-small-zh-v1.5 (24M, 4L Full-LoRA r=16 Merged MLX-fp16) + BinaryMLP",
+  "max_len": 64,
+  "lora_rank": 16,
+  "lora_scale": 2.0,
+  "param_count": 23757186,
+  "trainable_params": 656002,
+  "weights_kb": 1285.7,
+  "threshold": 0.85,
+  "logit_bias": 0.1,
+  "temperature": 1.75,
+  "train_samples": 622,
+  "val_samples": 156,
+  "val_accuracy": 0.9038,
+  "val_macro_f1": 0.8966,
+  "adv_accuracy": 1.0,
+  "mlx_p50_ms": 2.654,
+  "mlx_p95_ms": 5.83,
+  "device_trained": "Device(gpu, 0)",
+  "zero_manual_rules": true
+}

@@ -156,7 +156,7 @@
       preserveDrawingBuffer: false,
       powerPreference: 'high-performance'
     });
-    const baseDPR = Math.min(window.devicePixelRatio || 1, 1.75);
+    const baseDPR = Math.min(window.devicePixelRatio || 1, 1.5);
     let currentDPR = baseDPR;
     renderer.setPixelRatio(baseDPR);
     renderer.shadowMap.enabled = true;
@@ -3440,10 +3440,22 @@
         </div>` : '';
 
       const widgetsHTML = renderSiriWidgets(res.ui_widgets);
+      const jr = res.jev_routing;
+      const routePillHTML = jr ? (() => {
+        const isLocal = jr.route === 'local_rules';
+        const pct = Math.round((Number(jr.confidence) || 0) * 100);
+        const targetTxt = isLocal ? '本地直出' : '路由 LLM';
+        const backendTag = jr.backend === 'mlx_apple_silicon' ? 'JEV-BGE-MLX' : 'JEV';
+        const totalMs = res.latency_ms != null ? `${res.latency_ms}ms` : `${jr.latency_ms}ms`;
+        const pLoc = jr.probs?.local_rules != null ? Number(jr.probs.local_rules).toFixed(2) : '-';
+        const pLlm = jr.probs?.llm_harness != null ? Number(jr.probs.llm_harness).toFixed(2) : '-';
+        return `<div class="siri-route-pill" title="P(本地)=${esc(pLoc)} · P(LLM)=${esc(pLlm)} · 分类耗时 ${esc(String(jr.latency_ms ?? ''))}ms · 阈值 ${esc(String(jr.threshold ?? 0.85))}"><span class="siri-route-dot ${isLocal ? 'is-local' : 'is-llm'}"></span>${esc(backendTag)} · ${esc(targetTxt)} ${pct}% · ${esc(totalMs)}</div>`;
+      })() : '';
 
       box.innerHTML = `
         <button type="button" class="siri-close" aria-label="关闭">✕</button>
         ${quoteText ? `<div class="siri-quote">“${esc(quoteText)}”</div>` : ''}
+        ${routePillHTML}
         ${traceHTML}
         <div class="siri-reply">${renderMiniMarkdown(res.reply || res.explanation)}</div>
         ${cardsHTML ? `<div class="siri-platter-list">${cardsHTML}</div>` : ''}
@@ -3645,7 +3657,7 @@
           sync3DStatesFromPlan();
           repaint();
         }
-      }, 5000);
+      }, 30000);
       const pairParam = new URLSearchParams(location.search).get('pair');
       if (pairParam && initial?.permissions?.canEditLayout) {
         manageStudio?.openWithPairCode?.(pairParam);
@@ -3683,7 +3695,7 @@
             manageStudio?.refresh();
           }
         } catch {}
-      }, 1000);
+      }, 2500);
     }).catch(err => showToast(err.message, true));
 
   } catch (error) {

@@ -19,6 +19,7 @@ sys.path.insert(0, str(DEMO_ROOT))
 
 from backend.api.http_server import SmartHomeApp
 from backend.common import Problem
+from backend.strategy.jev_adapter import IntelligentRouterPolicy, JEVPerceptionInput, StubJEVModelProvider
 
 
 class TestSmartHomeRTM(unittest.TestCase):
@@ -746,10 +747,40 @@ class TestSmartHomeRTM(unittest.TestCase):
             self.assertIn(code, types, f"{code} should be registered in default Matter hardware catalog")
             self.assertTrue(types[code].get("cap_meta"), f"{code} should carry cap_meta")
 
-        # Next-stage JEV router interface check
+        # JEV Apple Silicon MLX BGE-small-zh Binary Router status & routing verification
         r_stat = butler.get_router_status()
-        self.assertFalse(r_stat["jev_online"])
-        self.assertEqual(r_stat["stage"], "next_stage_reserved")
+        self.assertTrue(r_stat["jev_online"])
+        self.assertEqual(r_stat["stage"], "jev_mlx_active")
+        jev_model = r_stat.get("jev_model") or {}
+        self.assertEqual(jev_model.get("backend"), "mlx_apple_silicon")
+        self.assertEqual(jev_model.get("backbone"), "BAAI/bge-small-zh-v1.5")
+        self.assertTrue(jev_model.get("zero_manual_rules"))
+        self.assertLess(jev_model.get("weights_kb", 9999), 3000)
+
+        for utt, exp_route in (
+            ("把客厅灯调成暖白 60%", "local_rules"),
+            ("我回来了", "local_rules"),
+            ("奶奶睡了", "local_rules"),
+            ("关灯", "local_rules"),
+            ("现在哪个房间最热，如果超过26度就把那间空调调到25度", "llm_harness"),
+            ("开灯，关空调", "llm_harness"),
+            ("我快热化了", "llm_harness"),
+            ("随便聊聊", "llm_harness"),
+            ("灯太晃眼了", "llm_harness"),
+        ):
+            j_res = butler.jev_provider.predict(JEVPerceptionInput(text=utt))
+            self.assertEqual(j_res.route_target, exp_route, utt)
+            self.assertEqual(set(j_res.probs.keys()), {"local_rules", "llm_harness"})
+            self.assertAlmostEqual(sum(j_res.probs.values()), 1.0, places=2)
+            if exp_route == "local_rules":
+                self.assertGreaterEqual(j_res.confidence, 0.85, utt)
+            self.assertLess(j_res.latency_ms, 50.0, utt)
+
+        # StubJEVModelProvider backward-compatibility check when injected explicitly
+        stub_policy = IntelligentRouterPolicy(StubJEVModelProvider(), llm_available_fn=lambda: False)
+        stub_stat = stub_policy.get_status()
+        self.assertFalse(stub_stat["jev_online"])
+        self.assertEqual(stub_stat["stage"], "next_stage_reserved")
 
         with self.app.repo.lock, self.app.repo.db:
             m = self.app.repo.read_model("apartment")

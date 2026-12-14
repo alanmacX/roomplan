@@ -860,6 +860,67 @@ class TestSmartHomeRTM(unittest.TestCase):
                 with self.assertRaises(Problem):
                     self.app.repo.query_events_sql("apartment", bad_sql)
 
+            # 1-hour actor attribution decay: retained within 3600s, redacted > 3600s in both query_events & query_events_sql
+            members = m.get("members") or []
+            if members:
+                target_mb = members[0]
+                ctrl.dispatch_command(
+                    "apartment", m, "living-lamp",
+                    {"capability": "power", "value": False},
+                    role="admin", actor_id=target_mb["id"],
+                )
+                recent_evs = self.app.repo.query_events("apartment", "living-lamp", limit=5)
+                self.assertEqual(recent_evs[0]["actor"], target_mb["name"])
+                self.assertFalse(recent_evs[0]["actor_redacted"])
+                self.assertIn(f"{target_mb['name']} · ", recent_evs[0]["message"])
+
+                future_now = float(recent_evs[0]["ts"]) + 3660.0
+                aged_evs = self.app.repo.query_events("apartment", "living-lamp", limit=5, now=future_now)
+                self.assertIsNone(aged_evs[0]["actor"])
+                self.assertTrue(aged_evs[0]["actor_redacted"])
+                self.assertNotIn(f"{target_mb['name']} · ", aged_evs[0]["message"])
+
+                aged_sql = self.app.repo.query_events_sql(
+                    "apartment",
+                    "SELECT device, actor, message FROM logs WHERE device='living-lamp' ORDER BY id DESC LIMIT 1",
+                    now=future_now,
+                )
+                self.assertEqual(len(aged_sql), 1)
+                self.assertNotIn("actor", aged_sql[0])  # NULL actor is omitted
+                self.assertNotIn(f"{target_mb['name']} · ", aged_sql[0]["message"])
+
+            # Per-member short-term session context isolation (10-min TTL, strict cross-member & guest isolation)
+            prev_k2 = os.environ.pop("DEEPSEEK_API_KEY", None)
+            try:
+                butler.handle_chat("apartment", m, {"text": "把客厅灯调到60%", "active_member_id": "dad"}, "admin", "sess-iso")
+                butler.handle_chat("apartment", m, {"text": "把书房空调开到25度", "active_member_id": "son"}, "admin", "sess-iso")
+                butler.handle_chat("apartment", m, {"text": "把客厅窗帘关一半"}, "guest", "sess-iso")
+            finally:
+                if prev_k2 is not None:
+                    os.environ["DEEPSEEK_API_KEY"] = prev_k2
+
+            k_dad = butler._scoped_session_key("sess-iso", "apartment", "admin", "dad", m)
+            k_son = butler._scoped_session_key("sess-iso", "apartment", "admin", "son", m)
+            k_guest = butler._scoped_session_key("sess-iso", "apartment", "guest", None, m)
+            self.assertNotEqual(k_dad, k_son)
+            self.assertNotEqual(k_son, k_guest)
+            s_dad = butler.sessions[k_dad]
+            s_son = butler.sessions[k_son]
+            s_guest = butler.sessions[k_guest]
+            self.assertEqual(len(s_dad["history"]), 2)
+            self.assertIn("客厅灯", s_dad["history"][0]["content"])
+            self.assertNotIn("书房", s_dad["history"][0]["content"])
+            self.assertEqual(len(s_son["history"]), 2)
+            self.assertEqual(s_son["room_id"], "study")
+            self.assertNotIn("客厅灯", str(s_son["history"]))
+            self.assertEqual(len(s_guest["history"]), 2)
+            self.assertNotEqual(s_guest["room_id"], "study")
+
+            # Verify 10-min TTL auto-pruning clears stale history & focus
+            butler._prune_session(s_son, s_son["history"][0]["ts"] + 700.0)
+            self.assertEqual(s_son["history"], [])
+            self.assertIsNone(s_son["room_id"])
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

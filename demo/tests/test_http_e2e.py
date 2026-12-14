@@ -152,6 +152,19 @@ class TestHTTPEndToEnd(unittest.TestCase):
         self.assertFalse(any(x["id"] == lock_id for x in del_res["plan"]["items"]))
         self.assertNotIn(lock_id, del_res.get("device_overrides", {}))
 
+        # 6. Global logs endpoint with 1-hour actor attribution policy and guest redaction
+        st_log_a, log_a = admin.req("GET", "/api/plans/apartment/logs?limit=20")
+        self.assertEqual(st_log_a, 200)
+        self.assertEqual(log_a["actor_ttl_sec"], 3600)
+        self.assertTrue(len(log_a["events"]) >= 1)
+
+        st_log_g, log_g = guest.req("GET", "/api/plans/apartment/logs?limit=20")
+        self.assertEqual(st_log_g, 200)
+        for ev in log_g["events"]:
+            self.assertIsNone(ev.get("actor"))
+            self.assertNotIn("主卧", ev["message"])
+            self.assertNotIn("长辈", ev["message"])
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

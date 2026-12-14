@@ -378,7 +378,8 @@ class ControlLayerService:
             self.repo.record_event(
                 key, item["id"], "ok",
                 f"{actor_prefix}{item['name']} · {info}{staged_suffix}{extra_note}（手动控制）",
-                snapshot_state, source="manual"
+                snapshot_state, source="manual",
+                actor=actor_mb["name"] if actor_mb else None,
             )
             # Record Context-Aware Mixed-Initiative Override per Device!
             self._record_human_intent_override(m, item, room, cap, val, actor_mb=actor_mb)
@@ -440,7 +441,7 @@ class ControlLayerService:
         return {"applied": applied, "reply": expl, "explanation": expl, "tier_used": entry["tier_used"]}
 
     def execute_action_batch(self, key: str, m: dict, actions: list[dict], role: str,
-                             source: str, reason: str) -> list[dict]:
+                             source: str, reason: str, actor: str | None = None) -> list[dict]:
         types = self.device_layer.get_types()
         applied = []
         rejected = []
@@ -467,7 +468,12 @@ class ControlLayerService:
             self.device_layer.execute_simulated(item, cap, val, "ok")
             snapshot_state = {k: item[k] for k in caps if k in item}
             info = self._format_cap_change(item, cap, val)
-            self.repo.record_event(key, item["id"], "ok", f"{item['name']} · {info}（{reason}）", snapshot_state, source=source)
+            actor_prefix = f"{actor} · " if actor else ""
+            self.repo.record_event(
+                key, item["id"], "ok",
+                f"{actor_prefix}{item['name']} · {info}（{reason}）",
+                snapshot_state, source=source, actor=actor,
+            )
             self._push_undo(m, item, cap, prev_val, f"{item['name']} · {info}（{reason}）", source)
             if source in ("slot_engine", "fallback", "local_vlm", "home_harness"):
                 rm_hit = room_for_item(m["plan"], item)

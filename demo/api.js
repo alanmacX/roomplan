@@ -17,7 +17,9 @@ window.homeAPI = (() => {
     return payload;
   };
 
-  function signIn(allowClose = false) {
+  const enterFamily = () => request('/login', 'POST', { role: 'admin' });
+
+  function signIn(allowClose = true) {
     if (dialog) return dialog;
     dialog = new Promise(resolve => {
       const d = document.createElement('dialog');
@@ -25,16 +27,16 @@ window.homeAPI = (() => {
       d.innerHTML = `
         <form class="modal-body">
           <div class="modal-head">
-            <h2>选择成员身份</h2>
+            <h2>切换为访客模式</h2>
             ${allowClose ? '<button type="button" class="close-circle" data-cancel aria-label="关闭">✕</button>' : ''}
           </div>
           <div class="seg-bar" id="pinRoleBar">
-            <button type="button" data-pin="2468" aria-pressed="true">家庭成员</button>
-            <button type="button" data-pin="0000" aria-pressed="false">访客模式</button>
+            <button type="button" data-mode="guest" aria-pressed="true">访客模式</button>
+            <button type="button" data-mode="admin" aria-pressed="false">家庭成员</button>
           </div>
-          <label class="field-box">
-            <span>口令</span>
-            <input name="pin" type="password" value="2468" required autocomplete="current-password" placeholder="输入口令">
+          <label class="field-box" id="guestPinBox">
+            <span>访客临时口令</span>
+            <input name="pin" type="text" inputmode="numeric" maxlength="8" autocomplete="off" placeholder="输入 4 位访客口令（默认 0000）">
           </label>
           <p class="err-text" role="status"></p>
           <div class="modal-foot">
@@ -46,11 +48,16 @@ window.homeAPI = (() => {
       else d.addEventListener('close', () => { d.remove(); dialog = null; resolve(false); });
 
       const form = d.querySelector('form');
+      const pinBox = d.querySelector('#guestPinBox');
       const pinInput = form.elements.pin;
-      d.querySelectorAll('[data-pin]').forEach(btn => {
+      let chosenMode = 'guest';
+      d.querySelectorAll('[data-mode]').forEach(btn => {
         btn.onclick = () => {
-          pinInput.value = btn.dataset.pin;
-          d.querySelectorAll('[data-pin]').forEach(x => x.setAttribute('aria-pressed', String(x === btn)));
+          chosenMode = btn.dataset.mode;
+          pinBox.hidden = chosenMode !== 'guest';
+          d.querySelector('.err-text').textContent = '';
+          d.querySelectorAll('[data-mode]').forEach(x => x.setAttribute('aria-pressed', String(x === btn)));
+          if (chosenMode === 'guest') pinInput.focus();
         };
       });
       const cancelBtn = d.querySelector('[data-cancel]');
@@ -61,7 +68,10 @@ window.homeAPI = (() => {
         const submitBtn = form.querySelector('[type=submit]');
         submitBtn.disabled = true;
         try {
-          const res = await request('/login', 'POST', { pin: pinInput.value.trim() });
+          const payload = chosenMode === 'guest'
+            ? { pin: (pinInput.value.trim() || '0000') }
+            : { role: 'admin' };
+          const res = await request('/login', 'POST', payload);
           d.close();
           d.remove();
           dialog = null;
@@ -73,6 +83,7 @@ window.homeAPI = (() => {
         }
       };
       d.showModal();
+      pinInput.focus();
     });
     return dialog;
   }
@@ -81,7 +92,7 @@ window.homeAPI = (() => {
     let status;
     try { status = await request('/status'); } catch { return false; }
     if (status.service !== 'smart-home-demo') return false;
-    return status.signedIn ? status : signIn(false);
+    return status.signedIn ? status : enterFamily();
   })();
 
   async function api(path, method = 'GET', data) {
@@ -89,7 +100,7 @@ window.homeAPI = (() => {
       return await request(path, method, data);
     } catch (err) {
       if (err.status !== 401) throw err;
-      await signIn(false);
+      await enterFamily();
       return request(path, method, data);
     }
   }
@@ -98,6 +109,7 @@ window.homeAPI = (() => {
 
   return {
     ready,
+    enterFamily,
     switchRole: () => signIn(true),
     status: () => request('/status'),
     types: () => api('/types'),
@@ -134,6 +146,14 @@ window.homeAPI = (() => {
       }),
     resolveConflict: (key, accept) => api(resource(key, '/conflict/resolve'), 'POST', { accept }),
     history: (key, id) => api(resource(key, '/devices/' + encodeURIComponent(id) + '/history')),
+    logs: (key, opts = {}) => {
+      const q = new URLSearchParams();
+      if (opts.limit) q.set('limit', String(opts.limit));
+      if (opts.device_id) q.set('device_id', String(opts.device_id));
+      if (opts.source) q.set('source', String(opts.source));
+      const qs = q.toString();
+      return api(resource(key, '/logs' + (qs ? '?' + qs : '')));
+    },
     mount: (key, u, v) => api(resource(key, '/mount'), 'POST', { u, v }),
     remove: (key, id, force = false) =>
       api(resource(key, '/devices/' + encodeURIComponent(id) + (force ? '?force=1' : '')), 'DELETE'),

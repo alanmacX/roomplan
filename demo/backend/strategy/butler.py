@@ -1590,6 +1590,10 @@ class EdgeVisualButlerProvider:
 # ------------------------------------------------------------------------------
 # Unified Home Hub Router
 # ------------------------------------------------------------------------------
+SHORT_TERM_CONTEXT_TTL = 600.0
+MAX_SHORT_TERM_TURNS = 4
+
+
 class HomeHubButlerRouter:
     def __init__(self, control: ControlLayerService, strategy: StrategyEngine,
                  vlm_provider: ILlmProvider | None = None,
@@ -1631,8 +1635,62 @@ class HomeHubButlerRouter:
             resp["jev_routing"] = jev_routing
         return resp
 
+    @staticmethod
+    def _scoped_session_key(session_key: str, key: str, role: str, actor_id: str | None, m: dict) -> str:
+        if role == "guest":
+            return f"{session_key}::{key}::guest"
+        eff_id = actor_id or (m.get("members") or [{}])[0].get("id") or "default"
+        return f"{session_key}::{key}::member:{eff_id}"
+
+    @staticmethod
+    def _prune_session(session: dict, now: float) -> None:
+        hist = [
+            h for h in (session.get("history") or [])
+            if isinstance(h, dict) and (now - float(h.get("ts", 0))) <= SHORT_TERM_CONTEXT_TTL
+        ]
+        session["history"] = hist[-(MAX_SHORT_TERM_TURNS * 2):]
+        focus_ts = float(session.get("focus_ts") or 0.0)
+        if focus_ts and (now - focus_ts) > SHORT_TERM_CONTEXT_TTL:
+            session["room_id"] = None
+            session["device_id"] = None
+            session["focus_ts"] = 0.0
+        pi = session.get("pending_intent")
+        if isinstance(pi, dict) and (now - float(pi.get("ts", 0))) > 120.0:
+            session["pending_intent"] = None
+
+    @staticmethod
+    def _record_turn(session: dict, user_text: str, resp: dict, now: float) -> None:
+        reply = str(resp.get("reply") or "").strip()
+        if not reply or resp.get("tier_used") == "error":
+            return
+        hist = session.setdefault("history", [])
+        hist.append({"role": "user", "content": user_text[:180], "ts": now})
+        hist.append({"role": "assistant", "content": reply[:220], "ts": now})
+        session["history"] = hist[-(MAX_SHORT_TERM_TURNS * 2):]
+
+    def _is_contextual_followup(self, text: str, session: dict, vis_plan: dict) -> bool:
+        """Detect vague/anaphoric/cross-device follow-ups relying on the active member's 10-min context."""
+        has_recent = bool(session.get("history") or session.get("room_id"))
+        if not has_recent:
+            return False
+        if self.slot_engine._extract_rooms(text, vis_plan, include_restricted=True):
+            return False
+        return bool(re.search(
+            r"(?:^|[\s，,])(?:顺便把|还是|依然|把它|那间|那个|那里|刚才)|"
+            r"(?:有点热|有点冷|有点暗|有点闷|太刺眼|关掉它|打开它|氛围|再暖一点|再凉一点|再舒服点)",
+            text,
+        ))
+
+    @staticmethod
+    def _is_focus_numeric_delta(text: str, session: dict) -> bool:
+        """Detect explicit numeric relative adjustments on active device focus (handled by E4 slot_engine)."""
+        if not session.get("device_id"):
+            return False
+        return bool(re.search(r"^再.{0,5}(?:调|设|加|减|高|低|升|降|亮|暗).*(?:\d|[一二两三四五六七八九十])", text.strip()))
+
     def handle_chat(self, key: str, m: dict, body: dict, role: str, session_key: str) -> dict:
         t0 = time.perf_counter()
+        now = time.time()
         text = str(body.get("text", "")).strip()
         camera_b64 = body.get("camera_frame")
         camera_room = body.get("camera_room")
@@ -1643,10 +1701,12 @@ class HomeHubButlerRouter:
         if not text and not camera_b64:
             raise Problem("请输入语音指令或点击相机附带室内画面。")
 
+        scoped_key = self._scoped_session_key(session_key, key, role, actor_id, m)
         session = self.sessions.setdefault(
-            session_key,
-            {"room_id": None, "device_id": None, "focus_ts": 0.0, "pending_intent": None, "last_template": None},
+            scoped_key,
+            {"room_id": None, "device_id": None, "focus_ts": 0.0, "pending_intent": None, "last_template": None, "history": []},
         )
+        self._prune_session(session, now)
         # Project visible plan for RBAC role so guest cannot see private bedrooms!
         vis_plan = self.control.project_snapshot(key, role)["plan"]
         # Sync live item states from `m["plan"]` onto `vis_plan`
@@ -1711,6 +1771,7 @@ class HomeHubButlerRouter:
             actor_id, router_mode, session, vis_plan, types_map, t0,
             has_visual, is_pending_reply, is_cancel, llm_online, jev_res,
         )
+        self._record_turn(session, text, res, time.time())
         return self._attach_routing(res, jev_routing)
 
     def _handle_chat_routed(
@@ -1720,6 +1781,15 @@ class HomeHubButlerRouter:
         types_map: dict, t0: float, has_visual: bool, is_pending_reply: bool,
         is_cancel: bool, llm_online: bool, jev_res,
     ) -> dict:
+        hist_ctx = list(session.get("history") or [])
+        focus_ctx = {"room_id": session.get("room_id"), "device_id": session.get("device_id")}
+        is_ctx_followup = (
+            llm_online
+            and router_mode not in ("force_offline", "force_vlm")
+            and not is_pending_reply
+            and not is_cancel
+            and self._is_contextual_followup(text, session, vis_plan)
+        )
         if has_visual:
             if llm_online and router_mode not in ("force_offline", "force_vlm"):
                 h_res = self.harness.run(
@@ -1728,9 +1798,23 @@ class HomeHubButlerRouter:
                     camera_room=camera_room,
                     room_Normalizer=self.slot_engine._extract_rooms,
                     actor_id=actor_id,
+                    history=hist_ctx,
+                    focus_ctx=focus_ctx,
                 )
                 if h_res is not None:
                     return self._format_harness_reply(key, m, text, role, session, t0, h_res)
+        elif is_ctx_followup:
+            h_res = self.harness.run(
+                key, m, vis_plan, text, role,
+                camera_b64=camera_b64,
+                camera_room=camera_room,
+                room_Normalizer=self.slot_engine._extract_rooms,
+                actor_id=actor_id,
+                history=hist_ctx,
+                focus_ctx=focus_ctx,
+            )
+            if h_res is not None:
+                return self._format_harness_reply(key, m, text, role, session, t0, h_res)
         elif jev_res is not None and router_mode != "force_vlm":
             is_log_or_inspect = role != "guest" and bool(
                 re.search(
@@ -1738,13 +1822,15 @@ class HomeHubButlerRouter:
                     text,
                 )
             )
-            if jev_res.route_target == "llm_harness" and (llm_online or not is_log_or_inspect):
+            if jev_res.route_target == "llm_harness" and (llm_online or not is_log_or_inspect) and not self._is_focus_numeric_delta(text, session):
                 h_res = self.harness.run(
                     key, m, vis_plan, text, role,
                     camera_b64=camera_b64,
                     camera_room=camera_room,
                     room_Normalizer=self.slot_engine._extract_rooms,
                     actor_id=actor_id,
+                    history=hist_ctx,
+                    focus_ctx=focus_ctx,
                 )
                 if h_res is not None:
                     return self._format_harness_reply(key, m, text, role, session, t0, h_res)
@@ -1755,6 +1841,8 @@ class HomeHubButlerRouter:
                 camera_room=camera_room,
                 room_Normalizer=self.slot_engine._extract_rooms,
                 actor_id=actor_id,
+                history=hist_ctx,
+                focus_ctx=focus_ctx,
             )
             if h_res is not None:
                 return self._format_harness_reply(key, m, text, role, session, t0, h_res)
@@ -1881,6 +1969,8 @@ class HomeHubButlerRouter:
                 camera_room=camera_room,
                 room_Normalizer=self.slot_engine._extract_rooms,
                 actor_id=actor_id,
+                history=hist_ctx,
+                focus_ctx=focus_ctx,
             )
             if h_res is not None:
                 return self._format_harness_reply(key, m, text, role, session, t0, h_res)
@@ -1919,6 +2009,8 @@ class HomeHubButlerRouter:
                     camera_room=camera_room,
                     room_Normalizer=self.slot_engine._extract_rooms,
                     actor_id=actor_id,
+                    history=hist_ctx,
+                    focus_ctx=focus_ctx,
                 )
                 if h_res is not None:
                     return self._format_harness_reply(key, m, text, role, session, t0, h_res)
@@ -2009,9 +2101,12 @@ class HomeHubButlerRouter:
                 "explanation": explanation,
             }
 
+        eff_chat_aid = None if role == "guest" else (actor_id or m.get("active_member_id"))
+        actor_mb_chat = next((mb for mb in (m.get("members") or []) if mb.get("id") == eff_chat_aid), None) if eff_chat_aid else None
         applied = self.control.execute_action_batch(
             key, m, actions, role=role, source=tier_used,
-            reason="确定性槽位引擎" if tier_used in ("slot_engine", "fallback") else "端侧多模态中枢"
+            reason="确定性槽位引擎" if tier_used in ("slot_engine", "fallback") else "端侧多模态中枢",
+            actor=actor_mb_chat.get("name") if actor_mb_chat else None,
         )
         if parsed.get("focus_update"):
             session.update({k: v for k, v in parsed["focus_update"].items() if v})

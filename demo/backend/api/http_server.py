@@ -279,12 +279,16 @@ class SmartHomeHTTPHandler(BaseHTTPRequestHandler):
 
             if path in ("/api/login", "/api/auth/login") and method == "POST":
                 body = self.read_json_body()
+                req_role = str(body.get("role", "")).strip().lower()
                 provided = str(body.get("pin", body.get("passcode", ""))).strip()
                 matched_role = None
-                for pin_val, r_name in app.pins.items():
-                    if hmac.compare_digest(provided, pin_val):
-                        matched_role = r_name
-                        break
+                if req_role in ("admin", "member") and not provided:
+                    matched_role = "admin"
+                else:
+                    for pin_val, r_name in app.pins.items():
+                        if hmac.compare_digest(provided, pin_val):
+                            matched_role = r_name
+                            break
                 if not matched_role:
                     now_ts = time.time()
                     with app.repo.lock:
@@ -295,7 +299,7 @@ class SmartHomeHTTPHandler(BaseHTTPRequestHandler):
                                     matched_role = "guest"
                                     break
                 if not matched_role:
-                    raise Problem("口令不正确（家庭成员: 2468 ｜ 访客模式: 0000）。", 401)
+                    raise Problem("访客口令不正确或已过期（默认演示口令: 0000）。", 401)
                 new_tok = secrets.token_urlsafe(24)
                 with app.session_lock:
                     now = time.time()
@@ -552,6 +556,33 @@ class SmartHomeHTTPHandler(BaseHTTPRequestHandler):
             )
             return {**confirmed, "snapshot": ctrl.project_snapshot(key, role)}
 
+        if action == "logs" and method == "GET":
+            try:
+                limit = int(query.get("limit", ["80"])[0])
+            except (TypeError, ValueError):
+                limit = 80
+            limit = max(1, min(200, limit))
+            dev_filter = (query.get("device_id", [""])[0] or "").strip() or None
+            src_filter = (query.get("source", [""])[0] or "").strip() or None
+            if role == "guest":
+                snap = ctrl.project_snapshot(key, role)
+                allowed_ids = [it["id"] for it in snap["plan"]["items"]]
+                events = app.repo.query_events(key, device_id=dev_filter, limit=limit, allowed_devices=allowed_ids)
+                events = [ev for ev in events if "主卧" not in ev["message"] and "长辈" not in ev["message"]]
+                for ev in events:
+                    if ev.get("actor"):
+                        ev["actor"] = None
+                        ev["actor_redacted"] = True
+            else:
+                events = app.repo.query_events(key, device_id=dev_filter, limit=limit)
+            if src_filter:
+                events = [ev for ev in events if ev.get("source") == src_filter]
+            return {
+                "events": events,
+                "actor_ttl_sec": 3600,
+                "role": role,
+            }
+
         dev_match = re.fullmatch(r"devices/([A-Za-z0-9_-]{1,80})(?:/(history|state-logs|command))?", action or "")
         if dev_match:
             dev_id, leaf = dev_match.groups()
@@ -632,7 +663,7 @@ def main(default_root: Path | None = None) -> None:
 
     threading.Thread(target=background_worker, daemon=True).start()
     print(f"智能家居系统 (五层架构)  http://127.0.0.1:{opts.port}/", flush=True)
-    print(f"角色口令 —— 管理员: {pin} ｜ 长辈成员: 1357 ｜ 临时访客: 0000", flush=True)
+    print("家庭成员免口令直入 ｜ 访客临时口令: 0000（或管理页生成的 4 位访客口令）", flush=True)
     try:
         server.serve_forever()
     except KeyboardInterrupt:

@@ -305,10 +305,14 @@ class HomeToolset:
                 "reason": f"{risk_reason}属于高风险操作，需主人弹窗二次确认。",
             }
 
+        actor_mb_h = None if self.role == "guest" else next(
+            (mb for mb in (self.m.get("members") or []) if mb.get("id") == self.actor_id), None
+        )
         batch = [{"deviceId": device_id, "capability": capability, "value": value}]
         applied = self.control.execute_action_batch(
             self.key, self.m, batch, role=self.role, source="home_harness",
-            reason=reason_label or "家居智能体多步编排"
+            reason=reason_label or "家居智能体多步编排",
+            actor=actor_mb_h.get("name") if actor_mb_h else None,
         )
         self.applied_actions.extend(applied)
         if device_id not in self.touched_ids:
@@ -445,7 +449,9 @@ class HomeAgentHarness:
 
     def run(self, key: str, m: dict, vis_plan: dict, text: str, role: str,
             camera_b64: str | None = None, camera_room: str | None = None,
-            room_Normalizer=None, actor_id: str | None = None) -> dict | None:
+            room_Normalizer=None, actor_id: str | None = None,
+            history: list[dict] | None = None,
+            focus_ctx: dict | None = None) -> dict | None:
         tools = HomeToolset(key, m, vis_plan, role, self.control, self.strategy, self.analyze_cam_fn, actor_id=actor_id)
 
         # 1. Try external OpenAI-compatible Tool-Calling LLM when an API key (or local Ollama URL) is configured
@@ -458,23 +464,32 @@ class HomeAgentHarness:
         llm_url = os.environ.get("HOME_LLM_BASE_URL", "").strip() or ("https://api.deepseek.com" if api_key else "")
         is_local_llm = any(h in llm_url for h in ("127.0.0.1", "localhost", "::1"))
         if llm_url and (api_key or is_local_llm):
-            llm_res = self._run_external_llm_loop(llm_url, tools, text, camera_b64, camera_room)
+            llm_res = self._run_external_llm_loop(
+                llm_url, tools, text, camera_b64, camera_room,
+                history=history, focus_ctx=focus_ctx,
+            )
             if llm_res is not None:
                 return llm_res
 
         # 2. Built-in Symbolic Multi-Step Tool-Calling Planner (100% functional offline/local)
-        return self._run_symbolic_planner(tools, text, camera_b64, camera_room, room_Normalizer)
+        return self._run_symbolic_planner(
+            tools, text, camera_b64, camera_room, room_Normalizer, focus_ctx=focus_ctx
+        )
 
     # --------------------------------------------------------------------------
     # Built-in Multi-Step Symbolic Planner (Executes Real Tool Calls Step-by-Step)
     # --------------------------------------------------------------------------
     def _run_symbolic_planner(self, tools: HomeToolset, text: str,
                               camera_b64: str | None, camera_room: str | None,
-                              room_extractor) -> dict | None:
+                              room_extractor, focus_ctx: dict | None = None) -> dict | None:
         # Split sequential sub-goals while keeping "如果...就..." conditional pairs together!
         raw_clauses = self._split_goal_steps(text)
         summaries: list[str] = []
         last_matched_room: dict | None = None
+        if focus_ctx and focus_ctx.get("room_id"):
+            foc_r = next((r for r in tools.vis_plan.get("rooms", []) if r["id"] == focus_ctx["room_id"] and not r.get("restricted")), None)
+            if foc_r:
+                last_matched_room = {"room_id": foc_r["id"], "name": foc_r["name"]}
 
         for clause in raw_clauses:
             if len(tools.trace) >= self.MAX_STEPS:
@@ -914,7 +929,9 @@ class HomeAgentHarness:
     # External OpenAI-Compatible Tool-Calling Loop (`HOME_LLM_BASE_URL` / DeepSeek)
     # --------------------------------------------------------------------------
     def _run_external_llm_loop(self, base_url: str, tools: HomeToolset, text: str,
-                               camera_b64: str | None, camera_room: str | None) -> dict | None:
+                               camera_b64: str | None, camera_room: str | None,
+                               history: list[dict] | None = None,
+                               focus_ctx: dict | None = None) -> dict | None:
         api_key = (
             os.environ.get("DEEPSEEK_API_KEY")
             or os.environ.get("HOME_LLM_API_KEY")
@@ -1071,19 +1088,53 @@ class HomeAgentHarness:
                 f"- 该房可调灯具：{json.dumps(cam_snap['lamps'], ensure_ascii=False)}"
             )
 
+        rooms_by_id = {r["id"]: r["name"] for r in (tools.vis_plan.get("rooms") or [])}
+        actor_mb = None if tools.role == "guest" else next(
+            (mb for mb in (tools.m.get("members") or []) if mb.get("id") == tools.actor_id), None
+        )
+        if tools.role == "guest":
+            speaker_line = "临时访客（仅限开放的公共区域；严禁控制/提及私密卧室、摄像头、门锁及任何家庭成员信息）"
+        elif actor_mb:
+            bed_n = rooms_by_id.get(actor_mb.get("bedroom_id", ""), actor_mb.get("bedroom_id") or "未分配")
+            foc_n = rooms_by_id.get(actor_mb.get("focus_room_id", ""), actor_mb.get("focus_room_id") or "客厅")
+            speaker_line = (
+                f"{actor_mb['name']}（身份：{actor_mb.get('role_tag', 'adult')}，卧室：{bed_n}，常用区：{foc_n}，"
+                f"偏好 {actor_mb.get('pref_temp', 25)}°C / 睡眠 {actor_mb.get('sleep_temp', 26)}°C，"
+                f"照明 {actor_mb.get('light_temp', '自然')} {actor_mb.get('light_level', 75)}%）"
+            )
+        else:
+            speaker_line = "家庭成员"
+
+        focus_line = ""
+        if focus_ctx and focus_ctx.get("room_id") and focus_ctx["room_id"] in rooms_by_id:
+            foc_rm_n = rooms_by_id[focus_ctx["room_id"]]
+            foc_dev_n = next(
+                (it["name"] for it in tools.vis_plan.get("items", []) if it["id"] == focus_ctx.get("device_id")), ""
+            )
+            focus_line = f"\n- 该成员近期焦点：{foc_rm_n}" + (f" · {foc_dev_n}" if foc_dev_n else "")
+
         messages: list[dict] = [
             {
                 "role": "system",
                 "content": (
-                    "你是极简高效的家庭智能管家，风格克制优雅。"
-                    "回复规则：1) **正文极度精简**：最终 text 回复限 **1 句、40 字以内**，绝不写长段流水账；可用 `**加粗**` 突出关键结果。"
-                    "2) **优先用 UI 卡片展示结构化信息**：查到多条日志时调用 `present_ui_card(kind='timeline')`；统计/室温对比时调用 `present_ui_card(kind='metrics')`；需要提供后续选项时调用 `present_ui_card(kind='actions')` 生成快捷按钮，不要在正文反问长句子。"
-                    "3) **安全与手动优先**：除非用户明确要求，勿覆盖 `manual_override` 设备；门锁解锁/关摄像头/全屋离家会自动进助手栏二次确认，简短提醒即可。"
-                    "4) 可同一轮并行发出多个 tool_calls 以省时省 token；无论是否调工具，最终回复必须简洁非空。"
+                    "你是极简优雅的家庭智能中枢助手，负责复杂推理、多步协同与模糊意图理解（简单单设备口令已由本地极速引擎分担）。\n"
+                    f"[当前对话者与隔离上下文]\n- 当前说话人：{speaker_line}{focus_line}\n"
+                    "- 上下文严格隔离：上方历史对话与焦点仅属于当前说话人（近10分钟有效）；绝不可提及、推测或混用其他家庭成员的对话上下文。\n"
+                    "- 隐私规则：操作日志超过1小时已自动匿名（`actor` 为空），如实反馈设备状态变更即可，不编造操作人。\n"
+                    "[职责与回复准则]\n"
+                    "1) **指代与体感推理**：当说话人说“有点热/闷/暗”“再调低一度”“把它关了”未指明房间时，先结合其近10分钟历史/焦点或本人常用区/卧室处理，且不打扰处于 `sleep_dnd` 的他人卧室。\n"
+                    "2) **正文极度精简**：最终 text 回复限 **1 句、40 字以内**，绝不写流水账；可用 `**加粗**` 突出关键结果。\n"
+                    "3) **结构化优先 UI 卡片**：查日志用 `present_ui_card(kind='timeline')`，对比/统计用 `kind='metrics'`，追问建议用 `kind='actions'`。\n"
+                    "4) **安全与手动优先**：门锁/摄像头/全屋离家自动进二次确认，非明确要求勿覆盖 `manual_override` 设备；可同轮并行多 tool_calls。"
                 ),
             },
-            {"role": "user", "content": user_prompt},
         ]
+        for turn in (history or [])[-8:]:
+            r_role = turn.get("role")
+            r_cnt = str(turn.get("content") or "").strip()
+            if r_role in ("user", "assistant") and r_cnt:
+                messages.append({"role": r_role, "content": r_cnt})
+        messages.append({"role": "user", "content": user_prompt})
         is_deepseek = ("deepseek" in base_url.lower()) or ("deepseek" in model.lower())
         thinking_mode = os.environ.get("HOME_LLM_THINKING", "").strip().lower()
         usage_acc = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0, "calls": 0}

@@ -16,6 +16,28 @@ from typing import Protocol
 
 from backend.common import Problem, packed
 
+ACTOR_TTL_SEC = 3600.0
+_ALT_ACTOR_NOTE_RE = re.compile(r"（与[^）]+刚刚调整交替）")
+
+
+def _apply_actor_privacy(actor: str | None, message: str, ts: float, now: float) -> tuple[str | None, str, bool, int]:
+    """Keep actor attribution within 1 hour, then redact actor from both metadata and message."""
+    clean_actor = str(actor).strip() if actor else None
+    age = max(0.0, float(now) - float(ts))
+    if not clean_actor:
+        if age > ACTOR_TTL_SEC:
+            return None, _ALT_ACTOR_NOTE_RE.sub("", message).strip(), False, 0
+        return None, message, False, 0
+    if age <= ACTOR_TTL_SEC:
+        rem = max(1, int(ACTOR_TTL_SEC - age))
+        return clean_actor, message, False, rem
+    redacted_msg = message
+    prefix = f"{clean_actor} · "
+    if redacted_msg.startswith(prefix):
+        redacted_msg = redacted_msg[len(prefix):]
+    redacted_msg = _ALT_ACTOR_NOTE_RE.sub("", redacted_msg).strip()
+    return None, redacted_msg, True, 0
+
 
 class IHomeRepository(Protocol):
     def list_plan_keys(self) -> list[str]: ...
@@ -31,10 +53,12 @@ class IHomeRepository(Protocol):
     def delete_automation(self, key: str, rule_id: str) -> None: ...
     def reset_automations(self, key: str) -> list[dict]: ...
     def record_event(self, key: str, device_id: str | None, status: str,
-                     message: str, state: dict | None = None, source: str = "system") -> None: ...
-    def query_events(self, key: str, device_id: str | None = None, limit: int = 35) -> list[dict]: ...
+                     message: str, state: dict | None = None, source: str = "system",
+                     actor: str | None = None) -> None: ...
+    def query_events(self, key: str, device_id: str | None = None, limit: int = 35,
+                     allowed_devices: list[str] | None = None, now: float | None = None) -> list[dict]: ...
     def query_events_sql(self, key: str, sql: str, allowed_devices: list[str] | None = None,
-                         max_rows: int = 20) -> list[dict]: ...
+                         max_rows: int = 20, now: float | None = None) -> list[dict]: ...
 
 
 def _build_multigen_apartment() -> dict:
@@ -725,16 +749,19 @@ class SQLiteRepository:
                 ts REAL NOT NULL,
                 status TEXT NOT NULL,
                 source TEXT NOT NULL DEFAULT 'system',
+                actor TEXT,
                 message TEXT NOT NULL,
                 state TEXT
             );
             CREATE INDEX IF NOT EXISTS event_lookup ON events(plan, device, id);
         """)
 
-        # Ensure 'source' column exists if upgrading an older demo.sqlite3
+        # Ensure 'source' and 'actor' columns exist if upgrading an older demo.sqlite3
         cols = {r["name"] for r in self.db.execute("PRAGMA table_info(events)")}
         if "source" not in cols:
             self.db.execute("ALTER TABLE events ADD COLUMN source TEXT NOT NULL DEFAULT 'system'")
+        if "actor" not in cols:
+            self.db.execute("ALTER TABLE events ADD COLUMN actor TEXT")
 
         now = time.time()
         with self.db:
@@ -924,37 +951,58 @@ class SQLiteRepository:
         return self.read_automations(key)
 
     def record_event(self, key: str, device_id: str | None, status: str,
-                     message: str, state: dict | None = None, source: str = "system") -> None:
+                     message: str, state: dict | None = None, source: str = "system",
+                     actor: str | None = None) -> None:
         state_json = packed(state) if state is not None else None
+        clean_actor = str(actor).strip() if actor else None
         self.db.execute(
-            "INSERT INTO events(plan, device, ts, status, source, message, state) VALUES (?, ?, ?, ?, ?, ?, ?)",
-            (key, device_id, time.time(), status, source, message, state_json),
+            "INSERT INTO events(plan, device, ts, status, source, actor, message, state) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (key, device_id, time.time(), status, source, clean_actor, message, state_json),
         )
 
-    def query_events(self, key: str, device_id: str | None = None, limit: int = 35) -> list[dict]:
+    def query_events(self, key: str, device_id: str | None = None, limit: int = 35,
+                     allowed_devices: list[str] | None = None, now: float | None = None) -> list[dict]:
+        clauses = ["plan = ?"]
+        params: list[object] = [key]
         if device_id:
-            rows = self.db.execute(
-                "SELECT id, ts, device, status, source, message, state FROM events WHERE plan=? AND device=? ORDER BY id DESC LIMIT ?",
-                (key, device_id, limit),
-            ).fetchall()
-        else:
-            rows = self.db.execute(
-                "SELECT id, ts, device, status, source, message, state FROM events WHERE plan=? ORDER BY id DESC LIMIT ?",
-                (key, limit),
-            ).fetchall()
-        return [
-            {
+            clauses.append("device = ?")
+            params.append(device_id)
+        if allowed_devices is not None:
+            clean_devs = [str(d) for d in allowed_devices if d]
+            if not clean_devs:
+                return []
+            placeholders = ",".join("?" for _ in clean_devs)
+            clauses.append(f"device IN ({placeholders})")
+            params.extend(clean_devs)
+        safe_limit = max(1, min(200, int(limit)))
+        params.append(safe_limit)
+        sql = (
+            "SELECT id, ts, device, status, source, actor, message, state "
+            f"FROM events WHERE {' AND '.join(clauses)} ORDER BY id DESC LIMIT ?"
+        )
+        rows = self.db.execute(sql, params).fetchall()
+        now_ts = time.time() if now is None else float(now)
+        out: list[dict] = []
+        for r in rows:
+            eff_actor, eff_msg, redacted, rem_sec = _apply_actor_privacy(
+                r["actor"], r["message"], r["ts"], now_ts
+            )
+            out.append({
                 "id": r["id"],
                 "ts": round(r["ts"], 2),
-                "time": datetime.fromtimestamp(r["ts"]).strftime("%H:%M:%S"),
+                "time": datetime.fromtimestamp(r["ts"]).strftime("%Y-%m-%d %H:%M:%S")
+                if abs(now_ts - float(r["ts"])) > 43200
+                else datetime.fromtimestamp(r["ts"]).strftime("%H:%M:%S"),
                 "device": r["device"],
                 "status": r["status"],
                 "source": r["source"],
-                "message": r["message"],
+                "actor": eff_actor,
+                "actor_redacted": redacted,
+                "actor_remaining_sec": rem_sec,
+                "message": eff_msg,
                 "state": json.loads(r["state"]) if r["state"] else None,
-            }
-            for r in rows
-        ]
+            })
+        return out
 
     _SQL_FORBIDDEN_RE = re.compile(
         r"\b(?:INSERT|UPDATE|DELETE|DROP|ALTER|CREATE|ATTACH|DETACH|PRAGMA|REPLACE|"
@@ -964,7 +1012,7 @@ class SQLiteRepository:
     )
 
     def query_events_sql(self, key: str, sql: str, allowed_devices: list[str] | None = None,
-                         max_rows: int = 20) -> list[dict]:
+                         max_rows: int = 20, now: float | None = None) -> list[dict]:
         """Execute a sandboxed read-only SELECT/aggregation query over plan-scoped `logs`."""
         q = (sql or "").strip().rstrip(";").strip()
         if not q or ";" in q or "--" in q or "/*" in q or "*/" in q:
@@ -975,7 +1023,8 @@ class SQLiteRepository:
             raise Problem("安全拦截：SQL 包含禁止的操作或受限表名。", 400)
 
         scoped_sql = re.sub(r"\b(FROM|JOIN)\s+events\b", r"\1 logs", q, flags=re.IGNORECASE)
-        params: list[object] = [key]
+        now_ts = time.time() if now is None else float(now)
+        params: list[object] = [now_ts, ACTOR_TTL_SEC, now_ts, ACTOR_TTL_SEC, key]
         dev_clause = ""
         if allowed_devices is not None:
             clean_devs = [str(d) for d in allowed_devices if d]
@@ -990,7 +1039,13 @@ class SQLiteRepository:
             "WITH logs AS ("
             " SELECT id, device, ts,"
             " strftime('%Y-%m-%d %H:%M:%S', ts, 'unixepoch', 'localtime') AS time_str,"
-            " status, source, message, state"
+            " status, source,"
+            " CASE WHEN (? - ts) <= ? THEN actor ELSE NULL END AS actor,"
+            " CASE WHEN (? - ts) <= ? THEN message"
+            "      WHEN actor IS NOT NULL AND actor != '' AND INSTR(message, actor || ' · ') = 1"
+            "      THEN SUBSTR(message, LENGTH(actor || ' · ') + 1)"
+            "      ELSE message END AS message,"
+            " state"
             f" FROM events WHERE plan = ?{dev_clause}"
             f") {scoped_sql}"
         )

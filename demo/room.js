@@ -1478,6 +1478,11 @@
       return residentActors.values().next().value || null;
     }
 
+    function activeResidentRoom() {
+      const r = getActiveResident();
+      return r?.actor?.avatar?.visible ? (r.roomId || null) : null;
+    }
+
     function clearWasdWalk() {
       if (wasdFrame) { cancelAnimationFrame(wasdFrame); wasdFrame = 0; }
       wasdLast = null;
@@ -1987,7 +1992,7 @@
       if (!bar || !snapshot || !localPlan) return;
       const graceRooms = snapshot.grace_rooms || {};
       const activeItem = localPlan.items.find(x => x.id === activeDeviceId);
-      const focusRid = selectedRoom || (activeItem && roomOfPlanItem(activeItem)?.id) || walkedRoom;
+      const focusRid = selectedRoom || (activeItem && roomOfPlanItem(activeItem)?.id) || activeResidentRoom();
 
       // Priority 0: Family Member Review & Grant for Pending Guest Requests
       const pendingGuestReq = (snapshot.role !== 'guest')
@@ -3137,7 +3142,7 @@
       if (!b) return;
       try {
         const res = await api.scene(currentKey, b.dataset.scene, {
-          active_room: selectedRoom || walkedRoom || null,
+          active_room: selectedRoom || activeResidentRoom() || null,
           actor_id: snapshot?.role !== 'guest' ? (snapshot?.active_member_id || null) : null
         });
         if (res.needs_room && res.options?.length) {
@@ -3480,7 +3485,7 @@
       let camItem = (itemOrRoomId && typeof itemOrRoomId === 'object') ? itemOrRoomId : null;
       let rid = camItem
         ? (roomOfPlanItem(camItem)?.id || 'living')
-        : (itemOrRoomId || selectedRoom || walkedRoom || 'living');
+        : (itemOrRoomId || selectedRoom || activeResidentRoom() || 'living');
       if (!validRooms.some(r => r.id === rid)) rid = validRooms[0]?.id || 'living';
       if (!camItem) {
         camItem = localPlan.items.find(it => it.type === 'camera' && roomOfPlanItem(it)?.id === rid && it.power && it.mode !== '隐私遮蔽')
@@ -3989,7 +3994,7 @@
         if (curCam && !mentionedRoom) {
           snapCam = captureCameraDeviceFeed(curCam);
         } else {
-          snapCam = captureCameraDeviceFeed(mentionedRoom || selectedRoom || walkedRoom || 'living');
+          snapCam = captureCameraDeviceFeed(mentionedRoom || selectedRoom || activeResidentRoom() || 'living');
         }
       }
       camAttachment = null;
@@ -4002,7 +4007,7 @@
           text: text || '看看这个房间光线怎么样',
           camera_frame: snapCam?.dataUrl || null,
           camera_room: snapCam?.room || selectedRoom || null,
-          active_room: selectedRoom || walkedRoom || null,
+          active_room: selectedRoom || activeResidentRoom() || null,
           active_member_id: snapshot?.active_member_id || null,
           router_mode: 'auto'
         });
@@ -4020,7 +4025,7 @@
         if (!file) return;
         const reader = new FileReader();
         reader.onload = () => {
-          const rid = selectedRoom || walkedRoom || 'living';
+          const rid = selectedRoom || activeResidentRoom() || 'living';
           camAttachment = { dataUrl: String(reader.result), room: rid, label: '实景照片', isUpload: true };
           const imgEl = el('camDevFeedImg');
           if (imgEl) imgEl.src = camAttachment.dataUrl;

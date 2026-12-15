@@ -133,12 +133,17 @@ window.createRoomWalker=(T,source,home)=>{
     soft.push(points.at(-1));
     return soft.map(([x,z])=>new T.Vector3(x,0,z));
   }
-  const avatar=new T.Group();avatar.name='resident';avatar.visible=false;home.add(avatar);
-  const color=c=>new T.MeshStandardMaterial({color:c,roughness:.86});
-  const coat=color('#244f63'), skin=color('#c48b64'), trousers=color('#39424b'), shoes=color('#20252b'),hair=color('#443228');
-  const sphere=new T.SphereGeometry(1,12,8);
-  const mesh=(parent,x,y,z,a,b,c,material)=>{
-    const node=new T.Mesh(sphere,material);
+  const sharedSphere=new T.SphereGeometry(1,12,8);
+  const sharedShadowGeo=new T.CircleGeometry(.23,24);
+  const sharedRingGeo=new T.RingGeometry(.20,.245,28);
+  const sharedHitGeo=new T.CylinderGeometry(.24,.24,1.65,10);
+  const stdMat=c=>new T.MeshStandardMaterial({color:c,roughness:.86});
+  const skinMat=stdMat('#c48b64'), trousersMat=stdMat('#39424b'), shoesMat=stdMat('#20252b'), hairMat=stdMat('#443228');
+  const shadowMat=new T.MeshBasicMaterial({color:'#344943',transparent:true,opacity:.22,depthWrite:false});
+  const hitMat=new T.MeshBasicMaterial({visible:false});
+
+  const makePart=(parent,x,y,z,a,b,c,material)=>{
+    const node=new T.Mesh(sharedSphere,material);
     node.position.set(x,y,z);
     node.scale.set(a,b,c);
     node.matrixAutoUpdate=false;
@@ -146,29 +151,164 @@ window.createRoomWalker=(T,source,home)=>{
     parent.add(node);
     return node;
   };
-  const body=new T.Group();avatar.add(body);
-  mesh(body,0,1.12,0,.143,.255,.105,coat);
-  mesh(body,0,1.369,0,.048,.073,.052,skin);
-  mesh(body,0,1.485,.01,.092,.122,.091,skin);
-  mesh(body,0,1.553,-.013,.095,.076,.091,hair);
-  const limb=(x,y,length,r,material,foot,arm)=>{
-    const g=new T.Group();g.position.set(x,y,0);body.add(g);
-    mesh(g,0,-length*.48,0,r,length*.53,r,material);
-    mesh(g,0,-length,arm?0:.038,arm?.032:.05,arm?.056:.045,arm?.035:.09,foot);
+  const makeLimb=(parent,x,y,length,r,material,foot,arm)=>{
+    const g=new T.Group();g.position.set(x,y,0);parent.add(g);
+    makePart(g,0,-length*.48,0,r,length*.53,r,material);
+    makePart(g,0,-length,arm?0:.038,arm?.032:.05,arm?.056:.045,arm?.035:.09,foot);
     return g;
   };
-  const legs=[limb(-.067,.83,.76,.056,trousers,shoes,false),limb(.067,.83,.76,.056,trousers,shoes,false)];
-  const arms=[limb(-.163,1.26,.48,.037,coat,skin,true),limb(.163,1.26,.48,.037,coat,skin,true)];
-  const shadow=new T.Mesh(new T.CircleGeometry(.23,24),new T.MeshBasicMaterial({color:'#344943',transparent:true,opacity:.22,depthWrite:false}));
-  shadow.rotation.x=-Math.PI/2;shadow.position.y=.021;avatar.add(shadow);
-  const ring=new T.Mesh(new T.RingGeometry(.20,.23,24),new T.MeshBasicMaterial({color:'#f1f4e8',transparent:true,opacity:.74,depthWrite:false}));
-  ring.rotation.x=-Math.PI/2;ring.position.y=.023;avatar.add(ring);
+  const drawBadgeTexture=(name,accentHex)=>{
+    const cvs=document.createElement('canvas');
+    cvs.width=256;cvs.height=72;
+    const ctx=cvs.getContext('2d');
+    if(ctx){
+      ctx.clearRect(0,0,256,72);
+      ctx.fillStyle='rgba(16, 26, 38, 0.80)';
+      ctx.beginPath();
+      if(ctx.roundRect)ctx.roundRect(18,12,220,48,24);
+      else ctx.rect(18,12,220,48);
+      ctx.fill();
+      ctx.strokeStyle='rgba(255, 255, 255, 0.28)';
+      ctx.lineWidth=2;
+      ctx.stroke();
+      ctx.fillStyle=accentHex||'#38bdf8';
+      ctx.beginPath();
+      ctx.arc(46,36,8,0,Math.PI*2);
+      ctx.fill();
+      ctx.fillStyle='#ffffff';
+      ctx.font='600 26px -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", sans-serif';
+      ctx.textBaseline='middle';
+      ctx.textAlign='left';
+      ctx.fillText(String(name||'?').slice(0,5),64,37);
+    }
+    const tex=new T.CanvasTexture(cvs);
+    tex.colorSpace=T.SRGBColorSpace;
+    return tex;
+  };
+
+  function createResident({id,name,colorHex='#2d6bc4'}={}){
+    const avatar=new T.Group();
+    avatar.name=`resident-${id||name||'member'}`;
+    home.add(avatar);
+
+    const coatMat=stdMat(colorHex);
+    const body=new T.Group();avatar.add(body);
+    makePart(body,0,1.12,0,.143,.255,.105,coatMat);
+    makePart(body,0,1.369,0,.048,.073,.052,skinMat);
+    makePart(body,0,1.485,.01,.092,.122,.091,skinMat);
+    makePart(body,0,1.553,-.013,.095,.076,.091,hairMat);
+    const legs=[
+      makeLimb(body,-.067,.83,.76,.056,trousersMat,shoesMat,false),
+      makeLimb(body,.067,.83,.76,.056,trousersMat,shoesMat,false)
+    ];
+    const arms=[
+      makeLimb(body,-.163,1.26,.48,.037,coatMat,skinMat,true),
+      makeLimb(body,.163,1.26,.48,.037,coatMat,skinMat,true)
+    ];
+
+    const shadow=new T.Mesh(sharedShadowGeo,shadowMat);
+    shadow.rotation.x=-Math.PI/2;shadow.position.y=.021;avatar.add(shadow);
+
+    const ringMat=new T.MeshBasicMaterial({color:colorHex,transparent:true,opacity:.32,depthWrite:false});
+    const ring=new T.Mesh(sharedRingGeo,ringMat);
+    ring.rotation.x=-Math.PI/2;ring.position.y=.023;avatar.add(ring);
+
+    const hitMesh=new T.Mesh(sharedHitGeo,hitMat);
+    hitMesh.position.y=.84;
+    hitMesh.userData={memberId:id};
+    avatar.add(hitMesh);
+
+    let badgeTex=drawBadgeTexture(name,colorHex);
+    const badgeMat=new T.SpriteMaterial({map:badgeTex,transparent:true,depthTest:false,depthWrite:false});
+    const badge=new T.Sprite(badgeMat);
+    badge.position.set(0,1.86,0);
+    badge.scale.set(.68,.19,1);
+    badge.renderOrder=12;
+    avatar.add(badge);
+
+    let curName=name, curColor=colorHex, curActive=false;
+    return {
+      avatar,
+      hitMesh,
+      setActive(on){
+        curActive=Boolean(on);
+        ringMat.color.set(curActive?'#ffffff':curColor);
+        ringMat.opacity=curActive?.94:.28;
+        ring.scale.setScalar(curActive?1.16:1);
+        badgeMat.opacity=curActive?1:.82;
+      },
+      setIdentity(nextName,nextColor){
+        if(nextColor&&nextColor!==curColor){
+          curColor=nextColor;
+          coatMat.color.set(nextColor);
+          if(!curActive)ringMat.color.set(nextColor);
+        }
+        if(nextName!==curName||(nextColor&&nextColor!==curColor)){
+          curName=nextName;
+          const old=badgeTex;
+          badgeTex=drawBadgeTexture(nextName,curColor);
+          badgeMat.map=badgeTex;
+          badgeMat.needsUpdate=true;
+          old.dispose();
+        }
+      },
+      stride(distance,amount){
+        const stride=Math.sin(distance*10.4)*amount;
+        body.position.y=Math.abs(stride)*.024;
+        body.rotation.z=stride*-.032;
+        legs.forEach((g,i)=>{g.rotation.x=stride*(i?-.49:.49);});
+        arms.forEach((g,i)=>{g.rotation.x=stride*(i?.41:-.41);});
+        ring.scale.setScalar((curActive?1.16:1)+Math.abs(stride)*.08);
+      },
+      dispose(){
+        home.remove(avatar);
+        coatMat.dispose();
+        ringMat.dispose();
+        badgeMat.dispose();
+        badgeTex.dispose();
+      }
+    };
+  }
+
   const room=(p,old)=>{
     const match=source.rooms.find(r=>r.id===old);
     if(match&&inside(p.x,p.z,match.outline))return old;
     return source.rooms[roomAt[index(p.x,p.z)]-1]?.id||old;
   };
-  return {avatar,spawn:new T.Vector3(pos(spawn)[0],0,pos(spawn)[1]),room,
+  const isWalkable=(x,z)=>{
+    const i=index(x,z);
+    return i>=0&&Boolean(reachable[i]);
+  };
+  const canStep=(x0,z0,x1,z1)=>isWalkable(x1,z1)&&isWalkable((x0+x1)*.5,(z0+z1)*.5);
+  function moveWithSlide(posVec,dx,dz){
+    const x0=posVec.x, z0=posVec.z;
+    if(canStep(x0,z0,x0+dx,z0+dz)){posVec.x=x0+dx;posVec.z=z0+dz;return true;}
+    if(Math.abs(dx)>1e-5&&canStep(x0,z0,x0+dx,z0)){posVec.x=x0+dx;return true;}
+    if(Math.abs(dz)>1e-5&&canStep(x0,z0,x0,z0+dz)){posVec.z=z0+dz;return true;}
+    return false;
+  }
+  const spawnVec=new T.Vector3(pos(spawn)[0],0,pos(spawn)[1]);
+  function roomSpot(roomId,slotIndex=0){
+    const r=source.rooms.find(x=>x.id===roomId);
+    if(!r)return spawnVec.clone();
+    const angle=slotIndex*2.39996;
+    const radius=slotIndex===0?0:(slotIndex<4?.42:.74);
+    const tx=r.center[0]+Math.cos(angle)*radius;
+    const tz=r.center[1]+Math.sin(angle)*radius;
+    const ridIdx=source.rooms.indexOf(r)+1;
+    const cellIdx=nearest(tx,tz,i=>reachable[i]&&roomAt[i]===ridIdx);
+    const fallbackIdx=cellIdx>=0?cellIdx:nearest(...r.center,i=>reachable[i]);
+    if(fallbackIdx<0)return spawnVec.clone();
+    const [fx,fz]=pos(fallbackIdx);
+    return new T.Vector3(fx,0,fz);
+  }
+  return {
+    spawn:spawnVec,
+    room,
+    isWalkable,
+    moveWithSlide,
+    roomSpot,
+    createResident,
     roomPath(start,id){
       const r=source.rooms.find(r=>r.id===id);
       if(!r)return null;
@@ -179,14 +319,6 @@ window.createRoomWalker=(T,source,home)=>{
       const goal=nearest(hit.x,hit.z,i=>reachable[i]);
       if(goal<0||Math.hypot(hit.x-pos(goal)[0],hit.z-pos(goal)[1])>.58)return null;
       return path([start.x,start.z],goal);
-    },
-    stride(distance,amount){
-      const stride=Math.sin(distance*10.4)*amount;
-      body.position.y=Math.abs(stride)*.024;
-      body.rotation.z=stride*-.032;
-      legs.forEach((g,i)=>{g.rotation.x=stride*(i?-.49:.49);});
-      arms.forEach((g,i)=>{g.rotation.x=stride*(i?.41:-.41);});
-      ring.scale.setScalar(1+Math.abs(stride)*.08);
     }
   };
 };

@@ -417,7 +417,10 @@
     let yaw3 = YAW, tilt3 = ANGLE, zoom = 1;
     let focusPoint = null, closeupBulbId = null;
     let installingBulb = false;
-    let walker = null, walkMode = false, walkMotion = null, walkedRoom = null;
+    let walker = null, walkFollowActive = false;
+    const residentActors = new Map();
+    const keysDown = new Set();
+    let wasdFrame = 0, wasdLast = null, wasdBlend = 0;
 
     let showScanObjects = true;
     let colorScanByCategory = true;
@@ -462,6 +465,21 @@
     function desired() {
       if (focusPoint) {
         return { x: focusPoint.x, y: focusPoint.y, z: focusPoint.z, polar: 1.31, yaw: yaw3, scale: logHeight(0.35, 0.34), detail: 1 };
+      }
+      if (walkFollowActive && isScanMode()) {
+        const activeRes = getActiveResident();
+        if (activeRes?.actor?.avatar?.visible) {
+          const p = activeRes.actor.avatar.position;
+          return {
+            x: p.x,
+            y: plan2D ? 0 : 0.72,
+            z: p.z,
+            polar: plan2D ? 0 : Math.max(0.72, Math.min(1.02, tilt3)),
+            yaw: plan2D ? 0 : yaw3,
+            scale: logHeight(4.6, 4.6),
+            detail: 0
+          };
+        }
       }
       const box = activeLayoutBounds();
       const center = box.getCenter(new T.Vector3());
@@ -723,7 +741,7 @@
     function startDevicePlacement(spec) {
       cancelInstall();
       unfocusBulb();
-      if (walkMode) toggleWalk();
+      walkFollowActive = false;
       placingDevice = spec;
       canvas.classList.add('is-installing');
       el('bulbNotice').textContent = `点击房间地面摆放「${spec.name}」（按 Esc 取消）`;
@@ -1437,76 +1455,191 @@
     // ==========================================================================
     // Avatar Walking (`walk.js`)
     // ==========================================================================
-    function updatePersonUI(statusText) {
-      const b = el('walkToggle');
-      b.hidden = !isScanMode();
-      b.setAttribute('aria-pressed', String(walkMode));
-      b.textContent = walkMode ? '退出行走' : walker?.avatar.visible ? '继续行走' : '进入户型';
-      const line = el('walkStatus');
-      line.hidden = !isScanMode() || !walker?.avatar.visible;
-      line.textContent = statusText || `位置：${SHORT_ROOM[walkedRoom] || walkedRoom || '门口'}`;
-    }
+    const MEMBER_COAT_HEX = {
+      blue: '#2d6bc4',
+      rose: '#c74a7a',
+      amber: '#c97b2b',
+      mint: '#248a6b',
+      indigo: '#5558c8',
+      violet: '#7f4ec4'
+    };
 
-    function stopWalking() {
-      if (walkMotion) { cancelAnimationFrame(walkMotion); walkMotion = null; }
-      walker?.stride(0, 0);
-    }
-
-    function syncAvatarRoom() {
-      if (!walker) return;
-      const next = walker.room(walker.avatar.position, walkedRoom);
-      if (next && next !== walkedRoom) {
-        walkedRoom = next;
-        updatePersonUI();
-        api.environment(currentKey, { room: walkedRoom, occupied: true, exclusive_walk: true })
-          .then(s => applySnapshot(s, false)).catch(() => {});
-      }
-    }
-
-    function beginWalk(path) {
-      if (!path || path.length < 2) { updatePersonUI('此处无法通行'); return; }
-      if (walkMotion) cancelAnimationFrame(walkMotion);
-      const person = walker.avatar;
-      const segments = path.slice(1).map((p, i) => p.distanceTo(path[i]));
-      const length = segments.reduce((a, b) => a + b, 0);
-      if (length < 0.045) { stopWalking(); updatePersonUI(); repaint(); return; }
-      if (selectedRoom) { selectedRoom = null; zoom = 1; passage.visible = false; syncUI(); move({ speed: 9 }); }
-
-      const pace = 2.2, ramp = 0.24, duration = length / pace + ramp;
-      let prevT = null, elapsed = 0, leg = 0, done = 0;
-      const frame = now => {
-        const dt = prevT === null ? 1 / 60 : Math.min(0.065, (now - prevT) / 1000);
-        elapsed += dt; prevT = now;
-        const t = Math.min(elapsed, duration), rT = Math.min(ramp, duration / 2), spd = length / (duration - rT);
-        const distance = t < rT ? (spd * t * t) / (2 * rT)
-          : t > duration - rT ? length - (spd * (duration - t) ** 2) / (2 * rT)
-            : spd * (t - rT / 2);
-        while (leg < segments.length - 1 && distance >= done + segments[leg]) done += segments[leg++];
-        const a = path[leg], b = path[leg + 1], n = segments[leg];
-        person.position.lerpVectors(a, b, Math.max(0, Math.min(1, n ? (distance - done) / n : 1)));
-        const heading = Math.atan2(b.x - a.x, b.z - a.z);
-        person.rotation.y += wrap(heading - person.rotation.y) * (1 - Math.exp(-dt * 16));
-        walker.stride(distance, Math.min(1, t / rT, (duration - t) / rT));
-        syncAvatarRoom();
-        if (t < duration) walkMotion = requestAnimationFrame(frame);
-        else { walkMotion = null; person.position.copy(path.at(-1)); syncAvatarRoom(); updatePersonUI(); }
-        repaint();
-      };
-      walkMotion = requestAnimationFrame(frame);
-    }
-
-    function toggleWalk() {
-      if (!isScanMode()) return;
-      if (walkMode) { walkMode = false; stopWalking(); updatePersonUI(); repaint(); return; }
-      cancelInstall(); unfocusBulb();
+    function ensureWalker() {
+      if (!isScanMode() || !window.createRoomWalker) return null;
       if (!walker) walker = window.createRoomWalker(T, source, scanHome);
-      if (!walker.avatar.visible) {
-        walker.avatar.position.copy(walker.spawn);
-        walker.avatar.visible = true;
-        walkedRoom = walker.room(walker.spawn);
-        lookAtRoom(walkedRoom);
+      return walker;
+    }
+
+    function getActiveResident() {
+      const aid = snapshot?.active_member_id;
+      if (aid !== undefined && aid !== null && residentActors.has(String(aid))) {
+        return residentActors.get(String(aid));
       }
-      walkMode = true; updatePersonUI(); repaint();
+      return residentActors.values().next().value || null;
+    }
+
+    function clearWasdWalk() {
+      if (wasdFrame) { cancelAnimationFrame(wasdFrame); wasdFrame = 0; }
+      wasdLast = null;
+      wasdBlend = 0;
+      keysDown.clear();
+      for (const entry of residentActors.values()) {
+        entry.actor.stride(entry.strideDist, 0);
+      }
+    }
+
+    function pickInitialMemberRoom(mb, idx, usedCounts) {
+      if (mb.presence === 'sleeping' && mb.bedroom) return mb.bedroom;
+      const candidates = [
+        ...(Array.isArray(mb.preferred_rooms) ? mb.preferred_rooms : []),
+        mb.bedroom,
+        ['living', 'study', 'second_bed', 'dining', 'kitchen', 'entry'][idx % 6]
+      ].filter(Boolean);
+      const validIds = new Set((localPlan?.rooms || []).filter(r => !r.restricted).map(r => r.id));
+      for (const rid of candidates) {
+        if (validIds.has(rid) && !usedCounts.get(rid)) return rid;
+      }
+      for (const rid of candidates) {
+        if (validIds.has(rid)) return rid;
+      }
+      return 'living';
+    }
+
+    function syncResidentActors() {
+      if (!isScanMode() || !snapshot || !Array.isArray(snapshot.members) || snapshot.role === 'guest') {
+        clearWasdWalk();
+        for (const entry of residentActors.values()) {
+          entry.actor.avatar.visible = false;
+        }
+        return;
+      }
+      const w = ensureWalker();
+      if (!w) return;
+      const members = snapshot.members;
+      const activeId = String(snapshot.active_member_id ?? members[0]?.id ?? '');
+      const nextIds = new Set(members.map(m => String(m.id)));
+
+      for (const [id, entry] of residentActors) {
+        if (!nextIds.has(id)) {
+          entry.actor.dispose();
+          residentActors.delete(id);
+        }
+      }
+
+      const roomSlotCounts = new Map();
+      for (const entry of residentActors.values()) {
+        if (entry.actor.avatar.visible && entry.roomId) {
+          roomSlotCounts.set(entry.roomId, (roomSlotCounts.get(entry.roomId) || 0) + 1);
+        }
+      }
+
+      members.forEach((mb, idx) => {
+        const id = String(mb.id);
+        const colorHex = MEMBER_COAT_HEX[mb.avatar_color] || '#2d6bc4';
+        let entry = residentActors.get(id);
+        if (!entry) {
+          const rid = pickInitialMemberRoom(mb, idx, roomSlotCounts);
+          const slotIdx = roomSlotCounts.get(rid) || 0;
+          roomSlotCounts.set(rid, slotIdx + 1);
+          const actor = w.createResident({ id, name: mb.name, colorHex });
+          const spot = w.roomSpot(rid, slotIdx);
+          actor.avatar.position.copy(spot);
+          actor.avatar.rotation.y = ((idx * 1.4) % (Math.PI * 2)) - Math.PI;
+          entry = { id, actor, roomId: rid, strideDist: 0 };
+          residentActors.set(id, entry);
+        } else {
+          entry.actor.setIdentity(mb.name, colorHex);
+        }
+        const atHome = mb.presence !== 'away';
+        entry.actor.avatar.visible = atHome;
+        entry.actor.setActive(id === activeId);
+      });
+    }
+
+    function stepWasdWalk(now) {
+      if (!isScanMode() || snapshot?.role === 'guest') {
+        clearWasdWalk();
+        return;
+      }
+      const activeEntry = getActiveResident();
+      if (!activeEntry || !activeEntry.actor.avatar.visible) {
+        clearWasdWalk();
+        return;
+      }
+      const dt = wasdLast === null ? 1 / 60 : Math.min(0.05, Math.max(0.004, (now - wasdLast) / 1000));
+      wasdLast = now;
+
+      const fwd = (keysDown.has('KeyW') || keysDown.has('ArrowUp') ? 1 : 0)
+        - (keysDown.has('KeyS') || keysDown.has('ArrowDown') ? 1 : 0);
+      const right = (keysDown.has('KeyD') || keysDown.has('ArrowRight') ? 1 : 0)
+        - (keysDown.has('KeyA') || keysDown.has('ArrowLeft') ? 1 : 0);
+
+      if (fwd !== 0 || right !== 0) {
+        if (!walkFollowActive) {
+          walkFollowActive = true;
+          zoom = 1;
+          selectedRoom = null;
+          expandedDeviceId = null;
+          focusPoint = null;
+          closeupBulbId = null;
+          passage.visible = false;
+        }
+        const w = ensureWalker();
+        const camYaw = plan2D ? 0 : state.yaw;
+        const fx = -Math.sin(camYaw), fz = -Math.cos(camYaw);
+        const rx = Math.cos(camYaw), rz = -Math.sin(camYaw);
+        let vx = fx * fwd + rx * right;
+        let vz = fz * fwd + rz * right;
+        const norm = Math.hypot(vx, vz) || 1;
+        vx /= norm;
+        vz /= norm;
+
+        wasdBlend = Math.min(1, wasdBlend + dt * 7.5);
+        const stepLen = 2.05 * wasdBlend * dt;
+        const pos = activeEntry.actor.avatar.position;
+        const oldX = pos.x, oldZ = pos.z;
+        const moved = w ? w.moveWithSlide(pos, vx * stepLen, vz * stepLen) : false;
+        const distMoved = moved ? Math.hypot(pos.x - oldX, pos.z - oldZ) : 0;
+
+        const targetYaw = Math.atan2(vx, vz);
+        activeEntry.actor.avatar.rotation.y += wrap(targetYaw - activeEntry.actor.avatar.rotation.y) * (1 - Math.exp(-dt * 14));
+        activeEntry.strideDist += distMoved;
+        activeEntry.actor.stride(activeEntry.strideDist, moved ? wasdBlend : wasdBlend * 0.35);
+
+        if (w) {
+          const prevRoom = activeEntry.roomId;
+          const nextRoom = w.room(pos, prevRoom);
+          if (nextRoom && nextRoom !== prevRoom) {
+            activeEntry.roomId = nextRoom;
+            const stillInPrev = [...residentActors.values()].some(
+              e => e !== activeEntry && e.actor.avatar.visible && e.roomId === prevRoom
+            );
+            api.environment(currentKey, { room: nextRoom, occupied: true })
+              .then(s => applySnapshot(s, false)).catch(() => {});
+            if (prevRoom && !stillInPrev) {
+              api.environment(currentKey, { room: prevRoom, occupied: false })
+                .then(s => applySnapshot(s, false)).catch(() => {});
+            }
+          }
+        }
+
+        move({ speed: 9.5 });
+        repaint();
+        wasdFrame = requestAnimationFrame(stepWasdWalk);
+        return;
+      }
+
+      wasdBlend = Math.max(0, wasdBlend - dt * 10);
+      activeEntry.actor.stride(activeEntry.strideDist, wasdBlend);
+      repaint();
+      if (wasdBlend > 0.01) {
+        wasdFrame = requestAnimationFrame(stepWasdWalk);
+      } else {
+        wasdFrame = 0;
+        wasdLast = null;
+        activeEntry.actor.stride(activeEntry.strideDist, 0);
+        repaint();
+      }
     }
 
     // ==========================================================================
@@ -1530,7 +1663,7 @@
 
     function startInstallBulb() {
       if (!isScanMode()) { showToast('仅客厅吊顶支持安装吸顶灯', true); return; }
-      if (walkMode) toggleWalk();
+      walkFollowActive = false;
       cancelDevicePlacement();
       unfocusBulb();
       installingBulb = true;
@@ -1546,6 +1679,7 @@
     function lookAtRoom(id, door = null) {
       cancelInstall();
       unfocusBulb();
+      walkFollowActive = false;
       selectedRoom = id;
       expandedDeviceId = null;
       zoom = 1;
@@ -1642,7 +1776,7 @@
     function syncUI() {
       el('orbitView').setAttribute('aria-pressed', String(!plan2D));
       el('topView').setAttribute('aria-pressed', String(plan2D));
-      updatePersonUI();
+      syncResidentActors();
 
       const titles = { house: '我的家', apartment: '三居室', custom: '空白户型' };
       el('homeTitleText').textContent = titles[currentKey] || '我的家';
@@ -2590,7 +2724,8 @@
 
     async function switchHomePlan(nextKey) {
       if (nextKey === currentKey || sceneStaging) return;
-      if (walkMode) toggleWalk();
+      walkFollowActive = false;
+      clearWasdWalk();
       cancelInstall();
       unfocusBulb();
       currentKey = nextKey;
@@ -2745,13 +2880,31 @@
         return;
       }
 
-      if (walkMode && !focusPoint && hitFloor && walker) {
-        beginWalk(walker.pointPath(walker.avatar.position, hitFloor));
+      const residentHits = [...residentActors.values()]
+        .filter(entry => entry.actor.avatar.visible)
+        .map(entry => entry.actor.hitMesh);
+      const pickTargets = [
+        ...residentHits,
+        ...[...deviceVisuals.values()].flatMap(v => v.marker?.visible ? [v.marker, v.hit] : [v.hit])
+      ];
+      const picked = liveRay.intersectObjects(pickTargets, false)[0];
+      if (picked?.object?.userData?.memberId !== undefined) {
+        const mid = picked.object.userData.memberId;
+        try {
+          if (String(mid) !== String(snapshot?.active_member_id)) {
+            const res = await api.setActiveMember(currentKey, mid);
+            const rb = el('replyBubble');
+            if (rb) { rb.hidden = true; rb.innerHTML = ''; }
+            applySnapshot(res.snapshot, false);
+          }
+          walkFollowActive = true;
+          zoom = 1;
+          selectedRoom = null;
+          move({ speed: 9.5 });
+          repaint();
+        } catch (ex) { showToast(ex.message || '切换失败', true); }
         return;
       }
-
-      const pickTargets = [...deviceVisuals.values()].flatMap(v => v.marker?.visible ? [v.marker, v.hit] : [v.hit]);
-      const picked = liveRay.intersectObjects(pickTargets, false)[0];
       if (picked?.object?.userData?.deviceId) {
         const did = picked.object.userData.deviceId;
         activeDeviceId = did;
@@ -2768,6 +2921,13 @@
       move({ speed: 18, scaleOnly: true });
     }, { passive: false });
 
+    const WALK_KEYS = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight']);
+    function isTypingTarget(t) {
+      if (!t) return false;
+      const tag = t.tagName;
+      return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || Boolean(t.isContentEditable);
+    }
+
     document.addEventListener('keydown', e => {
       if (e.key === 'Escape') {
         closeMenu();
@@ -2775,8 +2935,30 @@
         cancelInstall();
         cancelDevicePlacement();
         unfocusBulb();
-        if (walkMode) toggleWalk();
+        walkFollowActive = false;
+        clearWasdWalk();
+        move({ speed: 11 });
+        return;
       }
+      if (!WALK_KEYS.has(e.code)) return;
+      if (e.metaKey || e.ctrlKey || e.altKey || !isScanMode()) return;
+      if (isTypingTarget(document.activeElement) || document.querySelector('dialog[open]')) return;
+      if (snapshot?.role === 'guest') return;
+      e.preventDefault();
+      keysDown.add(e.code);
+      if (!wasdFrame) {
+        wasdLast = null;
+        wasdFrame = requestAnimationFrame(stepWasdWalk);
+      }
+    });
+
+    document.addEventListener('keyup', e => {
+      if (!WALK_KEYS.has(e.code)) return;
+      keysDown.delete(e.code);
+    });
+
+    window.addEventListener('blur', () => {
+      clearWasdWalk();
     });
 
     // Tactile Slider Drag
@@ -2844,7 +3026,6 @@
 
     el('orbitView').onclick = () => setView2D(false);
     el('topView').onclick = () => setView2D(true);
-    el('walkToggle').onclick = toggleWalk;
 
     if (el('weatherPillBtn')) {
       el('weatherPillBtn').onclick = e => {
@@ -2905,6 +3086,7 @@
     }
     el('reset').onclick = () => {
       cancelInstall(); cancelDevicePlacement(); unfocusBulb();
+      walkFollowActive = false; clearWasdWalk();
       selectedRoom = null; zoom = 1; yaw3 = YAW; tilt3 = ANGLE; passage.visible = false;
       syncTimeOfDayAtmosphere();
       syncUI();
@@ -2999,6 +3181,7 @@
             const rb = el('replyBubble');
             if (rb) { rb.hidden = true; rb.innerHTML = ''; }
             applySnapshot(res.snapshot, false);
+            if (walkFollowActive) move({ speed: 9.5 });
           }
         } catch (err) { showToast(err.message || '切换失败', true); }
       };
@@ -3009,8 +3192,7 @@
       if (!b) return;
       const rid = b.dataset.room;
       if (rid === '__all__') { lookAtRoom(null); return; }
-      if (walkMode && isScanMode() && walker) beginWalk(walker.roomPath(walker.avatar.position, rid));
-      else lookAtRoom(rid);
+      lookAtRoom(rid);
     };
 
     el('takeoverBar').onclick = async e => {
@@ -3093,8 +3275,7 @@
       if (!b) return;
       const targetId = b.dataset.portalTo;
       const door = scanRooms.get(selectedRoom)?.neighbors.get(targetId);
-      if (walkMode && walker) beginWalk(walker.roomPath(walker.avatar.position, targetId));
-      else lookAtRoom(targetId, door);
+      lookAtRoom(targetId, door);
     };
 
     let expandRepaintTimer = 0;
@@ -3189,7 +3370,7 @@
         if (closeupBulbId === item.id) { unfocusBulb(); return; }
         const vis = deviceVisuals.get(item.id);
         if (!vis) return;
-        if (walkMode) toggleWalk();
+        walkFollowActive = false;
         closeupBulbId = item.id;
         focusPoint = vis.worldPos.clone().add(new T.Vector3(0, -0.053, 0));
         updateSelectionRing();
@@ -3881,10 +4062,10 @@
         manageStudio?.openWithPairCode?.(pairParam);
       }
 
-      // Pre-warm navmesh walker during browser idle time so clicking '进入户型' is instant!
-      const idleInit = window.requestIdleCallback || (fn => setTimeout(fn, 450));
+      // Pre-warm navmesh walker & residents during browser idle time
+      const idleInit = window.requestIdleCallback || (fn => setTimeout(fn, 250));
       idleInit(() => {
-        if (!walker) walker = window.createRoomWalker(T, source, scanHome);
+        if (!walker && isScanMode()) { syncResidentActors(); repaint(); }
       });
 
       setInterval(async () => {

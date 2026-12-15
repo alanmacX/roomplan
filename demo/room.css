@@ -1460,13 +1460,33 @@ body { transition: background 0.35s ease; }
   color: #334155;
 }
 .cat-dev-orb:hover { transform: scale(1.08); }
-.cat-dev-row.is-on .cat-dev-orb.is-light { background: #f59e0b; color: #fff; }
-.cat-dev-row.is-on .cat-dev-orb.is-cool { background: #0ea5e9; color: #fff; }
-.cat-dev-row.is-on .cat-dev-orb.is-warm { background: #f97316; color: #fff; }
+.cat-dev-row.is-on .cat-dev-orb.is-lamp { background: linear-gradient(150deg, #fbbf24, #f59e0b); color: #fff; }
+.cat-dev-row.is-on .cat-dev-orb.is-ac-cool { background: linear-gradient(150deg, #38bdf8, #0284c7); color: #fff; }
+.cat-dev-row.is-on .cat-dev-orb.is-ac-heat { background: linear-gradient(150deg, #fb923c, #ea580c); color: #fff; }
+.cat-dev-row.is-on .cat-dev-orb.is-ac-dry { background: linear-gradient(150deg, #2dd4bf, #0d9488); color: #fff; }
+.cat-dev-row.is-on .cat-dev-orb.is-ac-fan { background: linear-gradient(150deg, #34d399, #059669); color: #fff; }
 .cat-dev-row.is-on .cat-dev-orb.is-curtain { background: #14b8a6; color: #fff; }
-.cat-dev-row.is-on .cat-dev-orb.is-cam { background: #10b981; color: #fff; }
-.cat-dev-row.is-on .cat-dev-orb.is-speaker { background: #8b5cf6; color: #fff; }
-.cat-dev-row.is-on .cat-dev-orb.is-teal { background: #0d9488; color: #fff; }
+.cat-dev-row.is-on .cat-dev-orb.is-camera { background: #10b981; color: #fff; }
+.cat-dev-row.is-on .cat-dev-orb.is-lock { background: #f59e0b; color: #fff; }
+.cat-dev-row.is-on .cat-dev-orb.is-outlet { background: #0284c7; color: #fff; }
+.cat-dev-row.is-on .cat-dev-orb.is-fan { background: #0d9488; color: #fff; }
+.cat-dev-row.is-on .cat-dev-orb.is-media { background: #7c3aed; color: #fff; }
+.cat-dev-row.is-on .cat-dev-orb.is-generic { background: #10b981; color: #fff; }
+.cat-inline-ctrl {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 11px 11px;
+  margin-top: -2px;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid var(--glass-border);
+  will-change: transform, opacity;
+}
+.ctrl-area.acc-drawer.is-on .cat-inline-ctrl {
+  background: rgba(26, 36, 45, 0.05);
+  border-color: rgba(26, 36, 45, 0.08);
+}
 .cat-dev-meta {
   flex: 1;
   min-width: 0;

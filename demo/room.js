@@ -598,12 +598,12 @@
     let expandedDeviceId = null;
     let expandedCategoryKey = null;
     const HOME_CATEGORIES = [
-      { key: 'lighting', label: '灯光', unit: '盏', types: ['lamp', 'switch'], orbCls: 'is-light', icon: ICONS.bulb },
-      { key: 'climate', label: '空调', unit: '台', types: ['ac'], orbCls: 'is-cool', icon: ICONS.snow },
+      { key: 'lighting', label: '灯光', unit: '盏', types: ['lamp', 'switch'], orbCls: 'is-lamp', icon: ICONS.bulb },
+      { key: 'climate', label: '空调', unit: '台', types: ['ac'], orbCls: 'is-ac-cool', icon: ICONS.snow },
       { key: 'curtain', label: '窗帘', unit: '扇', types: ['curtain'], orbCls: 'is-curtain', icon: ICONS.curtain },
-      { key: 'air', label: '环境净化', unit: '台', types: ['purifier', 'humidifier', 'dehumidifier', 'fan'], orbCls: 'is-cool', icon: ICONS.wind },
-      { key: 'security', label: '安防监控', unit: '台', types: ['camera', 'lock'], orbCls: 'is-cam', icon: ICONS.camera },
-      { key: 'media', label: '影音家电', unit: '台', types: ['speaker', 'vacuum', 'outlet'], orbCls: 'is-speaker', icon: ICONS.speaker }
+      { key: 'air', label: '环境净化', unit: '台', types: ['purifier', 'humidifier', 'dehumidifier', 'fan'], orbCls: 'is-fan', icon: ICONS.wind },
+      { key: 'security', label: '安防监控', unit: '台', types: ['camera', 'lock'], orbCls: 'is-camera', icon: ICONS.camera },
+      { key: 'media', label: '影音家电', unit: '台', types: ['speaker', 'vacuum', 'outlet'], orbCls: 'is-media', icon: ICONS.speaker }
     ];
     function groupDevicesByCategory(smarts) {
       const buckets = new Map(HOME_CATEGORIES.map(c => [c.key, []]));
@@ -2431,6 +2431,316 @@
       }
     }
 
+    function renderDeviceControlsInto(targetEl, item, useFlip = false) {
+      if (!targetEl || !item) return;
+      const tspec = types[item.type] || {};
+      const caps = tspec.caps || {};
+      const capMeta = tspec.cap_meta || {};
+      const busy = busyDevices.has(item.id);
+      const vis = deviceVisuals.get(item.id);
+      const canCloseup = Boolean(vis?.isCeilingBulb);
+      const isCloseup = closeupBulbId === item.id;
+      const canRemove = Boolean(snapshot?.permissions?.canEditLayout) && (item.mount === 'ceiling' || !isScanMode() || !['lamp', 'ac', 'curtain', 'switch', 'sensor'].includes(item.type));
+      const camActive = item.type === 'camera' && Boolean(item.power) && item.mode !== '隐私遮蔽';
+      const hasOvRow = Boolean(snapshot?.role !== 'guest' && snapshot?.device_overrides?.[item.id]);
+      const schemaKey = item.type === 'camera'
+        ? `${item.id}|camera|${camActive ? 1 : 0}|${canRemove ? 1 : 0}|ov${hasOvRow ? 1 : 0}`
+        : `${item.id}|${item.type}|${canCloseup ? 1 : 0}|${canRemove ? 1 : 0}|ov${hasOvRow ? 1 : 0}`;
+      const prevKey = targetEl.dataset.ctrlSchemaKey || '';
+
+      if (schemaKey === prevKey && targetEl.children.length > 0 && !sliderDrag) {
+        if (item.type === 'lamp') {
+          const lvl = Number(item.level ?? 65);
+          const gradMap = {
+            '暖白': 'linear-gradient(90deg, #fef08a 0%, #fbbf24 100%)',
+            '自然光': 'linear-gradient(90deg, #fef9c3 0%, #fcd34d 100%)',
+            '冷白': 'linear-gradient(90deg, #e0f2fe 0%, #7dd3fc 100%)'
+          };
+          const track = targetEl.querySelector('[data-drag-cap="level"]');
+          if (track) {
+            track.style.setProperty('--pct', `${lvl}%`);
+            track.style.setProperty('--fill-grad', gradMap[item.color_temp] || gradMap['暖白']);
+          }
+          const vEl = targetEl.querySelector('#val-level');
+          if (vEl) vEl.textContent = `${lvl}%`;
+          targetEl.querySelectorAll('[data-enum-cap="color_temp"]').forEach(b => {
+            b.setAttribute('aria-pressed', String((item.color_temp || '暖白') === b.dataset.enumVal));
+            b.disabled = busy;
+          });
+          const cuBtn = targetEl.querySelector('[data-closeup]');
+          if (cuBtn) {
+            cuBtn.setAttribute('aria-pressed', String(isCloseup));
+            cuBtn.textContent = isCloseup ? '返回' : '看细节';
+          }
+          syncSlidingPills(targetEl);
+          return;
+        }
+        if (item.type === 'ac') {
+          const fanOnly = item.mode === '送风';
+          const targetT = Number(item.target ?? 26);
+          const tRow = targetEl.querySelector('.thermo-row');
+          if (tRow) tRow.classList.toggle('is-locked', fanOnly);
+          const numEl = targetEl.querySelector('#val-target');
+          if (numEl && numEl.textContent !== `${targetT}°`) {
+            const dirCls = prevThermoVal !== null && targetT > prevThermoVal ? 'roll-up' : 'roll-down';
+            numEl.textContent = `${targetT}°`;
+            numEl.classList.remove('roll-up', 'roll-down');
+            void numEl.offsetWidth;
+            numEl.classList.add(dirCls);
+          }
+          prevThermoVal = targetT;
+          const minusBtn = targetEl.querySelector('[data-step-delta="-1"]');
+          const plusBtn = targetEl.querySelector('[data-step-delta="1"]');
+          if (minusBtn) minusBtn.disabled = busy || fanOnly || targetT <= 16;
+          if (plusBtn) plusBtn.disabled = busy || fanOnly || targetT >= 30;
+          targetEl.querySelectorAll('[data-enum-cap="mode"]').forEach(b => {
+            b.setAttribute('aria-pressed', String(item.mode === b.dataset.enumVal));
+            b.disabled = busy;
+          });
+          targetEl.querySelectorAll('[data-enum-cap="fan_speed"]').forEach(b => {
+            b.setAttribute('aria-pressed', String(item.fan_speed === b.dataset.enumVal));
+            b.disabled = busy;
+          });
+          syncSlidingPills(targetEl);
+          return;
+        }
+        if (item.type === 'curtain') {
+          const pos = Number(item.position ?? 50);
+          const track = targetEl.querySelector('[data-drag-cap="position"]');
+          if (track) track.style.setProperty('--pct', `${pos}%`);
+          const vEl = targetEl.querySelector('#val-position');
+          if (vEl) vEl.textContent = `${pos}%`;
+          const pBtns = targetEl.querySelectorAll('[data-preset-cap="position"]');
+          if (pBtns.length === 3) {
+            pBtns[0].setAttribute('aria-pressed', String(pos <= 3));
+            pBtns[1].setAttribute('aria-pressed', String(pos > 45 && pos < 55));
+            pBtns[2].setAttribute('aria-pressed', String(pos >= 97));
+          }
+          syncSlidingPills(targetEl);
+          return;
+        }
+        if (item.type === 'camera') {
+          const masked = !item.power || item.mode === '隐私遮蔽';
+          const track = targetEl.querySelector('[data-drag-cap="pan"]');
+          if (track) {
+            const pVal = Number(item.pan ?? 0);
+            const pct = Math.round(((pVal + 60) / 120) * 100);
+            track.style.setProperty('--pct', `${pct}%`);
+            track.classList.toggle('is-locked', masked);
+          }
+          const vPan = targetEl.querySelector('#val-pan');
+          if (vPan) vPan.textContent = `${Number(item.pan ?? 0)}°`;
+          targetEl.querySelectorAll('[data-enum-cap="mode"]').forEach(b => {
+            b.setAttribute('aria-pressed', String((item.mode || '实时看护') === b.dataset.enumVal));
+            b.disabled = busy;
+          });
+          targetEl.querySelectorAll('[data-enum-cap="night_vision"]').forEach(b => {
+            b.setAttribute('aria-pressed', String((item.night_vision || '自动') === b.dataset.enumVal));
+            b.disabled = busy;
+          });
+          const stTxtEl = targetEl.querySelector('[data-cam-mode-badge]');
+          if (stTxtEl) stTxtEl.textContent = item.mode || '实时看护';
+          const wakeBtn = targetEl.querySelector('[data-cam-wake]');
+          if (wakeBtn) wakeBtn.disabled = busy;
+          const rmBtn = targetEl.querySelector('[data-remove]');
+          if (rmBtn) rmBtn.disabled = busy;
+          const relBtn = targetEl.querySelector('[data-rel-dev]');
+          if (relBtn) relBtn.disabled = busy;
+          if (camActive) scheduleCamFeedRefresh(item, null, useFlip ? 240 : 0);
+          syncSlidingPills(targetEl);
+          return;
+        }
+        targetEl.querySelectorAll('[data-drag-cap]').forEach(track => {
+          const ck = track.dataset.dragCap;
+          const dom = caps[ck] || [0, 100];
+          const meta = capMeta[ck] || {};
+          const unit = meta.unit || '';
+          const val = Number(item[ck] ?? dom[0]);
+          const pct = Math.round(((val - dom[0]) / Math.max(1, dom[1] - dom[0])) * 100);
+          track.style.setProperty('--pct', `${pct}%`);
+          const ro = meta.readonly_when;
+          const locked = ro && Object.entries(ro).some(([gk, gv]) => item[gk] === gv);
+          track.classList.toggle('is-locked', Boolean(locked));
+          const vEl = targetEl.querySelector(`#val-${ck}`);
+          if (vEl) vEl.textContent = `${val}${unit}`;
+        });
+        targetEl.querySelectorAll('[data-enum-cap]').forEach(b => {
+          b.setAttribute('aria-pressed', String(item[b.dataset.enumCap] === b.dataset.enumVal));
+          b.disabled = busy;
+        });
+        targetEl.querySelectorAll('[data-bool-cap]').forEach(b => {
+          const cur = Boolean(item[b.dataset.boolCap]);
+          const meta = capMeta[b.dataset.boolCap] || {};
+          b.setAttribute('aria-pressed', String(b.dataset.boolCap === 'locked' ? !cur : cur));
+          b.dataset.boolVal = String(!cur);
+          b.disabled = busy;
+          const lbl = meta.label || b.dataset.boolCap;
+          b.textContent = b.dataset.boolCap === 'locked'
+            ? (cur ? (meta.true_label || '已上锁 · 点击开锁') : (meta.false_label || '已开锁 · 点击上锁'))
+            : `${lbl} · ${cur ? '已开' : '已关'}`;
+        });
+        syncSlidingPills(targetEl);
+        return;
+      }
+
+      const animateSchemaSwap = !useFlip && prevKey && prevKey !== schemaKey;
+      targetEl.dataset.ctrlSchemaKey = schemaKey;
+      if (item.type === 'ac') prevThermoVal = Number(item.target ?? 26);
+
+      if (item.type === 'lamp') {
+        const lvl = Number(item.level ?? 65);
+        const gradMap = {
+          '暖白': 'linear-gradient(90deg, #fef08a 0%, #fbbf24 100%)',
+          '自然光': 'linear-gradient(90deg, #fef9c3 0%, #fcd34d 100%)',
+          '冷白': 'linear-gradient(90deg, #e0f2fe 0%, #7dd3fc 100%)'
+        };
+        const swatches = [
+          { val: '暖白', label: '暖白', hex: '#f59e0b' },
+          { val: '自然光', label: '自然', hex: '#fde047' },
+          { val: '冷白', label: '冷白', hex: '#7dd3fc' }
+        ];
+        targetEl.innerHTML = `
+          <div class="thick-slider" data-drag-cap="level" data-min="1" data-max="100" data-unit="%" style="--pct:${lvl}%;--fill-grad:${gradMap[item.color_temp] || gradMap['暖白']}">
+            <div class="thick-slider-fill"></div>
+            <div class="thick-slider-overlay">
+              <span class="thick-slider-label">${ICONS.sun}<span>亮度</span></span>
+              <span class="thick-slider-val" id="val-level">${lvl}%</span>
+            </div>
+          </div>
+          <div class="ctrl-sub-row">
+            <div class="swatch-bar">
+              ${swatches.map(sw => `
+                <button type="button" class="swatch-btn" data-enum-cap="color_temp" data-enum-val="${sw.val}" aria-pressed="${(item.color_temp || '暖白') === sw.val}" ${busy ? 'disabled' : ''}>
+                  <span class="swatch-dot" style="background:${sw.hex}"></span><span>${sw.label}</span>
+                </button>`).join('')}
+            </div>
+            ${canCloseup ? `<button type="button" class="sub-pill" data-closeup aria-pressed="${isCloseup}">${isCloseup ? '返回' : '看细节'}</button>` : ''}
+            ${canRemove && item.mount === 'ceiling' ? `<button type="button" class="sub-pill is-danger" data-remove>移除</button>` : ''}
+          </div>`;
+      } else if (item.type === 'ac') {
+        const fanOnly = item.mode === '送风';
+        const targetT = Number(item.target ?? 26);
+        const modes = caps.mode || ['制冷', '制热', '除湿', '送风'];
+        const speeds = caps.fan_speed || ['静音', '自动', '强风'];
+        targetEl.innerHTML = `
+          <div class="thermo-row ${fanOnly ? 'is-locked' : ''}">
+            <button type="button" class="step-btn" data-step-cap="target" data-step-delta="-1" ${(busy || fanOnly || targetT <= 16) ? 'disabled' : ''}>−</button>
+            <span class="thermo-num" id="val-target">${targetT}°</span>
+            <button type="button" class="step-btn" data-step-cap="target" data-step-delta="1" ${(busy || fanOnly || targetT >= 30) ? 'disabled' : ''}>+</button>
+          </div>
+          <div class="seg-bar">
+            ${modes.map(m => `<button type="button" data-enum-cap="mode" data-enum-val="${esc(m)}" aria-pressed="${item.mode === m}" ${busy ? 'disabled' : ''}>${esc(m)}</button>`).join('')}
+          </div>
+          <div class="seg-bar">
+            ${speeds.map(s => `<button type="button" data-enum-cap="fan_speed" data-enum-val="${esc(s)}" aria-pressed="${item.fan_speed === s}" ${busy ? 'disabled' : ''}>${esc(s)}</button>`).join('')}
+          </div>`;
+      } else if (item.type === 'curtain') {
+        const pos = Number(item.position ?? 50);
+        targetEl.innerHTML = `
+          <div class="thick-slider" data-drag-cap="position" data-min="0" data-max="100" data-unit="%" style="--pct:${pos}%;--fill-grad:linear-gradient(90deg,#99f6e4,#2dd4bf)">
+            <div class="thick-slider-fill"></div>
+            <div class="thick-slider-overlay">
+              <span class="thick-slider-label">${ICONS.curtain}<span>窗帘开合</span></span>
+              <span class="thick-slider-val" id="val-position">${pos}%</span>
+            </div>
+          </div>
+          <div class="seg-bar">
+            <button type="button" data-preset-cap="position" data-preset-val="0" aria-pressed="${pos <= 3}">全关</button>
+            <button type="button" data-preset-cap="position" data-preset-val="50" aria-pressed="${pos > 45 && pos < 55}">半开</button>
+            <button type="button" data-preset-cap="position" data-preset-val="100" aria-pressed="${pos >= 97}">全开</button>
+          </div>`;
+      } else if (item.type === 'camera') {
+        const panVal = Number(item.pan ?? 0);
+        const panPct = Math.round(((panVal + 60) / 120) * 100);
+        const masked = !item.power || item.mode === '隐私遮蔽';
+        const modes = caps.mode || ['实时看护', '移动侦测', '隐私遮蔽'];
+        const nvs = caps.night_vision || ['自动', '开启', '关闭'];
+        const cachedSrc = camLiveFeedMap.get(item.id) || '';
+        const viewportHTML = masked
+          ? `<div class="cam-ctrl-shutter">
+               <span>${!item.power ? '摄像头已休眠' : '镜头已物理遮蔽'}</span>
+               <button type="button" data-cam-wake="${esc(item.id)}" ${busy ? 'disabled' : ''}>恢复实时看护</button>
+             </div>`
+          : `<img id="camDevFeedImg" src="${esc(cachedSrc)}" alt="${esc(item.name)}实时画面">
+             <div class="cam-ctrl-top">
+               <span class="cam-ctrl-status"><span class="cam-live-dot" aria-hidden="true"></span><span data-cam-mode-badge>${esc(item.mode || '实时看护')}</span></span>
+               <div class="cam-ctrl-acts">
+                 <button type="button" class="cam-ctrl-pill" data-cam-ask="${esc(item.id)}">问管家</button>
+                 <button type="button" class="cam-ctrl-pill" data-cam-upload>上传</button>
+               </div>
+             </div>`;
+        targetEl.innerHTML = `
+          <div class="cam-ctrl-viewport">${viewportHTML}</div>
+          <div class="seg-bar">
+            ${modes.map(m => `<button type="button" data-enum-cap="mode" data-enum-val="${esc(m)}" aria-pressed="${(item.mode || '实时看护') === m}" ${busy ? 'disabled' : ''}>${esc(m)}</button>`).join('')}
+          </div>
+          <div class="thick-slider ${masked ? 'is-locked' : ''}" data-drag-cap="pan" data-min="-60" data-max="60" data-unit="°" style="--pct:${panPct}%;--fill-grad:linear-gradient(90deg,#a7f3d0,#10b981)">
+            <div class="thick-slider-fill"></div>
+            <div class="thick-slider-overlay">
+              <span class="thick-slider-label"><span>云台视角</span></span>
+              <span class="thick-slider-val" id="val-pan">${panVal}°</span>
+            </div>
+          </div>
+          <div class="ctrl-sub-row">
+            <div class="seg-bar" style="flex:1">
+              ${nvs.map(v => `<button type="button" data-enum-cap="night_vision" data-enum-val="${esc(v)}" aria-pressed="${(item.night_vision || '自动') === v}" ${busy ? 'disabled' : ''}>夜视·${esc(v)}</button>`).join('')}
+            </div>
+            ${canRemove ? `<button type="button" class="sub-pill is-danger" data-remove>移除</button>` : ''}
+          </div>`;
+        if (camActive) scheduleCamFeedRefresh(item, null, useFlip ? 240 : 0);
+      } else {
+        const capKeys = Object.keys(caps).filter(k => k !== 'power');
+        const boolKeys = capKeys.filter(k => typeof caps[k][0] === 'boolean');
+        const otherKeys = capKeys.filter(k => typeof caps[k][0] !== 'boolean');
+        const mainHtml = otherKeys.map(ck => {
+          const dom = caps[ck], meta = capMeta[ck] || {};
+          const label = meta.label || ck, unit = meta.unit || '', val = item[ck];
+          if (typeof dom[0] === 'number') {
+            const pct = Math.round(((Number(val) - dom[0]) / Math.max(1, dom[1] - dom[0])) * 100);
+            const ro = meta.readonly_when;
+            const locked = ro && Object.entries(ro).some(([gk, gv]) => item[gk] === gv);
+            return `
+              <div class="thick-slider ${locked ? 'is-locked' : ''}" data-drag-cap="${esc(ck)}" data-min="${dom[0]}" data-max="${dom[1]}" data-unit="${esc(unit)}" style="--pct:${pct}%;--fill-grad:linear-gradient(90deg,#a7f3d0,#34d399)">
+                <div class="thick-slider-fill"></div>
+                <div class="thick-slider-overlay">
+                  <span class="thick-slider-label">${esc(label)}</span>
+                  <span class="thick-slider-val" id="val-${esc(ck)}">${esc(val)}${esc(unit)}</span>
+                </div>
+              </div>`;
+          }
+          return `<div class="seg-bar">${dom.map(opt => `<button type="button" data-enum-cap="${esc(ck)}" data-enum-val="${esc(opt)}" aria-pressed="${val === opt}" ${busy ? 'disabled' : ''}>${esc(opt)}</button>`).join('')}</div>`;
+        }).join('');
+        const boolRowHtml = (boolKeys.length || canRemove) ? `
+          <div class="ctrl-sub-row" style="flex-wrap:wrap">
+            ${boolKeys.map(ck => {
+              const meta = capMeta[ck] || {};
+              const cur = Boolean(item[ck]);
+              const txt = ck === 'locked'
+                ? (cur ? (meta.true_label || '已上锁 · 点击开锁') : (meta.false_label || '已开锁 · 点击上锁'))
+                : `${meta.label || ck} · ${cur ? '已开' : '已关'}`;
+              const pressed = ck === 'locked' ? !cur : cur;
+              return `<button type="button" class="sub-pill" data-bool-cap="${esc(ck)}" data-bool-val="${String(!cur)}" aria-pressed="${pressed}" ${busy ? 'disabled' : ''}>${esc(txt)}</button>`;
+            }).join('')}
+            ${canRemove ? `<button type="button" class="sub-pill is-danger" data-remove ${busy ? 'disabled' : ''}>移除</button>` : ''}
+          </div>` : '';
+        targetEl.innerHTML = mainHtml + boolRowHtml;
+      }
+
+      if (snapshot?.role !== 'guest' && snapshot?.device_overrides?.[item.id]) {
+        targetEl.insertAdjacentHTML('beforeend', `
+          <div class="ctrl-ov-row">
+            <span>当前为手动设定</span>
+            <button type="button" class="sub-pill" data-rel-dev="${esc(item.id)}" ${busy ? 'disabled' : ''}>恢复自动</button>
+          </div>`);
+      }
+
+      syncSlidingPills(targetEl);
+      if (animateSchemaSwap) {
+        targetEl.classList.remove('is-switching');
+        targetEl.classList.add('is-switching');
+      }
+    }
+
     function renderDevices(useFlip = false) {
       if (!localPlan) return;
       const smarts = localPlan.items.filter(it => Object.keys(types[it.type]?.caps || {}).length > 0);
@@ -2450,10 +2760,13 @@
       };
 
       if (isHomeCategoryMode) {
-        expandedDeviceId = null;
         const categories = groupDevicesByCategory(smarts);
         if (expandedCategoryKey && !categories.some(c => c.key === expandedCategoryKey)) {
           expandedCategoryKey = null;
+        }
+        const activeCat = expandedCategoryKey ? categories.find(c => c.key === expandedCategoryKey) : null;
+        if (!activeCat || (expandedDeviceId && !activeCat.items.some(x => x.id === expandedDeviceId))) {
+          expandedDeviceId = null;
         }
         const nextTilesKey = `${currentKey}|@cats|` + categories.map(c => c.key).join(',');
         const existingTiles = [...chipsEl.querySelectorAll('.acc-tile[data-cat]')];
@@ -2502,7 +2815,6 @@
             setTimeout(() => chipsEl.querySelectorAll('.is-entering').forEach(n => n.classList.remove('is-entering')), 340);
           }
 
-          const activeCat = expandedCategoryKey ? categories.find(c => c.key === expandedCategoryKey) : null;
           if (activeCat && box) {
             const tileList = [...chipsEl.querySelectorAll('.acc-tile[data-cat]')];
             const expIdx = categories.findIndex(c => c.key === activeCat.key);
@@ -2525,19 +2837,20 @@
         };
 
         const renderCatBody = () => {
-          const activeCat = expandedCategoryKey ? categories.find(c => c.key === expandedCategoryKey) : null;
           if (!activeCat || !box) {
-            if (box) { box.innerHTML = ''; box.hidden = true; }
+            if (box) { box.innerHTML = ''; box.hidden = true; box.dataset.inlineDev = ''; }
             prevCtrlSchemaKey = '';
             return;
           }
           const schemaKey = `cat:${activeCat.key}:${activeCat.items.map(x => x.id).join(',')}`;
+          const inlineId = expandedDeviceId || '';
           const isNewDrawer = prevCtrlSchemaKey !== schemaKey;
+          const inlineChanged = (box.dataset.inlineDev || '') !== inlineId;
           prevCtrlSchemaKey = schemaKey;
           const batchAction = activeCat.onCount > 0 ? 'off' : 'on';
           const batchLabel = activeCat.onCount > 0 ? '全部关闭' : '全部开启';
 
-          if (!isNewDrawer && box.querySelector('.cat-dev-list')) {
+          if (!isNewDrawer && !inlineChanged && box.querySelector('.cat-dev-list')) {
             const batchBtn = box.querySelector('[data-cat-batch]');
             if (batchBtn) {
               batchBtn.dataset.catBatch = `${activeCat.key}:${batchAction}`;
@@ -2557,9 +2870,16 @@
               const stEl = row.querySelector('.cat-dev-state');
               if (stEl) stEl.textContent = shortStateText(it);
             });
+            const inlineHost = box.querySelector('.cat-inline-ctrl');
+            const inlineItem = inlineId ? activeCat.items.find(x => x.id === inlineId) : null;
+            if (inlineHost && inlineItem) {
+              inlineHost.classList.toggle('is-on', isItemOn(inlineItem));
+              renderDeviceControlsInto(inlineHost, inlineItem, false);
+            }
             return;
           }
 
+          box.dataset.inlineDev = inlineId;
           box.innerHTML = `
             <div class="cat-drawer-head">
               <span class="cat-drawer-title">${esc(activeCat.label)}（${activeCat.items.length} ${activeCat.unit}）</span>
@@ -2568,11 +2888,12 @@
             <div class="cat-dev-list">
               ${activeCat.items.map((it, idx) => {
                 const on = isItemOn(it);
+                const exp = it.id === inlineId;
                 const rm = roomOfPlanItem(it);
                 const rLbl = rm ? shortRoomLabel(rm) : '';
                 const io = itemOrb(it);
                 return `
-                  <div class="cat-dev-row is-entering ${on ? 'is-on' : ''}" style="--row-i:${idx}" data-cat-dev="${esc(it.id)}">
+                  <div class="cat-dev-row ${isNewDrawer ? 'is-entering ' : ''}${on ? 'is-on ' : ''}${exp ? 'is-expanded' : ''}" style="--row-i:${idx}" data-cat-dev="${esc(it.id)}">
                     <button type="button" class="cat-dev-orb ${io.cls}" data-cat-dev-toggle="${esc(it.id)}" aria-label="开关 ${esc(it.name)}">${io.svg}</button>
                     <div class="cat-dev-meta">
                       <div class="cat-dev-top">
@@ -2581,10 +2902,16 @@
                       </div>
                       <span class="cat-dev-state">${esc(shortStateText(it))}</span>
                     </div>
-                    <button type="button" class="cat-dev-open" data-cat-dev-open="${esc(it.id)}">调节 ›</button>
-                  </div>`;
+                    <button type="button" class="cat-dev-open" data-cat-dev-open="${esc(it.id)}">${exp ? '收起 ⌃' : '调节 ⌄'}</button>
+                  </div>
+                  ${exp ? `<div class="cat-inline-ctrl ${on ? 'is-on' : ''}" data-inline-dev="${esc(it.id)}"></div>` : ''}`;
               }).join('')}
             </div>`;
+          const inlineHost = box.querySelector('.cat-inline-ctrl');
+          const inlineItem = inlineId ? activeCat.items.find(x => x.id === inlineId) : null;
+          if (inlineHost && inlineItem) {
+            renderDeviceControlsInto(inlineHost, inlineItem, false);
+          }
         };
 
         const runCatUpdate = () => {
@@ -2681,316 +3008,13 @@
       const renderControlBody = () => {
         const item = expandedDeviceId ? localPlan.items.find(x => x.id === expandedDeviceId) : null;
         if (!item) {
-          if (box) { box.innerHTML = ''; box.hidden = true; }
+          if (box) { box.innerHTML = ''; box.hidden = true; box.dataset.ctrlSchemaKey = ''; }
           prevCtrlSchemaKey = '';
           return;
         }
         activeDeviceId = item.id;
-
-        const tspec = types[item.type] || {};
-        const caps = tspec.caps || {};
-        const capMeta = tspec.cap_meta || {};
-        const busy = busyDevices.has(item.id);
-        const vis = deviceVisuals.get(item.id);
-        const canCloseup = Boolean(vis?.isCeilingBulb);
-        const isCloseup = closeupBulbId === item.id;
-        const canRemove = Boolean(snapshot?.permissions?.canEditLayout) && (item.mount === 'ceiling' || !isScanMode() || !['lamp', 'ac', 'curtain', 'switch', 'sensor'].includes(item.type));
-        const camActive = item.type === 'camera' && Boolean(item.power) && item.mode !== '隐私遮蔽';
-        const hasOvRow = Boolean(snapshot?.role !== 'guest' && snapshot?.device_overrides?.[item.id]);
-        const schemaKey = item.type === 'camera'
-          ? `camera|${camActive ? 1 : 0}|${canRemove ? 1 : 0}|ov${hasOvRow ? 1 : 0}`
-          : `${item.type}|${canCloseup ? 1 : 0}|${canRemove ? 1 : 0}|ov${hasOvRow ? 1 : 0}`;
-
-        if (schemaKey === prevCtrlSchemaKey && box.children.length > 0 && !sliderDrag) {
-          if (item.type === 'lamp') {
-            const lvl = Number(item.level ?? 65);
-            const gradMap = {
-              '暖白': 'linear-gradient(90deg, #fef08a 0%, #fbbf24 100%)',
-              '自然光': 'linear-gradient(90deg, #fef9c3 0%, #fcd34d 100%)',
-              '冷白': 'linear-gradient(90deg, #e0f2fe 0%, #7dd3fc 100%)'
-            };
-            const track = box.querySelector('[data-drag-cap="level"]');
-            if (track) {
-              track.style.setProperty('--pct', `${lvl}%`);
-              track.style.setProperty('--fill-grad', gradMap[item.color_temp] || gradMap['暖白']);
-            }
-            const vEl = el('val-level');
-            if (vEl) vEl.textContent = `${lvl}%`;
-            box.querySelectorAll('[data-enum-cap="color_temp"]').forEach(b => {
-              b.setAttribute('aria-pressed', String((item.color_temp || '暖白') === b.dataset.enumVal));
-              b.disabled = busy;
-            });
-            const cuBtn = box.querySelector('[data-closeup]');
-            if (cuBtn) {
-              cuBtn.setAttribute('aria-pressed', String(isCloseup));
-              cuBtn.textContent = isCloseup ? '返回' : '看细节';
-            }
-            syncSlidingPills(box);
-            return;
-          }
-          if (item.type === 'ac') {
-            const fanOnly = item.mode === '送风';
-            const targetT = Number(item.target ?? 26);
-            const tRow = box.querySelector('.thermo-row');
-            if (tRow) tRow.classList.toggle('is-locked', fanOnly);
-            const numEl = el('val-target');
-            if (numEl && numEl.textContent !== `${targetT}°`) {
-              const dirCls = prevThermoVal !== null && targetT > prevThermoVal ? 'roll-up' : 'roll-down';
-              numEl.textContent = `${targetT}°`;
-              numEl.classList.remove('roll-up', 'roll-down');
-              void numEl.offsetWidth;
-              numEl.classList.add(dirCls);
-            }
-            prevThermoVal = targetT;
-            const minusBtn = box.querySelector('[data-step-delta="-1"]');
-            const plusBtn = box.querySelector('[data-step-delta="1"]');
-            if (minusBtn) minusBtn.disabled = busy || fanOnly || targetT <= 16;
-            if (plusBtn) plusBtn.disabled = busy || fanOnly || targetT >= 30;
-            box.querySelectorAll('[data-enum-cap="mode"]').forEach(b => {
-              b.setAttribute('aria-pressed', String(item.mode === b.dataset.enumVal));
-              b.disabled = busy;
-            });
-            box.querySelectorAll('[data-enum-cap="fan_speed"]').forEach(b => {
-              b.setAttribute('aria-pressed', String(item.fan_speed === b.dataset.enumVal));
-              b.disabled = busy;
-            });
-            syncSlidingPills(box);
-            return;
-          }
-          if (item.type === 'curtain') {
-            const pos = Number(item.position ?? 50);
-            const track = box.querySelector('[data-drag-cap="position"]');
-            if (track) track.style.setProperty('--pct', `${pos}%`);
-            const vEl = el('val-position');
-            if (vEl) vEl.textContent = `${pos}%`;
-            const pBtns = box.querySelectorAll('[data-preset-cap="position"]');
-            if (pBtns.length === 3) {
-              pBtns[0].setAttribute('aria-pressed', String(pos <= 3));
-              pBtns[1].setAttribute('aria-pressed', String(pos > 45 && pos < 55));
-              pBtns[2].setAttribute('aria-pressed', String(pos >= 97));
-            }
-            syncSlidingPills(box);
-            return;
-          }
-          if (item.type === 'camera') {
-            const masked = !item.power || item.mode === '隐私遮蔽';
-            const track = box.querySelector('[data-drag-cap="pan"]');
-            if (track) {
-              const pVal = Number(item.pan ?? 0);
-              const pct = Math.round(((pVal + 60) / 120) * 100);
-              track.style.setProperty('--pct', `${pct}%`);
-              track.classList.toggle('is-locked', masked);
-            }
-            const vPan = el('val-pan');
-            if (vPan) vPan.textContent = `${Number(item.pan ?? 0)}°`;
-            box.querySelectorAll('[data-enum-cap="mode"]').forEach(b => {
-              b.setAttribute('aria-pressed', String((item.mode || '实时看护') === b.dataset.enumVal));
-              b.disabled = busy;
-            });
-            box.querySelectorAll('[data-enum-cap="night_vision"]').forEach(b => {
-              b.setAttribute('aria-pressed', String((item.night_vision || '自动') === b.dataset.enumVal));
-              b.disabled = busy;
-            });
-            const stTxtEl = box.querySelector('[data-cam-mode-badge]');
-            if (stTxtEl) stTxtEl.textContent = item.mode || '实时看护';
-            const wakeBtn = box.querySelector('[data-cam-wake]');
-            if (wakeBtn) wakeBtn.disabled = busy;
-            const rmBtn = box.querySelector('[data-remove]');
-            if (rmBtn) rmBtn.disabled = busy;
-            const relBtn = box.querySelector('[data-rel-dev]');
-            if (relBtn) relBtn.disabled = busy;
-            if (camActive) scheduleCamFeedRefresh(item, null, useFlip ? 240 : 0);
-            syncSlidingPills(box);
-            return;
-          }
-          box.querySelectorAll('[data-drag-cap]').forEach(track => {
-            const ck = track.dataset.dragCap;
-            const dom = caps[ck] || [0, 100];
-            const meta = capMeta[ck] || {};
-            const unit = meta.unit || '';
-            const val = Number(item[ck] ?? dom[0]);
-            const pct = Math.round(((val - dom[0]) / Math.max(1, dom[1] - dom[0])) * 100);
-            track.style.setProperty('--pct', `${pct}%`);
-            const ro = meta.readonly_when;
-            const locked = ro && Object.entries(ro).some(([gk, gv]) => item[gk] === gv);
-            track.classList.toggle('is-locked', Boolean(locked));
-            const vEl = el(`val-${ck}`);
-            if (vEl) vEl.textContent = `${val}${unit}`;
-          });
-          box.querySelectorAll('[data-enum-cap]').forEach(b => {
-            b.setAttribute('aria-pressed', String(item[b.dataset.enumCap] === b.dataset.enumVal));
-            b.disabled = busy;
-          });
-          box.querySelectorAll('[data-bool-cap]').forEach(b => {
-            const cur = Boolean(item[b.dataset.boolCap]);
-            const meta = capMeta[b.dataset.boolCap] || {};
-            b.setAttribute('aria-pressed', String(b.dataset.boolCap === 'locked' ? !cur : cur));
-            b.dataset.boolVal = String(!cur);
-            b.disabled = busy;
-            const lbl = meta.label || b.dataset.boolCap;
-            b.textContent = b.dataset.boolCap === 'locked'
-              ? (cur ? (meta.true_label || '已上锁 · 点击开锁') : (meta.false_label || '已开锁 · 点击上锁'))
-              : `${lbl} · ${cur ? '已开' : '已关'}`;
-          });
-          syncSlidingPills(box);
-          return;
-        }
-
-        const animateSchemaSwap = !useFlip && prevCtrlSchemaKey && prevCtrlSchemaKey !== schemaKey;
-        prevCtrlSchemaKey = schemaKey;
-        if (item.type === 'ac') prevThermoVal = Number(item.target ?? 26);
-
-        if (item.type === 'lamp') {
-          const lvl = Number(item.level ?? 65);
-          const gradMap = {
-            '暖白': 'linear-gradient(90deg, #fef08a 0%, #fbbf24 100%)',
-            '自然光': 'linear-gradient(90deg, #fef9c3 0%, #fcd34d 100%)',
-            '冷白': 'linear-gradient(90deg, #e0f2fe 0%, #7dd3fc 100%)'
-          };
-          const swatches = [
-            { val: '暖白', label: '暖白', hex: '#f59e0b' },
-            { val: '自然光', label: '自然', hex: '#fde047' },
-            { val: '冷白', label: '冷白', hex: '#7dd3fc' }
-          ];
-          box.innerHTML = `
-            <div class="thick-slider" data-drag-cap="level" data-min="1" data-max="100" data-unit="%" style="--pct:${lvl}%;--fill-grad:${gradMap[item.color_temp] || gradMap['暖白']}">
-              <div class="thick-slider-fill"></div>
-              <div class="thick-slider-overlay">
-                <span class="thick-slider-label">${ICONS.sun}<span>亮度</span></span>
-                <span class="thick-slider-val" id="val-level">${lvl}%</span>
-              </div>
-            </div>
-            <div class="ctrl-sub-row">
-              <div class="swatch-bar">
-                ${swatches.map(sw => `
-                  <button type="button" class="swatch-btn" data-enum-cap="color_temp" data-enum-val="${sw.val}" aria-pressed="${(item.color_temp || '暖白') === sw.val}" ${busy ? 'disabled' : ''}>
-                    <span class="swatch-dot" style="background:${sw.hex}"></span><span>${sw.label}</span>
-                  </button>`).join('')}
-              </div>
-              ${canCloseup ? `<button type="button" class="sub-pill" data-closeup aria-pressed="${isCloseup}">${isCloseup ? '返回' : '看细节'}</button>` : ''}
-              ${canRemove && item.mount === 'ceiling' ? `<button type="button" class="sub-pill is-danger" data-remove>移除</button>` : ''}
-            </div>`;
-        } else if (item.type === 'ac') {
-        const fanOnly = item.mode === '送风';
-        const targetT = Number(item.target ?? 26);
-        const modes = caps.mode || ['制冷', '制热', '除湿', '送风'];
-        const speeds = caps.fan_speed || ['静音', '自动', '强风'];
-        box.innerHTML = `
-          <div class="thermo-row ${fanOnly ? 'is-locked' : ''}">
-            <button type="button" class="step-btn" data-step-cap="target" data-step-delta="-1" ${(busy || fanOnly || targetT <= 16) ? 'disabled' : ''}>−</button>
-            <span class="thermo-num" id="val-target">${targetT}°</span>
-            <button type="button" class="step-btn" data-step-cap="target" data-step-delta="1" ${(busy || fanOnly || targetT >= 30) ? 'disabled' : ''}>+</button>
-          </div>
-          <div class="seg-bar">
-            ${modes.map(m => `<button type="button" data-enum-cap="mode" data-enum-val="${esc(m)}" aria-pressed="${item.mode === m}" ${busy ? 'disabled' : ''}>${esc(m)}</button>`).join('')}
-          </div>
-          <div class="seg-bar">
-            ${speeds.map(s => `<button type="button" data-enum-cap="fan_speed" data-enum-val="${esc(s)}" aria-pressed="${item.fan_speed === s}" ${busy ? 'disabled' : ''}>${esc(s)}</button>`).join('')}
-          </div>`;
-      } else if (item.type === 'curtain') {
-        const pos = Number(item.position ?? 50);
-        box.innerHTML = `
-          <div class="thick-slider" data-drag-cap="position" data-min="0" data-max="100" data-unit="%" style="--pct:${pos}%;--fill-grad:linear-gradient(90deg,#99f6e4,#2dd4bf)">
-            <div class="thick-slider-fill"></div>
-            <div class="thick-slider-overlay">
-              <span class="thick-slider-label">${ICONS.curtain}<span>窗帘开合</span></span>
-              <span class="thick-slider-val" id="val-position">${pos}%</span>
-            </div>
-          </div>
-          <div class="seg-bar">
-            <button type="button" data-preset-cap="position" data-preset-val="0" aria-pressed="${pos <= 3}">全关</button>
-            <button type="button" data-preset-cap="position" data-preset-val="50" aria-pressed="${pos > 45 && pos < 55}">半开</button>
-            <button type="button" data-preset-cap="position" data-preset-val="100" aria-pressed="${pos >= 97}">全开</button>
-          </div>`;
-      } else if (item.type === 'camera') {
-        const panVal = Number(item.pan ?? 0);
-        const panPct = Math.round(((panVal + 60) / 120) * 100);
-        const masked = !item.power || item.mode === '隐私遮蔽';
-        const modes = caps.mode || ['实时看护', '移动侦测', '隐私遮蔽'];
-        const nvs = caps.night_vision || ['自动', '开启', '关闭'];
-        const cachedSrc = camLiveFeedMap.get(item.id) || '';
-        const viewportHTML = masked
-          ? `<div class="cam-ctrl-shutter">
-               <span>${!item.power ? '摄像头已休眠' : '镜头已物理遮蔽'}</span>
-               <button type="button" data-cam-wake="${esc(item.id)}" ${busy ? 'disabled' : ''}>恢复实时看护</button>
-             </div>`
-          : `<img id="camDevFeedImg" src="${esc(cachedSrc)}" alt="${esc(item.name)}实时画面">
-             <div class="cam-ctrl-top">
-               <span class="cam-ctrl-status"><span class="cam-live-dot" aria-hidden="true"></span><span data-cam-mode-badge>${esc(item.mode || '实时看护')}</span></span>
-               <div class="cam-ctrl-acts">
-                 <button type="button" class="cam-ctrl-pill" data-cam-ask="${esc(item.id)}">问管家</button>
-                 <button type="button" class="cam-ctrl-pill" data-cam-upload>上传</button>
-               </div>
-             </div>`;
-        box.innerHTML = `
-          <div class="cam-ctrl-viewport">${viewportHTML}</div>
-          <div class="seg-bar">
-            ${modes.map(m => `<button type="button" data-enum-cap="mode" data-enum-val="${esc(m)}" aria-pressed="${(item.mode || '实时看护') === m}" ${busy ? 'disabled' : ''}>${esc(m)}</button>`).join('')}
-          </div>
-          <div class="thick-slider ${masked ? 'is-locked' : ''}" data-drag-cap="pan" data-min="-60" data-max="60" data-unit="°" style="--pct:${panPct}%;--fill-grad:linear-gradient(90deg,#a7f3d0,#10b981)">
-            <div class="thick-slider-fill"></div>
-            <div class="thick-slider-overlay">
-              <span class="thick-slider-label"><span>云台视角</span></span>
-              <span class="thick-slider-val" id="val-pan">${panVal}°</span>
-            </div>
-          </div>
-          <div class="ctrl-sub-row">
-            <div class="seg-bar" style="flex:1">
-              ${nvs.map(v => `<button type="button" data-enum-cap="night_vision" data-enum-val="${esc(v)}" aria-pressed="${(item.night_vision || '自动') === v}" ${busy ? 'disabled' : ''}>夜视·${esc(v)}</button>`).join('')}
-            </div>
-            ${canRemove ? `<button type="button" class="sub-pill is-danger" data-remove>移除</button>` : ''}
-          </div>`;
-        if (camActive) scheduleCamFeedRefresh(item, null, useFlip ? 240 : 0);
-      } else {
-        const capKeys = Object.keys(caps).filter(k => k !== 'power');
-        const boolKeys = capKeys.filter(k => typeof caps[k][0] === 'boolean');
-        const otherKeys = capKeys.filter(k => typeof caps[k][0] !== 'boolean');
-        const mainHtml = otherKeys.map(ck => {
-          const dom = caps[ck], meta = capMeta[ck] || {};
-          const label = meta.label || ck, unit = meta.unit || '', val = item[ck];
-          if (typeof dom[0] === 'number') {
-            const pct = Math.round(((Number(val) - dom[0]) / Math.max(1, dom[1] - dom[0])) * 100);
-            const ro = meta.readonly_when;
-            const locked = ro && Object.entries(ro).some(([gk, gv]) => item[gk] === gv);
-            return `
-              <div class="thick-slider ${locked ? 'is-locked' : ''}" data-drag-cap="${esc(ck)}" data-min="${dom[0]}" data-max="${dom[1]}" data-unit="${esc(unit)}" style="--pct:${pct}%;--fill-grad:linear-gradient(90deg,#a7f3d0,#34d399)">
-                <div class="thick-slider-fill"></div>
-                <div class="thick-slider-overlay">
-                  <span class="thick-slider-label">${esc(label)}</span>
-                  <span class="thick-slider-val" id="val-${esc(ck)}">${esc(val)}${esc(unit)}</span>
-                </div>
-              </div>`;
-          }
-          return `<div class="seg-bar">${dom.map(opt => `<button type="button" data-enum-cap="${esc(ck)}" data-enum-val="${esc(opt)}" aria-pressed="${val === opt}" ${busy ? 'disabled' : ''}>${esc(opt)}</button>`).join('')}</div>`;
-        }).join('');
-        const boolRowHtml = (boolKeys.length || canRemove) ? `
-          <div class="ctrl-sub-row" style="flex-wrap:wrap">
-            ${boolKeys.map(ck => {
-              const meta = capMeta[ck] || {};
-              const cur = Boolean(item[ck]);
-              const txt = ck === 'locked'
-                ? (cur ? (meta.true_label || '已上锁 · 点击开锁') : (meta.false_label || '已开锁 · 点击上锁'))
-                : `${meta.label || ck} · ${cur ? '已开' : '已关'}`;
-              const pressed = ck === 'locked' ? !cur : cur;
-              return `<button type="button" class="sub-pill" data-bool-cap="${esc(ck)}" data-bool-val="${String(!cur)}" aria-pressed="${pressed}" ${busy ? 'disabled' : ''}>${esc(txt)}</button>`;
-            }).join('')}
-            ${canRemove ? `<button type="button" class="sub-pill is-danger" data-remove ${busy ? 'disabled' : ''}>移除</button>` : ''}
-          </div>` : '';
-        box.innerHTML = mainHtml + boolRowHtml;
-      }
-
-      if (snapshot?.role !== 'guest' && snapshot?.device_overrides?.[item.id]) {
-        box.insertAdjacentHTML('beforeend', `
-          <div class="ctrl-ov-row">
-            <span>当前为手动设定</span>
-            <button type="button" class="sub-pill" data-rel-dev="${esc(item.id)}" ${busy ? 'disabled' : ''}>恢复自动</button>
-          </div>`);
-      }
-
-        if (animateSchemaSwap) {
-          box.classList.remove('is-switching');
-          box.classList.add('is-switching');
-        }
+        renderDeviceControlsInto(box, item, useFlip);
+        prevCtrlSchemaKey = box.dataset.ctrlSchemaKey || '';
       };
 
       const runExpandUpdate = () => {
@@ -3839,14 +3863,30 @@
         const did = catDevRow.dataset.catDevOpen || catDevRow.dataset.catDev;
         const it = localPlan?.items.find(x => x.id === did);
         if (it) {
-          const rm = roomOfPlanItem(it);
-          expandedCategoryKey = null;
-          if (rm && !rm.restricted) lookAtRoom(rm.id);
-          else renderRooms();
-          expandedDeviceId = did;
+          expandedDeviceId = (expandedDeviceId === did) ? null : did;
           activeDeviceId = did;
-          renderDevices(true);
+          if (expandedDeviceId) {
+            const vis = deviceVisuals.get(did);
+            if (vis) {
+              focusPoint = vis.worldPos.clone();
+              zoom = Math.max(zoom, 1.35);
+              move({ speed: 10.5 });
+            }
+          }
           updateSelectionRing(true);
+          renderDevices(false);
+          const inlineEl = ctrlHost.querySelector('.cat-inline-ctrl');
+          if (inlineEl && !reduced.matches) {
+            inlineEl.style.transformOrigin = 'top center';
+            inlineEl.animate(
+              [
+                { opacity: 0, transform: 'translate3d(0, -6px, 0) scaleY(0.95)' },
+                { opacity: 1, transform: 'translate3d(0, 0, 0) scaleY(1)' }
+              ],
+              { duration: 200, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' }
+            );
+            inlineEl.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+          }
         }
         return;
       }

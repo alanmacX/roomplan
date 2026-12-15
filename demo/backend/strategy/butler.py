@@ -1742,11 +1742,21 @@ class HomeHubButlerRouter:
         is_pending_reply = has_pending and not self.slot_engine._has_action_or_query_verb(text)
         is_cancel = any(text == w or text.startswith(w) for w in CANCEL_WORDS)
         llm_online = self._is_llm_online()
+        force_llm_kw = ("智人" in text) and router_mode not in ("force_offline", "force_vlm") and not is_cancel
+        llm_text = (re.sub(r"智人[\s，,：:、!！?？]*", "", text).strip() or text) if force_llm_kw else text
 
         # JEV Decoder-Free Pre-Routing Classifier (Apple Silicon MLX)
         jev_res = None
         jev_routing: dict | None = None
-        if self.jev_provider.is_online() and not is_pending_reply and not is_cancel and router_mode != "force_offline":
+        if force_llm_kw:
+            jev_routing = {
+                "intent": "llm_forced",
+                "confidence": 1.0,
+                "route": "llm_harness",
+                "latency_ms": 0.0,
+                "backend": "keyword_override",
+            }
+        elif self.jev_provider.is_online() and not is_pending_reply and not is_cancel and router_mode != "force_offline":
             jev_res = self.jev_provider.predict(
                 JEVPerceptionInput(
                     text=text,
@@ -1770,6 +1780,7 @@ class HomeHubButlerRouter:
             key, m, body, role, text, camera_b64, camera_room, active_room,
             actor_id, router_mode, session, vis_plan, types_map, t0,
             has_visual, is_pending_reply, is_cancel, llm_online, jev_res,
+            force_llm_kw=force_llm_kw, llm_text=llm_text,
         )
         self._record_turn(session, text, res, time.time())
         return self._attach_routing(res, jev_routing)
@@ -1780,6 +1791,7 @@ class HomeHubButlerRouter:
         actor_id: str | None, router_mode: str, session: dict, vis_plan: dict,
         types_map: dict, t0: float, has_visual: bool, is_pending_reply: bool,
         is_cancel: bool, llm_online: bool, jev_res,
+        force_llm_kw: bool = False, llm_text: str | None = None,
     ) -> dict:
         hist_ctx = list(session.get("history") or [])
         focus_ctx = {"room_id": session.get("room_id"), "device_id": session.get("device_id")}
@@ -1803,6 +1815,18 @@ class HomeHubButlerRouter:
                 )
                 if h_res is not None:
                     return self._format_harness_reply(key, m, text, role, session, t0, h_res)
+        elif force_llm_kw and llm_online:
+            h_res = self.harness.run(
+                key, m, vis_plan, llm_text or text, role,
+                camera_b64=camera_b64,
+                camera_room=camera_room,
+                room_Normalizer=self.slot_engine._extract_rooms,
+                actor_id=actor_id,
+                history=hist_ctx,
+                focus_ctx=focus_ctx,
+            )
+            if h_res is not None:
+                return self._format_harness_reply(key, m, text, role, session, t0, h_res)
         elif is_ctx_followup:
             h_res = self.harness.run(
                 key, m, vis_plan, text, role,

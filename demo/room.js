@@ -944,6 +944,26 @@
         const match = wKey === '雾霾' ? (Number(clim.pm25 || 0) >= 75) : (weather.includes(wKey) && Number(clim.pm25 || 0) < 75);
         btn.setAttribute('aria-pressed', String(match));
       });
+      syncButlerPlaceholder();
+    }
+
+    function syncButlerPlaceholder(activeMember = null) {
+      const butlerInp = el('butlerInput');
+      if (!butlerInp) return;
+      const isGuest = snapshot?.role === 'guest';
+      let member = activeMember;
+      if (!member && !isGuest && Array.isArray(snapshot?.members)) {
+        const ms = snapshot.members;
+        member = ms.find(m => m.id === snapshot?.active_member_id) || ms[0] || null;
+      }
+      const h = getEffectiveHour();
+      const greet = (h >= 5 && h < 11) ? '早上好'
+        : (h >= 11 && h < 14) ? '中午好'
+        : (h >= 14 && h < 18) ? '下午好'
+        : '晚上好';
+      butlerInp.placeholder = (!isGuest && member?.name)
+        ? `${member.name}，${greet}！`
+        : `${greet}！`;
     }
     let lastTopologySig = '';
 
@@ -1749,11 +1769,7 @@
           if (heroPeers) heroPeers.innerHTML = '';
         }
       }
-      if (butlerInp) {
-        butlerInp.placeholder = (!isGuest && activeMember)
-          ? `${activeMember.name}，想调灯、问温度或说「我要睡了」？`
-          : '想调灯、问温度或切换场景？';
-      }
+      syncButlerPlaceholder(activeMember);
 
       // Rooms (For guests, quietly omit restricted rooms so there are zero awkward locked buttons!)
       if (localPlan) {

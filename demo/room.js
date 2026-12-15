@@ -833,7 +833,7 @@
       const weather = clim.weather || '多云';
       const isSimPinned = localScrubHour !== null || (typeof snapshot?.climate?.sim_hour === 'number' && Number.isFinite(snapshot.climate.sim_hour));
       const atmosKey = `${Math.round(h * 60)}|${weather}|${clim.pm25 ?? 36}`;
-      const textKey = `${atmosKey}|${clim.outdoor ?? ''}|${clim.ambient_lux ?? clim.lux ?? ''}|${isSimPinned}`;
+      const textKey = `${atmosKey}|${clim.outdoor ?? ''}|${clim.indoor ?? ''}|${clim.humidity ?? ''}|${clim.ambient_lux ?? clim.lux ?? ''}|${isSimPinned}`;
 
       if (atmosKey !== lastAtmosKey) {
         lastAtmosKey = atmosKey;
@@ -966,7 +966,9 @@
         if (el('twClockBig')) el('twClockBig').textContent = clk;
         const outT = clim.outdoor !== undefined ? `${Math.round(Number(clim.outdoor))}°` : '24°';
         if (el('weatherText')) el('weatherText').textContent = `${weather} ${outT}`;
-        if (el('twMeta')) el('twMeta').textContent = `自然光 ${Math.round(Number(clim.ambient_lux ?? clim.lux ?? 110))} lx · PM2.5 ${clim.pm25 ?? 36}`;
+        const inT = Number(clim.indoor ?? 25).toFixed(1);
+        const rh = Math.round(Number(clim.humidity ?? 55));
+        if (el('twMeta')) el('twMeta').textContent = `室内 ${inT}° · 湿度 ${rh}% · PM2.5 ${clim.pm25 ?? 36}`;
         const rng = el('twHourRange');
         if (rng && localScrubHour === null && document.activeElement !== rng) rng.value = String(h.toFixed(1));
         el('twWeatherBtns')?.querySelectorAll('[data-w]').forEach(btn => {
@@ -1864,6 +1866,14 @@
         }
         return '<span class="scene-av is-custom" aria-hidden="true"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.8 4.4L18.2 9l-4.4 1.8L12 15.2l-1.8-4.4L5.8 9l4.4-1.6z"/></svg></span>';
       };
+      const members = (snapshot?.role !== 'guest' && Array.isArray(snapshot?.members)) ? snapshot.members : [];
+      const activeMember = members.find(m => m.id === snapshot?.active_member_id) || members[0] || null;
+      let effectiveSceneMode = snapshot?.mode || 'normal';
+      if (members.length > 1 && activeMember) {
+        if (activeMember.presence === 'away') effectiveSceneMode = 'away';
+        else if (activeMember.presence === 'arriving') effectiveSceneMode = 'arriving';
+        else if (activeMember.sleeping) effectiveSceneMode = 'sleep';
+      }
       const sceneStrip = el('sceneStrip');
       const curSceneBtns = [...sceneStrip.querySelectorAll('button[data-scene]')];
       if (curSceneBtns.length === sOrder.length && curSceneBtns.every((b, i) => b.dataset.scene === sOrder[i])) {
@@ -1873,18 +1883,15 @@
           const lblEl = b.querySelector('.scene-lbl');
           if (lblEl) lblEl.textContent = label;
           else b.innerHTML = `${sceneAvatarHTML(sid)}<span class="scene-lbl">${esc(label)}</span>`;
-          b.setAttribute('aria-pressed', String((snapshot?.mode || 'normal') === sid));
+          b.setAttribute('aria-pressed', String(effectiveSceneMode === sid));
         });
       } else {
         sceneStrip.classList.remove('has-pill-thumb');
         sceneStrip.innerHTML = sOrder.map(sid => {
           const label = sNames[sid] || scenes[sid]?.name || sid;
-          return `<button type="button" data-scene="${esc(sid)}" aria-pressed="${(snapshot?.mode || 'normal') === sid}">${sceneAvatarHTML(sid)}<span class="scene-lbl">${esc(label)}</span></button>`;
+          return `<button type="button" data-scene="${esc(sid)}" aria-pressed="${effectiveSceneMode === sid}">${sceneAvatarHTML(sid)}<span class="scene-lbl">${esc(label)}</span></button>`;
         }).join('');
       }
-
-      const members = (snapshot?.role !== 'guest' && Array.isArray(snapshot?.members)) ? snapshot.members : [];
-      const activeMember = members.find(m => m.id === snapshot?.active_member_id) || members[0] || null;
       const heroDock = el('userHeroDock');
       const heroBtn = el('activeUserBtn');
       const heroPeers = el('userHeroPeers');
@@ -3158,8 +3165,7 @@
       try {
         const res = await api.scene(currentKey, sid, {
           active_room: selectedRoom || activeResidentRoom() || null,
-          actor_id: snapshot?.role !== 'guest' ? (snapshot?.active_member_id || null) : null,
-          force_whole_home: ['normal', 'arriving', 'home', 'away', 'sleep'].includes(sid)
+          actor_id: snapshot?.role !== 'guest' ? (snapshot?.active_member_id || null) : null
         });
         if (res.needs_room && res.options?.length) {
           strip.querySelectorAll('button[data-scene]').forEach(btn => {
@@ -3175,7 +3181,6 @@
           return;
         }
         applySnapshot(res, false);
-        if (res.explanation) showToast(res.explanation);
       } catch (err) {
         strip.querySelectorAll('button[data-scene]').forEach(btn => {
           btn.setAttribute('aria-pressed', String(btn.dataset.scene === prevMode));

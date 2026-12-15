@@ -869,6 +869,23 @@ class StrategyEngine:
                         "explanation": res["explanation"],
                         "skipped": [],
                     }
+            elif mode == "normal":
+                if actor_mb.get("presence") != "home":
+                    res = self.member_event(key, m, actor_mb["id"], "arrive", role=role)
+                    return {
+                        "mode": m.get("mode", "normal"),
+                        "scoped_to_member": actor_mb["id"],
+                        "explanation": res["explanation"],
+                        "skipped": [],
+                    }
+                if actor_mb.get("sleeping"):
+                    res = self.member_event(key, m, actor_mb["id"], "wake", role=role)
+                    return {
+                        "mode": m.get("mode", "normal"),
+                        "scoped_to_member": actor_mb["id"],
+                        "explanation": res["explanation"],
+                        "skipped": [],
+                    }
             elif mode == "arriving":
                 other_home = any(
                     x["id"] != actor_mb["id"] and x.get("presence") == "home"
@@ -882,6 +899,23 @@ class StrategyEngine:
                         "explanation": res["explanation"],
                         "skipped": [],
                     }
+            elif mode == "normal":
+                if actor_mb.get("presence") != "home":
+                    res = self.member_event(key, m, actor_mb["id"], "arrive", role=role)
+                    return {
+                        "mode": m.get("mode", "normal"),
+                        "scoped_to_member": actor_mb["id"],
+                        "explanation": res["explanation"],
+                        "skipped": [],
+                    }
+                if actor_mb.get("sleeping"):
+                    res = self.member_event(key, m, actor_mb["id"], "wake", role=role)
+                    return {
+                        "mode": m.get("mode", "normal"),
+                        "scoped_to_member": actor_mb["id"],
+                        "explanation": res["explanation"],
+                        "skipped": [],
+                    }
             elif mode == "home":
                 other_home = any(
                     x["id"] != actor_mb["id"] and x.get("presence") == "home"
@@ -889,6 +923,23 @@ class StrategyEngine:
                 )
                 if other_home:
                     res = self.member_event(key, m, actor_mb["id"], "arrive", role=role)
+                    return {
+                        "mode": m.get("mode", "normal"),
+                        "scoped_to_member": actor_mb["id"],
+                        "explanation": res["explanation"],
+                        "skipped": [],
+                    }
+            elif mode == "normal":
+                if actor_mb.get("presence") != "home":
+                    res = self.member_event(key, m, actor_mb["id"], "arrive", role=role)
+                    return {
+                        "mode": m.get("mode", "normal"),
+                        "scoped_to_member": actor_mb["id"],
+                        "explanation": res["explanation"],
+                        "skipped": [],
+                    }
+                if actor_mb.get("sleeping"):
+                    res = self.member_event(key, m, actor_mb["id"], "wake", role=role)
                     return {
                         "mode": m.get("mode", "normal"),
                         "scoped_to_member": actor_mb["id"],
@@ -1102,17 +1153,28 @@ class StrategyEngine:
         return bool(m.get("device_overrides", {}).get(ac["id"]))
 
     def sync_live_weather(self, key: str, m: dict, city: str = "上海") -> dict:
-        """Fetch real outdoor weather & PM2.5 and run full environmental rules."""
+        """Fetch real outdoor weather & PM2.5, update season/indoor baseline, and run environmental rules."""
         clim = m["climate"]
         prev_hour = self._current_hour(clim)
+        was_live = bool(clim.get("weather_live"))
         w = fetch_live_weather(city=city)
-        clim["outdoor"] = w["outdoor"]
+        out_t = float(w["outdoor"])
+        clim["outdoor"] = out_t
         clim["outdoor_humidity"] = w["outdoor_humidity"]
         clim["weather"] = w["weather"]
         clim["pm25"] = w["pm25"]
         clim["weather_city"] = w["city"]
         clim["weather_live"] = w["live"]
+        clim["stale_sim"] = False
         clim["updated_ts"] = time.time()
+        clim["season"] = "冬" if out_t <= 14.0 else ("夏" if out_t >= 27.0 else "春秋")
+        any_hvac = any(
+            it.get("power") and it.get("type") in ("ac", "floor_heat")
+            for it in m.get("plan", {}).get("items", [])
+        )
+        if not was_live or (not any_hvac and abs(float(clim.get("indoor", 25.0)) - out_t) > 15.0):
+            clim["indoor"] = round(max(15.0, min(29.0, out_t * 0.45 + 13.5)), 1)
+            clim["humidity"] = max(35, min(80, int(round(float(w["outdoor_humidity"]) * 0.85))))
         h_now = clim.get("sim_hour")
         if h_now is None:
             dt = datetime.now()
@@ -1473,7 +1535,8 @@ class StrategyEngine:
             return expl
 
         # Edge Case 2: Spring/Autumn multi-objective conflict (Ventilation vs High-Humidity Dehumidification)
-        if season in ("春", "秋"):
+        # If indoor is already extreme cold (<18°C) or hot (>27.5°C), fall through to active heating/cooling.
+        if season in ("春", "秋", "春秋") and (humidity > 75 or (18.0 <= indoor <= 27.5)):
             if humidity > 75:
                 for ac in acs:
                     rm = room_for_item(m["plan"], ac)
@@ -1500,7 +1563,7 @@ class StrategyEngine:
             return expl
 
         # Summer (24–28°C) & Winter (18–22°C) dynamic comfort calculation + humidity compensation + ±1°C hysteresis
-        cooling = (season == "夏")
+        cooling = (season == "夏") or (season not in ("冬", "春", "秋", "春秋") and outdoor >= 20.0) or (season in ("春", "秋", "春秋") and indoor > 27.5)
         base = 25.2 if cooling else 20.0
         raw_target = base + 0.12 * (indoor - base) + 0.08 * (outdoor - (30.0 if cooling else 8.0))
         if cooling and humidity >= 70:
@@ -1965,12 +2028,97 @@ class StrategyEngine:
         self.repo.write_model(key, m)
         return {"applied": len(res)}
 
+    def _simulate_indoor_sensors(self, m: dict, now: float) -> bool:
+        """Simulate closed-loop indoor temp, humidity & PM2.5 responses from running HVAC/purifiers/humidifiers."""
+        clim = m.get("climate")
+        if not isinstance(clim, dict) or clim.get("stale_sim"):
+            return False
+        changed = False
+        if now - float(clim.get("updated_ts", 0)) >= 60.0:
+            clim["updated_ts"] = now
+            changed = True
+        if now - float(clim.get("sim_ts", 0)) < 3.0:
+            return changed
+
+        clim["sim_ts"] = now
+        items = m.get("plan", {}).get("items", [])
+        outdoor = float(clim.get("outdoor", 24.0))
+        indoor = float(clim.get("indoor", 24.0))
+        humidity = int(round(float(clim.get("humidity", 55))))
+        pm25 = int(round(float(clim.get("pm25", 35))))
+
+        hvac_targets = []
+        dehum_targets = []
+        hum_targets = []
+        purifier_rate = 0
+        cooling_dehum = False
+        for it in items:
+            if not it.get("power"):
+                continue
+            t = it.get("type")
+            if t == "ac":
+                mode = it.get("mode", "制冷")
+                if mode in ("制冷", "制热", "除湿"):
+                    hvac_targets.append(float(it.get("target", 25.0)))
+                if mode in ("制冷", "除湿"):
+                    cooling_dehum = True
+            elif t == "floor_heat":
+                hvac_targets.append(float(it.get("heat_temp", it.get("target", 22.0))))
+            elif t == "dehumidifier":
+                dehum_targets.append(float(it.get("target_rh", 50)))
+            elif t == "humidifier":
+                hum_targets.append(float(it.get("target_rh", 55)))
+            elif t == "purifier":
+                mode = it.get("mode", "自动")
+                spd = int(it.get("fan_level", 2) or 2)
+                purifier_rate = max(purifier_rate, 5 if mode == "强力" or spd >= 4 else (2 if mode == "睡眠" else 3))
+
+        if hvac_targets:
+            tgt_t = sum(hvac_targets) / len(hvac_targets)
+            diff_t = tgt_t - indoor
+            if abs(diff_t) > 0.08:
+                step_t = max(-0.25, min(0.25, diff_t * 0.35))
+                next_t = round(indoor + step_t, 1)
+                if next_t != indoor:
+                    clim["indoor"] = next_t
+                    changed = True
+        else:
+            passive_t = max(14.0, min(30.0, outdoor * 0.45 + 13.5))
+            diff_t = passive_t - indoor
+            if abs(diff_t) >= 0.2:
+                next_t = round(indoor + (0.1 if diff_t > 0 else -0.1), 1)
+                if next_t != indoor:
+                    clim["indoor"] = next_t
+                    changed = True
+
+        if dehum_targets:
+            tgt_rh = min(dehum_targets)
+            if humidity > tgt_rh:
+                clim["humidity"] = max(25, int(round(tgt_rh)) if humidity - tgt_rh <= 1 else humidity - 1)
+                changed = True
+        elif hum_targets:
+            tgt_rh = max(hum_targets)
+            if humidity < tgt_rh:
+                clim["humidity"] = min(90, int(round(tgt_rh)) if tgt_rh - humidity <= 1 else humidity + 1)
+                changed = True
+        elif cooling_dehum and humidity > 52:
+            clim["humidity"] = max(45, humidity - 1)
+            changed = True
+
+        if purifier_rate and pm25 > 10:
+            clim["pm25"] = max(10, pm25 - purifier_rate)
+            changed = True
+
+        return changed
+
     def tick_background(self) -> None:
-        """Periodic timer checking delayed scene actions, two-stage grace pre-dimming, vacancy & 3h inspection."""
+        """Periodic timer checking delayed scene actions, physical sensors, grace pre-dimming & 3h inspection."""
         now = time.time()
         for key in self.repo.list_plan_keys():
             m = self.repo.read_model(key)
             changed = False
+            if self._simulate_indoor_sensors(m, now):
+                changed = True
 
             # Periodic 3-hour silent home inspection
             if now - float(m.get("last_inspect_ts", 0)) >= 3600 * 3:

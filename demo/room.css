@@ -2158,15 +2158,22 @@ dialog::backdrop {
   height: min(650px, 88vh);
   margin: auto;
   overflow: hidden;
-  background: var(--glass);
+  background: rgba(24, 32, 44, 0.78);
   background-clip: padding-box;
-  -webkit-backdrop-filter: var(--glass-blur);
-  backdrop-filter: var(--glass-blur);
+  -webkit-backdrop-filter: blur(36px) saturate(180%);
+  backdrop-filter: blur(36px) saturate(180%);
   border: 1px solid var(--glass-edge);
   color: var(--glass-ink);
   box-shadow: var(--shadow);
 }
-.manage-modal::backdrop { background: rgba(10, 18, 28, 0.14); }
+:root[data-theme="day"] .manage-modal {
+  background: rgba(244, 247, 252, 0.84);
+}
+.manage-modal::backdrop {
+  background: rgba(10, 18, 28, 0.28);
+  -webkit-backdrop-filter: blur(4px);
+  backdrop-filter: blur(4px);
+}
 
 .siri-risk-box {
   margin-top: 8px;
@@ -2999,26 +3006,54 @@ dialog::backdrop {
 .mg-sleep-link { align-self: start; text-align: left; }
 
 /* Apple Shortcuts-style Automation Flow Blocks */
+.mg-sc-tpl-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.mg-sc-tpl-btn {
+  height: 28px;
+  padding: 0 11px;
+  border-radius: 999px;
+  font-size: .75rem;
+  font-weight: 580;
+  background: var(--glass-pill);
+  color: var(--glass-ink);
+  border: 1px solid var(--glass-border);
+  transition: background-color 0.14s ease, border-color 0.14s ease;
+}
+.mg-sc-tpl-btn:hover { background: var(--glass-pill-hover); color: var(--glass-strong); }
+.mg-sc-summary {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  padding: 9px 12px;
+  border-radius: 13px;
+  background: var(--glass-pill);
+  border: 1px solid var(--glass-border);
+  font-size: .8rem;
+  color: var(--glass-strong);
+}
+.mg-sc-summary strong {
+  font-size: .72rem;
+  font-weight: 680;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--glass-card);
+  color: var(--glass-sub);
+  flex: none;
+}
+.mg-sc-summary span { flex: 1; min-width: 180px; line-height: 1.45; }
 .mg-sc-flow {
   position: relative;
   display: flex;
   flex-direction: column;
   gap: 12px;
 }
-.mg-sc-flow::before {
-  content: '';
-  position: absolute;
-  left: 20px;
-  top: 28px;
-  bottom: 28px;
-  width: 2px;
-  background: var(--glass-border-strong);
-  border-radius: 2px;
-  pointer-events: none;
-}
 .mg-sc-block {
   position: relative;
-  z-index: 1;
   display: grid;
   gap: 10px;
   min-width: 0;
@@ -3026,6 +3061,17 @@ dialog::backdrop {
   border: 1px solid var(--glass-border);
   border-radius: 16px;
   background: var(--glass-card);
+}
+.mg-sc-block + .mg-sc-block::before {
+  content: '';
+  position: absolute;
+  top: -12px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 2px;
+  height: 12px;
+  background: var(--glass-border-strong);
+  pointer-events: none;
 }
 .mg-sc-head {
   display: flex;

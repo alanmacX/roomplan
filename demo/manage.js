@@ -1012,10 +1012,18 @@ window.createHomeManageStudio = function createHomeManageStudio(ctx) {
       ['anyone_sleeping', '有人正在休息时'],
       ['nobody_sleeping', '全员都清醒时']
     ];
+    const isNewRule = !rules().some(saved => saved.id === rule.id);
     return `<div class="mg-head"><div class="mg-head-links">
       <button type="button" class="mg-act-btn" data-rule-back ${busy}>← 返回</button>
-      <h3>${rules().some(saved => saved.id === rule.id) ? '编辑规则' : '新建规则'}</h3></div></div>
+      <h3>${isNewRule ? '新建规则' : '编辑规则'}</h3></div></div>
+      ${isNewRule ? `<div class="mg-sc-tpl-row">
+        <button type="button" class="mg-sc-tpl-btn" data-rule-tpl="cool_hot" ${busy}>室内过热自动制冷</button>
+        <button type="button" class="mg-sc-tpl-btn" data-rule-tpl="heat_cold" ${busy}>室内过冷自动制热</button>
+        <button type="button" class="mg-sc-tpl-btn" data-rule-tpl="purify_pm" ${busy}>空气偏重自动净化</button>
+        <button type="button" class="mg-sc-tpl-btn" data-rule-tpl="corridor_night" ${busy}>深夜走廊有人亮夜灯</button>
+      </div>` : ''}
       <form id="mgRuleForm" class="mg-card">
+        <div class="mg-sc-summary"><strong>规则预览</strong><span id="mgRulePreview">${esc(describeRule(rule))}</span></div>
         <label class="field-box"><span>规则名称</span><input name="ruleName" value="${esc(rule.name)}" required></label>
         <div class="mg-sc-flow">
           <section class="mg-sc-block is-when">
@@ -1882,15 +1890,18 @@ window.createHomeManageStudio = function createHomeManageStudio(ctx) {
       state.ruleDraft.name = e.target.value;
     } else if (state.ruleDraft && e.target.name === 'ruleValue') {
       state.ruleDraft.trigger.value = e.target.value;
+      const pv = document.getElementById('mgRulePreview'); if (pv) pv.textContent = describeRule(state.ruleDraft);
     } else if (e.target.id === 'mgEdName') {
       state.edName = e.target.value;
     } else if (state.ruleDraft && e.target.name === 'ruleTime') {
       const value = e.target.value;
       const [hours, minutes] = value.split(':').map(Number);
       state.ruleDraft.trigger.hour = value ? hours + minutes / 60 : null;
+      const pv = document.getElementById('mgRulePreview'); if (pv) pv.textContent = describeRule(state.ruleDraft);
     } else if (state.ruleDraft && e.target.matches('[data-rule-range]')) {
       setRuleCap(state.ruleDraft, e.target.dataset.ruleRange, Number(e.target.value));
       e.target.nextElementSibling.textContent = e.target.value + '%';
+      const pv = document.getElementById('mgRulePreview'); if (pv) pv.textContent = describeRule(state.ruleDraft);
     } else if (e.target.matches('[data-group-position]')) {
       const group = groupForControl(e.target);
       if (group) {
@@ -2098,6 +2109,58 @@ window.createHomeManageStudio = function createHomeManageStudio(ctx) {
       const rule = rules().find(rule => rule.id === t.closest('[data-rule-id]')?.dataset.ruleId);
       if (t.closest('[data-rule-back]')) { state.ruleDraft = null; state.ruleRow = null; render(); return; }
       if (t.closest('[data-rule-new]')) { openRuleEditor(); render(); return; }
+      const ruleTplBtn = t.closest('[data-rule-tpl]');
+      if (ruleTplBtn && state.ruleDraft) {
+        const key = ruleTplBtn.dataset.ruleTpl;
+        const baseId = state.ruleDraft.id;
+        const RULE_PRESETS = {
+          cool_hot: {
+            name: '室内过热自动制冷',
+            trigger: { kind: 'metric', metric: 'indoor', op: '>=', value: 28 },
+            conditions: [],
+            action_type: 'cluster_role',
+            scope: 'whole_home',
+            target_role: 'hvac',
+            actions: [{ capability: 'power', value: true }, { capability: 'mode', value: '制冷' }]
+          },
+          heat_cold: {
+            name: '室内过冷自动制热',
+            trigger: { kind: 'metric', metric: 'indoor', op: '<=', value: 16 },
+            conditions: [],
+            action_type: 'cluster_role',
+            scope: 'whole_home',
+            target_role: 'hvac',
+            actions: [{ capability: 'power', value: true }, { capability: 'mode', value: '制热' }]
+          },
+          purify_pm: {
+            name: '空气偏重自动净化',
+            trigger: { kind: 'metric', metric: 'pm25', op: '>=', value: 75 },
+            conditions: [],
+            action_type: 'cluster_role',
+            scope: 'whole_home',
+            target_role: 'air_purifier',
+            actions: [{ capability: 'power', value: true }, { capability: 'mode', value: '强力' }]
+          },
+          corridor_night: {
+            name: '深夜走廊有人亮夜灯',
+            trigger: { kind: 'occupancy', room: 'corridor', state: 'occupied' },
+            conditions: [{ kind: 'time_window', value: 'night' }],
+            action_type: 'cluster_role',
+            scope: 'corridor',
+            target_role: 'lighting',
+            actions: [{ capability: 'power', value: true }, { capability: 'level', value: 20 }]
+          }
+        };
+        const preset = RULE_PRESETS[key];
+        if (preset) {
+          openRuleEditor({
+            id: baseId, builtin: false, enabled: true, device_id: null, scene_id: null,
+            ...preset
+          });
+          render();
+          return;
+        }
+      }
       if (t.closest('[data-rule-edit]') && rule) { openRuleEditor(rule); render(); return; }
       if (t.closest('[data-rule-toggle]') && rule) {
         return updateRules(() => ctx.api.upsertAutomation(ctx.getKey(), { ...rule, enabled: !rule.enabled }), rule.enabled ? '规则已关闭' : '规则已开启');

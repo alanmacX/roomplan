@@ -596,6 +596,29 @@
     let localPlan = null;
     let activeDeviceId = null;
     let expandedDeviceId = null;
+    let expandedCategoryKey = null;
+    const HOME_CATEGORIES = [
+      { key: 'lighting', label: '灯光', unit: '盏', types: ['lamp', 'switch'], orbCls: 'is-light', icon: ICONS.bulb },
+      { key: 'climate', label: '空调', unit: '台', types: ['ac'], orbCls: 'is-cool', icon: ICONS.snow },
+      { key: 'curtain', label: '窗帘', unit: '扇', types: ['curtain'], orbCls: 'is-curtain', icon: ICONS.curtain },
+      { key: 'air', label: '环境净化', unit: '台', types: ['purifier', 'humidifier', 'dehumidifier', 'fan'], orbCls: 'is-cool', icon: ICONS.wind },
+      { key: 'security', label: '安防监控', unit: '台', types: ['camera', 'lock'], orbCls: 'is-cam', icon: ICONS.camera },
+      { key: 'media', label: '影音家电', unit: '台', types: ['speaker', 'vacuum', 'outlet'], orbCls: 'is-speaker', icon: ICONS.speaker }
+    ];
+    function groupDevicesByCategory(smarts) {
+      const buckets = new Map(HOME_CATEGORIES.map(c => [c.key, []]));
+      for (const it of smarts) {
+        const match = HOME_CATEGORIES.find(c => c.types.includes(it.type)) || HOME_CATEGORIES[HOME_CATEGORIES.length - 1];
+        buckets.get(match.key).push(it);
+      }
+      return HOME_CATEGORIES
+        .map(cat => {
+          const items = buckets.get(cat.key) || [];
+          const onCount = items.filter(isItemOn).length;
+          return { ...cat, items, onCount };
+        })
+        .filter(c => c.items.length > 0);
+    }
     let busyDevices = new Set();
     let camAttachment = null;
     const camLiveFeedMap = new Map();
@@ -2354,18 +2377,18 @@
         box.style.transformOrigin = '';
       }
       const firstTops = new Map();
-      chipsEl.querySelectorAll('.acc-tile[data-dev]').forEach(tile => {
+      chipsEl.querySelectorAll('.acc-tile[data-dev], .acc-tile[data-cat]').forEach(tile => {
         tile._flipAnim?.cancel();
         tile._flipAnim = null;
-        firstTops.set(tile.dataset.dev, tile.getBoundingClientRect().top);
+        firstTops.set(tile.dataset.dev || tile.dataset.cat, tile.getBoundingClientRect().top);
       });
 
       mutateFn();
 
       const nextRow = (box && !box.hidden) ? (box.dataset.drawerRow || '') : '';
       const tileMoves = [];
-      chipsEl.querySelectorAll('.acc-tile[data-dev]').forEach(tile => {
-        const fTop = firstTops.get(tile.dataset.dev);
+      chipsEl.querySelectorAll('.acc-tile[data-dev], .acc-tile[data-cat]').forEach(tile => {
+        const fTop = firstTops.get(tile.dataset.dev || tile.dataset.cat);
         if (fTop === undefined) return;
         const dy = fTop - tile.getBoundingClientRect().top;
         if (Math.abs(dy) > 0.5) tileMoves.push({ tile, dy });
@@ -2411,27 +2434,7 @@
     function renderDevices(useFlip = false) {
       if (!localPlan) return;
       const smarts = localPlan.items.filter(it => Object.keys(types[it.type]?.caps || {}).length > 0);
-      const inRoom = selectedRoom
-        ? smarts.filter(it => roomOfPlanItem(it)?.id === selectedRoom || (selectedRoom === 'living' && it.mount === 'ceiling'))
-        : [...smarts].sort((a, b) => {
-            const rank = it => {
-              const rm = roomOfPlanItem(it)?.id;
-              if (it.type === 'camera' && rm === 'living') return 1;
-              if (rm === 'living') return 0;
-              if (it.type === 'camera') return 2;
-              return 3;
-            };
-            return rank(a) - rank(b);
-          });
-      const tiles = (inRoom.length ? inRoom : smarts).slice(0, 8);
-
-      if (!activeDeviceId || !tiles.some(x => x.id === activeDeviceId)) {
-        activeDeviceId = tiles[0]?.id || null;
-      }
-      if (expandedDeviceId && !tiles.some(x => x.id === expandedDeviceId)) {
-        expandedDeviceId = null;
-      }
-
+      const isHomeCategoryMode = !selectedRoom;
       const chipsEl = el('deviceChips');
       const box = el('deviceControls');
       const ctrlHomeParent = chipsEl.parentElement;
@@ -2442,11 +2445,169 @@
         if (box) {
           box.hidden = true;
           box.dataset.drawerRow = '';
-          box.classList.remove('acc-drawer', 'is-on');
+          box.classList.remove('acc-drawer', 'is-cat-drawer', 'is-on');
         }
       };
 
-      const nextTilesKey = `${currentKey}|${selectedRoom || '*'}|` + tiles.map(x => x.id).join(',');
+      if (isHomeCategoryMode) {
+        expandedDeviceId = null;
+        const categories = groupDevicesByCategory(smarts);
+        if (expandedCategoryKey && !categories.some(c => c.key === expandedCategoryKey)) {
+          expandedCategoryKey = null;
+        }
+        const nextTilesKey = `${currentKey}|@cats|` + categories.map(c => c.key).join(',');
+        const existingTiles = [...chipsEl.querySelectorAll('.acc-tile[data-cat]')];
+
+        const applyCatMarkupAndSlot = () => {
+          if (nextTilesKey === prevTilesKey && existingTiles.length === categories.length) {
+            categories.forEach((cat, idx) => {
+              const card = existingTiles[idx];
+              const on = cat.onCount > 0;
+              const exp = cat.key === expandedCategoryKey;
+              card.classList.toggle('is-on', on);
+              card.classList.toggle('is-selected', exp);
+              card.classList.toggle('is-expanded', exp);
+              card.setAttribute('aria-expanded', String(exp));
+              const orbBtn = card.querySelector('.acc-orb');
+              if (orbBtn && orbBtn.dataset.orbCls !== cat.orbCls) {
+                orbBtn.className = `acc-orb ${cat.orbCls}`;
+                orbBtn.dataset.orbCls = cat.orbCls;
+                orbBtn.innerHTML = cat.icon;
+              }
+              const nameEl = card.querySelector('.acc-name');
+              if (nameEl && nameEl.textContent !== cat.label) nameEl.textContent = cat.label;
+              const valEl = card.querySelector('.acc-val');
+              const stTxt = on ? `已开 ${cat.onCount}/${cat.items.length} ${cat.unit}` : `共 ${cat.items.length} ${cat.unit} · 关闭`;
+              if (valEl && valEl.textContent !== stTxt) valEl.textContent = stTxt;
+            });
+          } else {
+            parkCtrlHost();
+            prevTilesKey = nextTilesKey;
+            chipsEl.innerHTML = categories.map((cat, idx) => {
+              const on = cat.onCount > 0;
+              const exp = cat.key === expandedCategoryKey;
+              const stTxt = on ? `已开 ${cat.onCount}/${cat.items.length} ${cat.unit}` : `共 ${cat.items.length} ${cat.unit} · 关闭`;
+              return `
+                <div class="acc-tile is-entering ${on ? 'is-on' : ''} ${exp ? 'is-selected is-expanded' : ''}" style="--tile-i:${idx}" data-cat="${esc(cat.key)}" role="button" tabindex="0" aria-expanded="${exp}">
+                  <div class="acc-tile-head">
+                    <button type="button" class="acc-orb ${cat.orbCls}" data-orb-cls="${cat.orbCls}" data-cat-toggle="${esc(cat.key)}" aria-label="批量切换 ${esc(cat.label)}">${cat.icon}</button>
+                    <div class="acc-info">
+                      <span class="acc-name">${esc(cat.label)}</span>
+                      <span class="acc-val">${esc(stTxt)}</span>
+                    </div>
+                    <svg class="acc-chevron" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+                  </div>
+                </div>`;
+            }).join('');
+            setTimeout(() => chipsEl.querySelectorAll('.is-entering').forEach(n => n.classList.remove('is-entering')), 340);
+          }
+
+          const activeCat = expandedCategoryKey ? categories.find(c => c.key === expandedCategoryKey) : null;
+          if (activeCat && box) {
+            const tileList = [...chipsEl.querySelectorAll('.acc-tile[data-cat]')];
+            const expIdx = categories.findIndex(c => c.key === activeCat.key);
+            const rowEndIdx = expIdx >= 0 ? Math.min(tileList.length - 1, (expIdx % 2 === 0 ? expIdx + 1 : expIdx)) : -1;
+            const rowAnchor = rowEndIdx >= 0 ? tileList[rowEndIdx] : null;
+            if (rowAnchor) {
+              box.classList.add('acc-drawer', 'is-cat-drawer');
+              box.classList.toggle('is-on', activeCat.onCount > 0);
+              box.dataset.drawerRow = String(Math.floor(expIdx / 2));
+              if (box.parentElement !== chipsEl || rowAnchor.nextElementSibling !== box) {
+                rowAnchor.after(box);
+              }
+              box.hidden = false;
+            } else {
+              parkCtrlHost();
+            }
+          } else {
+            parkCtrlHost();
+          }
+        };
+
+        const renderCatBody = () => {
+          const activeCat = expandedCategoryKey ? categories.find(c => c.key === expandedCategoryKey) : null;
+          if (!activeCat || !box) {
+            if (box) { box.innerHTML = ''; box.hidden = true; }
+            prevCtrlSchemaKey = '';
+            return;
+          }
+          const schemaKey = `cat:${activeCat.key}:${activeCat.items.map(x => x.id).join(',')}`;
+          const isNewDrawer = prevCtrlSchemaKey !== schemaKey;
+          prevCtrlSchemaKey = schemaKey;
+          const batchAction = activeCat.onCount > 0 ? 'off' : 'on';
+          const batchLabel = activeCat.onCount > 0 ? '全部关闭' : '全部开启';
+
+          if (!isNewDrawer && box.querySelector('.cat-dev-list')) {
+            const batchBtn = box.querySelector('[data-cat-batch]');
+            if (batchBtn) {
+              batchBtn.dataset.catBatch = `${activeCat.key}:${batchAction}`;
+              batchBtn.textContent = batchLabel;
+            }
+            activeCat.items.forEach(it => {
+              const row = box.querySelector(`.cat-dev-row[data-cat-dev="${it.id}"]`);
+              if (!row) return;
+              const on = isItemOn(it);
+              row.classList.toggle('is-on', on);
+              const orb = row.querySelector('[data-cat-dev-toggle]');
+              if (orb) {
+                const io = itemOrb(it);
+                orb.className = `cat-dev-orb ${io.cls}`;
+                orb.innerHTML = io.svg;
+              }
+              const stEl = row.querySelector('.cat-dev-state');
+              if (stEl) stEl.textContent = shortStateText(it);
+            });
+            return;
+          }
+
+          box.innerHTML = `
+            <div class="cat-drawer-head">
+              <span class="cat-drawer-title">${esc(activeCat.label)}（${activeCat.items.length} ${activeCat.unit}）</span>
+              <button type="button" class="cat-batch-btn" data-cat-batch="${esc(activeCat.key)}:${batchAction}">${batchLabel}</button>
+            </div>
+            <div class="cat-dev-list">
+              ${activeCat.items.map((it, idx) => {
+                const on = isItemOn(it);
+                const rm = roomOfPlanItem(it);
+                const rLbl = rm ? shortRoomLabel(rm) : '';
+                const io = itemOrb(it);
+                return `
+                  <div class="cat-dev-row is-entering ${on ? 'is-on' : ''}" style="--row-i:${idx}" data-cat-dev="${esc(it.id)}">
+                    <button type="button" class="cat-dev-orb ${io.cls}" data-cat-dev-toggle="${esc(it.id)}" aria-label="开关 ${esc(it.name)}">${io.svg}</button>
+                    <div class="cat-dev-meta">
+                      <div class="cat-dev-top">
+                        <span class="cat-dev-name">${esc(it.name)}</span>
+                        ${rLbl ? `<span class="cat-room-tag">${esc(rLbl)}</span>` : ''}
+                      </div>
+                      <span class="cat-dev-state">${esc(shortStateText(it))}</span>
+                    </div>
+                    <button type="button" class="cat-dev-open" data-cat-dev-open="${esc(it.id)}">调节 ›</button>
+                  </div>`;
+              }).join('')}
+            </div>`;
+        };
+
+        const runCatUpdate = () => {
+          applyCatMarkupAndSlot();
+          renderCatBody();
+        };
+        if (useFlip) animateAccGridFlip(chipsEl, runCatUpdate);
+        else runCatUpdate();
+        return;
+      }
+
+      expandedCategoryKey = null;
+      const inRoom = smarts.filter(it => roomOfPlanItem(it)?.id === selectedRoom || (selectedRoom === 'living' && it.mount === 'ceiling'));
+      const tiles = inRoom;
+
+      if (!activeDeviceId || !tiles.some(x => x.id === activeDeviceId)) {
+        activeDeviceId = tiles[0]?.id || null;
+      }
+      if (expandedDeviceId && !tiles.some(x => x.id === expandedDeviceId)) {
+        expandedDeviceId = null;
+      }
+
+      const nextTilesKey = `${currentKey}|${selectedRoom}|` + tiles.map(x => x.id).join(',');
       const existingTiles = [...chipsEl.querySelectorAll('.acc-tile[data-dev]')];
 
       const applyTileMarkupAndSlot = () => {
@@ -3590,6 +3751,35 @@
         }
         return;
       }
+      const catToggleBtn = e.target.closest('[data-cat-toggle]');
+      if (catToggleBtn) {
+        e.stopPropagation();
+        const key = catToggleBtn.dataset.catToggle;
+        const smarts = (localPlan?.items || []).filter(it => Object.keys(types[it.type]?.caps || {}).length > 0);
+        const cat = groupDevicesByCategory(smarts).find(c => c.key === key);
+        if (cat) {
+          const turnOn = cat.onCount === 0;
+          for (const it of cat.items) {
+            const caps = types[it.type]?.caps || {};
+            if ('power' in caps && Boolean(it.power) !== turnOn) sendCmd(it.id, 'power', turnOn);
+            else if ('locked' in caps && Boolean(it.locked) === turnOn) sendCmd(it.id, 'locked', !turnOn);
+            else if ('position' in caps) {
+              const curOpen = Number(it.position ?? 0) > 5;
+              if (curOpen !== turnOn) sendCmd(it.id, 'position', turnOn ? 100 : 0);
+            }
+          }
+        }
+        return;
+      }
+      const catTile = e.target.closest('[data-cat]');
+      if (catTile) {
+        const key = catTile.dataset.cat;
+        expandedCategoryKey = (expandedCategoryKey === key) ? null : key;
+        renderDevices(true);
+        clearTimeout(expandRepaintTimer);
+        expandRepaintTimer = setTimeout(repaint, reduced.matches ? 0 : 270);
+        return;
+      }
       const tile = e.target.closest('[data-dev]');
       if (!tile) return;
       const did = tile.dataset.dev;
@@ -3610,6 +3800,57 @@
     };
 
     ctrlHost.onclick = async e => {
+      const catBatchBtn = e.target.closest('[data-cat-batch]');
+      if (catBatchBtn) {
+        const [key, dir] = catBatchBtn.dataset.catBatch.split(':');
+        const smarts = (localPlan?.items || []).filter(it => Object.keys(types[it.type]?.caps || {}).length > 0);
+        const cat = groupDevicesByCategory(smarts).find(c => c.key === key);
+        if (cat) {
+          const turnOn = dir === 'on';
+          for (const it of cat.items) {
+            const caps = types[it.type]?.caps || {};
+            if ('power' in caps && Boolean(it.power) !== turnOn) sendCmd(it.id, 'power', turnOn);
+            else if ('locked' in caps && Boolean(it.locked) === turnOn) sendCmd(it.id, 'locked', !turnOn);
+            else if ('position' in caps) {
+              const curOpen = Number(it.position ?? 0) > 5;
+              if (curOpen !== turnOn) sendCmd(it.id, 'position', turnOn ? 100 : 0);
+            }
+          }
+        }
+        return;
+      }
+
+      const catDevToggle = e.target.closest('[data-cat-dev-toggle]');
+      if (catDevToggle) {
+        e.stopPropagation();
+        const did = catDevToggle.dataset.catDevToggle;
+        const it = localPlan?.items.find(x => x.id === did);
+        if (it) {
+          const caps = types[it.type]?.caps || {};
+          if ('power' in caps) sendCmd(did, 'power', !it.power);
+          else if ('locked' in caps) sendCmd(did, 'locked', !it.locked);
+          else if ('position' in caps) sendCmd(did, 'position', Number(it.position ?? 0) > 5 ? 0 : 100);
+        }
+        return;
+      }
+
+      const catDevRow = e.target.closest('[data-cat-dev-open]') || e.target.closest('.cat-dev-row[data-cat-dev]');
+      if (catDevRow) {
+        const did = catDevRow.dataset.catDevOpen || catDevRow.dataset.catDev;
+        const it = localPlan?.items.find(x => x.id === did);
+        if (it) {
+          const rm = roomOfPlanItem(it);
+          expandedCategoryKey = null;
+          if (rm && !rm.restricted) lookAtRoom(rm.id);
+          else renderRooms();
+          expandedDeviceId = did;
+          activeDeviceId = did;
+          renderDevices(true);
+          updateSelectionRing(true);
+        }
+        return;
+      }
+
       const item = localPlan?.items.find(x => x.id === activeDeviceId);
       if (!item) return;
 

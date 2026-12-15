@@ -1371,6 +1371,162 @@ body { transition: background 0.35s ease; }
   to { opacity: 1; transform: translate3d(0, 0, 0); }
 }
 
+/* Whole-Home Category Drawer */
+.cat-drawer-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-bottom: 2px;
+}
+.cat-drawer-title {
+  font-size: 0.78rem;
+  font-weight: 640;
+  color: inherit;
+  opacity: 0.85;
+}
+.cat-batch-btn {
+  height: 24px;
+  padding: 0 10px;
+  border-radius: 999px;
+  font-size: 0.71rem;
+  font-weight: 600;
+  background: var(--glass-pill);
+  color: var(--glass-ink);
+  transition: transform 0.14s ease, background-color 0.14s ease;
+}
+.cat-batch-btn:hover { background: var(--glass-pill-hover); transform: translateY(-0.5px); }
+.ctrl-area.acc-drawer.is-on .cat-batch-btn {
+  background: rgba(15, 23, 42, 0.08);
+  color: #16212a;
+}
+.ctrl-area.acc-drawer.is-on .cat-batch-btn:hover {
+  background: rgba(15, 23, 42, 0.14);
+}
+.cat-dev-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 240px;
+  overflow-y: auto;
+  scrollbar-width: none;
+  padding: 1px 0;
+}
+.cat-dev-list::-webkit-scrollbar { display: none; }
+.cat-dev-row {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 7px 9px;
+  border-radius: 13px;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  cursor: pointer;
+  transition: transform 0.16s var(--ease-spring), background-color 0.16s ease, border-color 0.16s ease;
+}
+.ctrl-area.acc-drawer.is-on .cat-dev-row {
+  background: rgba(26, 36, 45, 0.04);
+  border-color: rgba(26, 36, 45, 0.06);
+}
+.cat-dev-row:hover {
+  transform: translateY(-1px);
+  background: rgba(255, 255, 255, 0.14);
+}
+.ctrl-area.acc-drawer.is-on .cat-dev-row:hover {
+  background: rgba(26, 36, 45, 0.08);
+}
+.cat-dev-row.is-entering {
+  animation: catRowIn 0.24s var(--ease-spring) backwards;
+  animation-delay: calc(var(--row-i, 0) * 24ms);
+}
+@keyframes catRowIn {
+  from { opacity: 0; transform: translate3d(0, 7px, 0) scale(0.97); }
+  to { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+}
+.cat-dev-orb {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(255, 255, 255, 0.14);
+  color: var(--glass-ink);
+  transition: transform 0.16s var(--ease-spring), background-color 0.16s ease;
+}
+.ctrl-area.acc-drawer.is-on .cat-dev-orb {
+  background: rgba(15, 23, 42, 0.08);
+  color: #334155;
+}
+.cat-dev-orb:hover { transform: scale(1.08); }
+.cat-dev-row.is-on .cat-dev-orb.is-light { background: #f59e0b; color: #fff; }
+.cat-dev-row.is-on .cat-dev-orb.is-cool { background: #0ea5e9; color: #fff; }
+.cat-dev-row.is-on .cat-dev-orb.is-warm { background: #f97316; color: #fff; }
+.cat-dev-row.is-on .cat-dev-orb.is-curtain { background: #14b8a6; color: #fff; }
+.cat-dev-row.is-on .cat-dev-orb.is-cam { background: #10b981; color: #fff; }
+.cat-dev-row.is-on .cat-dev-orb.is-speaker { background: #8b5cf6; color: #fff; }
+.cat-dev-row.is-on .cat-dev-orb.is-teal { background: #0d9488; color: #fff; }
+.cat-dev-meta {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.cat-dev-top {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+.cat-dev-name {
+  font-size: 0.78rem;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.cat-room-tag {
+  flex: none;
+  font-size: 0.65rem;
+  font-weight: 560;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.14);
+  color: inherit;
+  opacity: 0.85;
+}
+.ctrl-area.acc-drawer.is-on .cat-room-tag {
+  background: rgba(15, 23, 42, 0.07);
+}
+.cat-dev-state {
+  font-size: 0.69rem;
+  opacity: 0.72;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.cat-dev-open {
+  flex: none;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 999px;
+  font-size: 0.7rem;
+  font-weight: 580;
+  background: rgba(255, 255, 255, 0.12);
+  color: inherit;
+  transition: background-color 0.14s ease;
+}
+.cat-dev-open:hover { background: rgba(255, 255, 255, 0.22); }
+.ctrl-area.acc-drawer.is-on .cat-dev-open {
+  background: rgba(15, 23, 42, 0.06);
+  color: #1e293b;
+}
+.ctrl-area.acc-drawer.is-on .cat-dev-open:hover {
+  background: rgba(15, 23, 42, 0.12);
+}
+
 /* Thick Control Center Pill Slider */
 .thick-slider {
   position: relative;

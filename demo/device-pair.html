@@ -55,7 +55,7 @@
 
   .pane-head {
     display: flex;
-    align-items: flex-start;
+    align-items: center;
     justify-content: space-between;
     gap: 14px;
     margin-bottom: 16px;
@@ -66,11 +66,6 @@
     font-weight: 680;
     letter-spacing: -0.02em;
     color: var(--ink);
-  }
-  .pane-sub {
-    margin: 3px 0 0;
-    font-size: 0.8rem;
-    color: var(--muted);
   }
 
   .mode-tabs {
@@ -283,30 +278,20 @@
   .sticker {
     border-radius: 22px;
     background: rgba(255, 255, 255, 0.94);
-    padding: 24px 22px;
+    padding: 28px 22px;
     display: flex;
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    gap: 12px;
+    gap: 14px;
     border: 1px solid rgba(255, 255, 255, 0.96);
     box-shadow:
       0 14px 36px rgba(15, 28, 42, 0.08),
       0 2px 6px rgba(15, 28, 42, 0.04);
   }
-  .matter-tag {
-    padding: 3px 10px;
-    border-radius: 999px;
-    background: rgba(15, 28, 42, 0.055);
-    font-size: 0.72rem;
-    font-weight: 650;
-    color: var(--sub);
-    letter-spacing: 0.04em;
-    text-transform: uppercase;
-  }
   .qr-box {
-    width: 186px;
-    height: 186px;
+    width: 196px;
+    height: 196px;
     padding: 10px;
     border-radius: 20px;
     border: 2px solid var(--ink);
@@ -329,27 +314,13 @@
     color: var(--ink);
     text-align: center;
   }
-  .cap-tags {
-    display: flex;
-    flex-wrap: wrap;
-    justify-content: center;
-    gap: 5px;
-    max-width: 100%;
-  }
-  .cap-tag {
-    padding: 3px 9px;
-    border-radius: 999px;
-    background: rgba(15, 28, 42, 0.06);
-    font-size: 0.72rem;
-    color: var(--sub);
-  }
   .act-row {
     display: flex;
     align-items: center;
     justify-content: center;
     gap: 8px;
     width: 100%;
-    margin-top: 2px;
+    margin-top: 4px;
   }
   .act-primary,
   .act-secondary {
@@ -374,14 +345,6 @@
   }
   .act-secondary:hover { background: rgba(15, 28, 42, 0.13); }
 
-  .hint {
-    font-size: 0.74rem;
-    color: var(--muted);
-    text-align: center;
-    line-height: 1.55;
-    margin: 2px 0 0;
-  }
-
   @media (max-width: 760px) {
     .shell { grid-template-columns: 1fr; }
     .pane-head { flex-direction: column; align-items: flex-start; }
@@ -392,10 +355,7 @@
 <main class="shell">
   <section class="left-pane">
     <header class="pane-head">
-      <div>
-        <h1>设备配对码</h1>
-        <p class="pane-sub">生成可扫描的 Matter 二维码与 8 位配对码</p>
-      </div>
+      <h1>设备配对码</h1>
       <div class="mode-tabs" role="tablist" aria-label="配对方式">
         <button type="button" role="tab" id="tabPresets" aria-selected="true">常见设备</button>
         <button type="button" role="tab" id="tabCustom" aria-selected="false">自定义设备</button>
@@ -439,16 +399,13 @@
   </section>
 
   <section class="sticker" aria-live="polite">
-    <span class="matter-tag">Matter Setup Code</span>
     <div class="qr-box"><img id="qrImg" alt="Matter 配对二维码"></div>
     <div class="pin" id="pinText">---- ----</div>
     <div class="dev-label" id="devLabel">正在生成…</div>
-    <div class="cap-tags" id="capTags"></div>
     <div class="act-row">
       <button type="button" class="act-primary" id="copyBtn">复制配对码</button>
       <a class="act-secondary" id="dlQrBtn" download="matter-qr.svg">保存二维码</a>
     </div>
-    <p class="hint">可使用摄像头扫码，或在「家庭管理 → 添加配件」输入配对码</p>
   </section>
 </main>
 <script>
@@ -622,11 +579,6 @@
     document.getElementById('dlQrBtn').href = qrUrl;
     document.getElementById('pinText').textContent = data.setup_code;
     document.getElementById('devLabel').textContent = data.name;
-    const caps = data.capabilities || [];
-    document.getElementById('capTags').innerHTML = caps
-      .filter(c => c.key !== 'power')
-      .map(c => `<span class="cap-tag">${esc(c.label)}${c.kind === 'range' ? ` ${esc(c.min)}–${esc(c.max)}${esc(c.unit || '')}` : ` · ${(c.options || []).map(esc).join('/')}`}</span>`)
-      .join('');
   }
 
   function renderPresets() {

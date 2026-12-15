@@ -627,14 +627,9 @@ window.createHomeManageStudio = function createHomeManageStudio(ctx) {
         </div>
         <div class="mg-scan-code-col">
           <h4>输入 8 位配对码</h4>
-          <p class="mg-muted">扫描设备机身二维码，或输入 8 位配对码完成添加</p>
           <div class="mg-code-input-row">
             <input id="mgPairCode" class="mg-input mg-code-input" value="${esc(state.pairCodeInput)}" placeholder="如 6219-8340" maxlength="11">
             <button type="button" class="mg-pill-btn primary" data-pair-by-code>配对</button>
-          </div>
-          <div class="mg-inline-pills">
-            <button type="button" class="mg-mini-pill" data-upload-qr>上传二维码图片</button>
-            <button type="button" class="mg-mini-pill" data-sim-scan>读取最新配对码</button>
           </div>
           <input id="mgQrFileInput" type="file" accept="image/*" hidden>
           ${state.pairErr ? `<p class="err-text">${esc(state.pairErr)}</p>` : ''}

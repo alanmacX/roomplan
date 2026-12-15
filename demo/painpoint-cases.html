@@ -1,0 +1,483 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="day">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>家庭痛点对比</title>
+<link rel="stylesheet" href="room.css">
+<link rel="icon" href="data:,">
+<style>
+  html, body {
+    height: auto;
+    min-height: 100dvh;
+    overflow-x: hidden;
+    overflow-y: auto;
+    background:
+      radial-gradient(circle at 18% 14%, #eef5fb 0%, rgba(238, 245, 251, 0) 48%),
+      radial-gradient(circle at 82% 84%, #b9cddd 0%, rgba(185, 205, 221, 0) 56%),
+      linear-gradient(135deg, #d7e4ef 0%, #bfd0df 52%, #a6bacb 100%);
+  }
+
+  .board {
+    width: min(1480px, 100%);
+    margin: 0 auto;
+    padding: 18px 22px 24px;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+
+  .topbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    padding: 11px 18px;
+    border-radius: 22px;
+    background: rgba(255, 255, 255, 0.56);
+    border: 1px solid rgba(255, 255, 255, 0.78);
+  }
+  .topbar h1 {
+    margin: 0;
+    font-size: 1.12rem;
+    font-weight: 680;
+    letter-spacing: -0.02em;
+    color: #0b141d;
+  }
+
+  .family-strip {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .fam-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 3px 10px 3px 4px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.72);
+    border: 1px solid rgba(15, 28, 42, 0.08);
+    font-size: 0.75rem;
+    font-weight: 590;
+    color: #16222d;
+  }
+  .fam-pill img {
+    width: 22px;
+    height: 22px;
+    border-radius: 50%;
+    object-fit: cover;
+    display: block;
+  }
+  .fam-pill small {
+    color: #526373;
+    font-weight: 520;
+  }
+
+  .case-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 14px;
+  }
+
+  .case-card {
+    display: flex;
+    flex-direction: column;
+    gap: 11px;
+    padding: 14px 15px 15px;
+    border-radius: 24px;
+    background: rgba(255, 255, 255, 0.44);
+    border: 1px solid rgba(255, 255, 255, 0.74);
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.85),
+      0 14px 36px rgba(15, 28, 42, 0.10);
+  }
+
+  .case-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+  }
+  .case-head-l {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+  }
+  .case-num {
+    flex: none;
+    height: 22px;
+    padding: 0 8px;
+    border-radius: 999px;
+    background: rgba(15, 28, 42, 0.08);
+    font-size: 0.71rem;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    display: inline-flex;
+    align-items: center;
+    color: #203140;
+  }
+  .case-title {
+    margin: 0;
+    font-size: 0.96rem;
+    font-weight: 680;
+    color: #0b141d;
+    white-space: nowrap;
+  }
+  .case-head-r {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex: none;
+  }
+  .case-av-stack {
+    display: inline-flex;
+    align-items: center;
+  }
+  .case-av-stack img {
+    width: 24px;
+    height: 24px;
+    border-radius: 50%;
+    object-fit: cover;
+    border: 1.5px solid #fff;
+    margin-left: -6px;
+    box-shadow: 0 2px 6px rgba(15, 28, 42, 0.14);
+  }
+  .case-av-stack img:first-child { margin-left: 0; }
+  .case-trigger {
+    padding: 3px 9px;
+    border-radius: 999px;
+    background: #172634;
+    color: #fff;
+    font-size: 0.71rem;
+    font-weight: 600;
+    white-space: nowrap;
+  }
+
+  .compare-split {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+  .compare-col {
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+    padding: 10px;
+    border-radius: 18px;
+    min-width: 0;
+  }
+  .compare-col.is-old {
+    background: rgba(255, 240, 234, 0.56);
+    border: 1px solid rgba(234, 88, 12, 0.18);
+  }
+  .compare-col.is-new {
+    background: rgba(255, 255, 255, 0.48);
+    border: 1px solid rgba(255, 255, 255, 0.80);
+  }
+  .col-label {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 0.72rem;
+    font-weight: 660;
+    padding: 0 2px;
+  }
+  .compare-col.is-old .col-label { color: #9a3412; }
+  .compare-col.is-new .col-label { color: #065f46; }
+  .col-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+  }
+  .compare-col.is-old .col-dot { background: #ea580c; }
+  .compare-col.is-new .col-dot { background: #10b981; }
+
+  .col-tiles {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .case-card .acc-tile {
+    cursor: default;
+    min-height: 46px;
+    padding: 7px 9px;
+  }
+  .case-card .acc-tile:hover {
+    background: var(--glass-surface);
+  }
+  .case-card .acc-tile.is-on:hover {
+    background: linear-gradient(155deg, rgba(255, 255, 255, 0.96) 0%, rgba(247, 250, 254, 0.90) 100%);
+  }
+  .case-card .acc-tile.is-alert {
+    background: rgba(255, 255, 255, 0.82);
+    border-color: rgba(234, 88, 12, 0.28);
+    color: #7c2d12;
+  }
+  .case-card .acc-tile.is-alert .acc-val {
+    color: #c2410c;
+  }
+  .case-card .acc-tile.is-alert .acc-orb {
+    background: #ea580c;
+    color: #fff;
+  }
+  .case-card .acc-tile.is-shield {
+    background: rgba(236, 253, 245, 0.92);
+    border-color: rgba(16, 185, 129, 0.28);
+    color: #064e3b;
+  }
+  .case-card .acc-tile.is-shield .acc-val {
+    color: #047857;
+  }
+  .case-card .acc-tile.is-shield .acc-orb {
+    background: #10b981;
+    color: #fff;
+  }
+
+  .case-embed-notif {
+    border-radius: 15px;
+    padding: 9px 10px;
+    background: rgba(255, 255, 255, 0.92);
+    border: 1px solid rgba(255, 255, 255, 0.96);
+    box-shadow: 0 5px 14px rgba(15, 28, 42, 0.07);
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+  }
+  .case-notif-top {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .case-notif-ico {
+    width: 28px;
+    height: 28px;
+    border-radius: 9px;
+    flex: none;
+    display: grid;
+    place-items: center;
+    background: rgba(245, 158, 11, 0.16);
+    color: #b45309;
+  }
+  .case-notif-body strong {
+    display: block;
+    font-size: 0.76rem;
+    font-weight: 660;
+    color: #0f1923;
+  }
+  .case-notif-body span {
+    display: block;
+    font-size: 0.71rem;
+    color: #425362;
+  }
+  .case-notif-acts {
+    display: flex;
+    gap: 6px;
+  }
+  .case-notif-acts button {
+    height: 24px;
+    padding: 0 10px;
+    border-radius: 999px;
+    font-size: 0.70rem;
+    font-weight: 620;
+    background: rgba(15, 28, 42, 0.08);
+    color: #16212a;
+    cursor: default;
+  }
+  .case-notif-acts button.is-primary {
+    background: #172634;
+    color: #fff;
+  }
+
+  @media (max-width: 1080px) {
+    .case-grid { grid-template-columns: 1fr; }
+  }
+  @media (max-width: 640px) {
+    .compare-split { grid-template-columns: 1fr; }
+  }
+</style>
+</head>
+<body>
+<main class="board">
+  <header class="topbar glass">
+    <h1>家庭痛点对比</h1>
+    <div class="family-strip" aria-label="家庭成员">
+      <span class="fam-pill"><img src="assets/avatars/dad.jpg" alt="爸爸">爸爸 <small>24.5°</small></span>
+      <span class="fam-pill"><img src="assets/avatars/mom.jpg" alt="妈妈">妈妈 <small>25.5°</small></span>
+      <span class="fam-pill"><img src="assets/avatars/grandma.jpg" alt="奶奶">奶奶 <small>27° · 12%夜灯</small></span>
+      <span class="fam-pill"><img src="assets/avatars/son.jpg" alt="儿子">儿子 <small>25° · 书房</small></span>
+    </div>
+  </header>
+
+  <section class="case-grid" id="caseGrid"></section>
+</main>
+
+<script>
+(() => {
+  const SVG = {
+    bulb: '<svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2a6.5 6.5 0 0 0-4.2 11.45c.75.64 1.2 1.54 1.2 2.55h6c0-1.01.45-1.91 1.2-2.55A6.5 6.5 0 0 0 12 2zm-2.5 16h5v1.3a2.5 2.5 0 0 1-5 0V18z"/></svg>',
+    snow: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"><path d="M12 2v20M4.93 4.93l14.14 14.14M2 12h20M4.93 19.07L19.07 4.93"/></svg>',
+    curtain: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 4h18M5 4v16M10 4c0 6-2 10-5 12M19 4v16M14 4c0 6 2 10 5 12"/></svg>',
+    lock: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>',
+    fan: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="2.2"/><path d="M12 10c0-4 3.5-6 5-3s-1 5-5 3zm2 2c4 0 6 3.5 3 5s-5-1-3-5zm-2 2c0 4-3.5 6-5 3s1-5 5-3zm-2-2c-4 0-6-3.5-3-5s5 1 3 5z"/></svg>',
+    shield: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l7 3v5c0 4.5-3 8.4-7 10-4-1.6-7-5.5-7-10V6z"/></svg>',
+    alert: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M12 9v4M12 17h.01"/><path d="M10.3 3.9L2.8 17a2 2 0 0 0 1.7 3h15a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/></svg>'
+  };
+
+  const CASES = [
+    {
+      num: '01 · 22:00',
+      title: '一人入睡',
+      avatars: ['grandma', 'dad', 'mom'],
+      trigger: '「奶奶睡了」',
+      old: [
+        { cls: 'is-alert', orb: '', icon: SVG.bulb, name: '客厅灯', val: '误关 · 打断家人' },
+        { cls: '', orb: 'is-lamp', icon: SVG.bulb, name: '次卧灯', val: '关闭' },
+        { cls: 'is-alert', orb: '', icon: SVG.lock, name: '全屋安防', val: '强行夜间布防' }
+      ],
+      now: [
+        { cls: 'is-on', orb: 'is-lamp', icon: SVG.bulb, name: '客厅灯', val: '70% · 家人清醒' },
+        { cls: 'is-on', orb: 'is-lamp', icon: SVG.bulb, name: '次卧灯', val: '12% · 暖白夜灯' },
+        { cls: 'is-on', orb: 'is-ac-cool', icon: SVG.snow, name: '次卧空调', val: '27.5° · 睡眠静音' }
+      ]
+    },
+    {
+      num: '02 · 07:30',
+      title: '同屋早起',
+      avatars: ['dad', 'mom'],
+      trigger: '「爸爸出门」',
+      old: [
+        { cls: 'is-alert', orb: '', icon: SVG.bulb, name: '主卧灯', val: '100% · 吵醒妈妈' },
+        { cls: 'is-alert', orb: '', icon: SVG.curtain, name: '主卧窗帘', val: '100% · 强光透入' },
+        { cls: 'is-alert', orb: '', icon: SVG.lock, name: '全屋安防', val: '误关全屋电器' }
+      ],
+      now: [
+        { cls: 'is-shield', orb: '', icon: SVG.shield, name: '主卧护盾', val: '妈妈熟睡 · 免打扰' },
+        { cls: '', orb: 'is-curtain', icon: SVG.curtain, name: '主卧窗帘', val: '0% · 保持遮光' },
+        { cls: 'is-on', orb: 'is-lock', icon: SVG.lock, name: '全屋安防', val: '撤防 · 3 人在家' }
+      ]
+    },
+    {
+      num: '03 · 23:45',
+      title: '深夜晚归',
+      avatars: ['mom', 'grandma'],
+      trigger: '门锁开启',
+      old: [
+        { cls: 'is-alert', orb: '', icon: SVG.bulb, name: '客厅灯', val: '100% · 惊醒全屋' },
+        { cls: 'is-alert', orb: '', icon: SVG.curtain, name: '客厅窗帘', val: '80% · 夜间拉开' },
+        { cls: 'is-alert', orb: '', icon: SVG.alert, name: '语音播报', val: '高音量整屋提示' }
+      ],
+      now: [
+        { cls: 'is-on', orb: 'is-lamp', icon: SVG.bulb, name: '玄关灯', val: '20% · 静默微光' },
+        { cls: 'is-on', orb: 'is-lamp', icon: SVG.bulb, name: '走廊夜灯', val: '15% · 归途引导' },
+        { cls: 'is-shield', orb: '', icon: SVG.shield, name: '睡房区', val: '零播报 · 零打扰' }
+      ]
+    },
+    {
+      num: '04 · 18:10',
+      title: '公共区抢温',
+      avatars: ['dad', 'grandma'],
+      trigger: '60s 温差 ≥ 1.5°',
+      old: [
+        { cls: 'is-alert', orb: '', icon: SVG.snow, name: '客厅空调', val: '23° ↔ 28° 反复跳变' },
+        { cls: 'is-alert', orb: '', icon: SVG.alert, name: '冲突感知', val: '无提示 · 后写覆盖' }
+      ],
+      nowNotif: {
+        title: '爸爸 23° vs 奶奶 28°',
+        body: '建议折中 26.0°C · 静音',
+        acts: '<button type="button" class="is-primary">采纳建议</button><button type="button">保持现状</button>'
+      },
+      now: [
+        { cls: 'is-on', orb: 'is-ac-cool', icon: SVG.snow, name: '客厅空调', val: '26.0° · 静音' }
+      ]
+    },
+    {
+      num: '05 · 20:45',
+      title: '多场景重叠',
+      avatars: ['son', 'mom', 'dad'],
+      trigger: '退出观影',
+      old: [
+        { cls: 'is-alert', orb: '', icon: SVG.bulb, name: '客厅灯', val: '被快照强行关灯' },
+        { cls: 'is-alert', orb: '', icon: SVG.snow, name: '客厅空调', val: '回退覆盖爸爸会客' },
+        { cls: 'is-alert', orb: '', icon: SVG.alert, name: '书房专注', val: '全局互斥强制打断' }
+      ],
+      now: [
+        { cls: 'is-on', orb: 'is-bulb', iconHtml: SVG.bulb, orbCls: 'is-lamp', name: '客厅灯', val: '85% · 会客接管保留' },
+        { cls: 'is-on', orb: 'is-curtain', icon: SVG.curtain, name: '客厅窗帘', val: '75% · 未易主还原' },
+        { cls: 'is-on', orb: 'is-lamp', icon: SVG.bulb, name: '书房灯', val: '80% · 专注并行' }
+      ]
+    },
+    {
+      num: '06 · 07:00',
+      title: '共享自动化',
+      avatars: ['grandma', 'son'],
+      trigger: '清晨开帘 · 暴雨',
+      old: [
+        { cls: 'is-alert', orb: '', icon: SVG.bulb, name: '次卧灯', val: '80% · 规则误开' },
+        { cls: 'is-alert', orb: '', icon: SVG.curtain, name: '主卧窗帘', val: '0% → 20% 暴雨撑开' },
+        { cls: 'is-alert', orb: '', icon: SVG.fan, name: '净化器', val: '强力 5 档 · 吵醒' }
+      ],
+      now: [
+        { cls: 'is-on', orb: 'is-curtain', icon: SVG.curtain, name: '客厅窗帘', val: '85% · 清晨执行' },
+        { cls: 'is-shield', orb: '', icon: SVG.shield, name: '次卧灯', val: '睡眠护盾拦截' },
+        { cls: 'is-shield', orb: '', icon: SVG.curtain, name: '主卧窗帘', val: '0% · 不逆向撑开' }
+      ]
+    }
+  ];
+
+  const renderTile = t => `
+    <div class="acc-tile ${t.cls}">
+      <div class="acc-tile-head">
+        <span class="acc-orb ${t.orbCls || t.orb}">${t.iconHtml || t.icon}</span>
+        <div class="acc-info">
+          <span class="acc-name">${t.name}</span>
+          <span class="acc-val">${t.val}</span>
+        </div>
+      </div>
+    </div>`;
+
+  document.getElementById('caseGrid').innerHTML = CASES.map(c => {
+    const avImgs = c.avatars.map(id => `<img src="assets/avatars/${id}.jpg" alt="${id}">`).join('');
+    const notif = c.nowNotif ? `
+      <div class="case-embed-notif">
+        <div class="case-notif-top">
+          <div class="case-notif-ico">${SVG.alert}</div>
+          <div class="case-notif-body">
+            <strong>${c.nowNotif.title}</strong>
+            <span>${c.nowNotif.body}</span>
+          </div>
+        </div>
+        <div class="case-notif-acts">${c.nowNotif.acts}</div>
+      </div>` : '';
+
+    return `
+      <article class="case-card glass">
+        <div class="case-head">
+          <div class="case-head-l">
+            <span class="case-num">${c.num}</span>
+            <h2 class="case-title">${c.title}</h2>
+          </div>
+          <div class="case-head-r">
+            <div class="case-av-stack">${avImgs}</div>
+            <span class="case-trigger">${c.trigger}</span>
+          </div>
+        </div>
+
+        <div class="compare-split">
+          <div class="compare-col is-old">
+            <div class="col-label"><span class="col-dot"></span>传统方案</div>
+            <div class="col-tiles">${c.old.map(renderTile).join('')}</div>
+          </div>
+          <div class="compare-col is-new">
+            <div class="col-label"><span class="col-dot"></span>本系统</div>
+            <div class="col-tiles">${notif}${c.now.map(renderTile).join('')}</div>
+          </div>
+        </div>
+      </article>`;
+  }).join('');
+})();
+</script>
+</body>
+</html>

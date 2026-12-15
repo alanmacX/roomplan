@@ -337,11 +337,11 @@
       c.width = 256;
       c.height = 80;
       const ctx = c.getContext('2d');
-      ctx.font = '700 28px -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", sans-serif';
+      ctx.font = '700 40px -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", sans-serif';
       const textW = ctx.measureText(text).width;
-      const w = Math.min(232, Math.max(96, textW + 44));
-      const h = 48;
-      const r = 24;
+      const w = Math.min(240, Math.max(116, textW + 48));
+      const h = 60;
+      const r = 30;
       const x = (256 - w) / 2;
       const y = (80 - h) / 2;
       ctx.save();
@@ -361,7 +361,7 @@
       ctx.stroke();
 
       ctx.fillStyle = '#0f172a';
-      ctx.font = '700 28px -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", sans-serif';
+      ctx.font = '700 40px -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", sans-serif';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillText(text, 128, 41);
@@ -764,7 +764,7 @@
 
     function updateDeviceMarkers(metersPerPixel, polar, detail) {
       const overheadFactor = (1 - T.MathUtils.smoothstep(polar, 0.12, 0.44)) * (1 - T.MathUtils.smoothstep(detail, 0.04, 0.35));
-      const lblW = metersPerPixel * 58;
+      const lblW = metersPerPixel * 96;
       for (const { sprite } of roomLabelSprites) {
         sprite.visible = overheadFactor > 0.05;
         sprite.material.opacity = overheadFactor * 0.96;
@@ -838,16 +838,10 @@
       lastTime = null;
       slowFrames = 0;
       if (!keepVelocity) for (const k of dampKeys) velocity[k] = 0;
-      if (currentDPR < baseDPR) setAdaptiveDPR(baseDPR);
     }
 
     function tick(now) {
       const rawDt = lastTime === null ? 1 / 60 : (now - lastTime) / 1000;
-      if (rawDt > 0.026 && baseDPR > 1.2) {
-        if (++slowFrames >= 3) setAdaptiveDPR(Math.max(1.05, baseDPR * 0.72));
-      } else {
-        slowFrames = Math.max(0, slowFrames - 1);
-      }
       const dt = Math.min(0.08, rawDt);
       lastTime = now;
       let remaining = false;
@@ -860,7 +854,7 @@
       }
       if (remaining) motion = requestAnimationFrame(tick);
       else { state = { ...goal }; stopSpring(); }
-      repaint();
+      render();
     }
 
     function move({ speed = 11.5, scaleOnly = false } = {}) {

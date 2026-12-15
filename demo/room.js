@@ -36,6 +36,7 @@
   let activePopover = null;
   let activeTrigger = null;
   let memberDockOpen = false;
+  let lastHeroSig = '';
 
   function setMemberDockOpen(open) {
     memberDockOpen = Boolean(open);
@@ -99,8 +100,8 @@
 
   document.addEventListener('pointerdown', e => {
     if (activePopover && !activePopover.contains(e.target) && !activeTrigger?.contains(e.target)) closeMenu();
-    const strip = el('userHeroStrip');
-    if (memberDockOpen && strip && !strip.contains(e.target)) setMemberDockOpen(false);
+    const dock = el('userHeroDock');
+    if (memberDockOpen && dock && !dock.contains(e.target)) setMemberDockOpen(false);
   });
   window.addEventListener('resize', closeMenu);
 
@@ -161,6 +162,8 @@
     renderer.setPixelRatio(baseDPR);
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = T.PCFSoftShadowMap;
+    renderer.shadowMap.autoUpdate = false;
+    renderer.shadowMap.needsUpdate = true;
     renderer.toneMapping = T.ACESFilmicToneMapping;
 
     const canvas = renderer.domElement;
@@ -343,6 +346,10 @@
     sun.shadow.bias = -0.00012;
     sun.shadow.autoUpdate = false;
     sun.shadow.needsUpdate = true;
+    function markShadowDirty() {
+      sun.shadow.needsUpdate = true;
+      renderer.shadowMap.needsUpdate = true;
+    }
     const fillLight = new T.DirectionalLight('#dce8f8', 0.55);
     fillLight.position.set(11, 13, -9);
     const ambientFloor = new T.AmbientLight('#e8edf5', 0.28);
@@ -599,7 +606,7 @@
       const showHome = state.detail < 0.92;
       const targetScanVis = isScanMode() && showHome;
       const targetCustVis = !isScanMode() && showHome;
-      if (scanHome.visible !== targetScanVis || customHome.visible !== targetCustVis) sun.shadow.needsUpdate = true;
+      if (scanHome.visible !== targetScanVis || customHome.visible !== targetCustVis) markShadowDirty();
       scanHome.visible = targetScanVis;
       customHome.visible = targetCustVis;
       base.visible = showHome;
@@ -850,7 +857,7 @@
         moonY + (dayY - moonY) * dayBlend,
         moonZ + (dayZ - moonZ) * dayBlend
       );
-      sun.shadow.needsUpdate = true;
+      markShadowDirty();
       if (localPlan) sync3DStatesFromPlan();
 
       const isOvercast = weather === '阴';
@@ -898,6 +905,7 @@
         skyBd.style.setProperty('--clouds-op', cloudsOp.toFixed(2));
         skyBd.style.setProperty('--rain-op', rainOp.toFixed(2));
         skyBd.style.setProperty('--haze-op', hazeOp.toFixed(2));
+        skyBd.classList.toggle('is-raining', isRain);
       }
 
       document.body.style.background = `radial-gradient(circle at 22% 16%, #${cBgA.getHexString()} 0%, #${cBgB.getHexString()} 100%)`;
@@ -1263,7 +1271,7 @@
       rebuildPrivacyVeils();
       lastTopologySig = planTopologySig(localPlan);
       updateSelectionRing(true);
-      sun.shadow.needsUpdate = true;
+      markShadowDirty();
       repaint();
     }
 
@@ -1311,6 +1319,7 @@
           }
         }
       }
+      markShadowDirty();
       updateSelectionRing();
       if (reduced.matches) repaint();
       else startFxLoop();
@@ -1327,9 +1336,9 @@
           ringAnim.x = ringAnim.tx;
           ringAnim.z = ringAnim.tz;
           ringAnim.initialized = true;
-          ringAnim.pulse = reduced.matches ? 0 : 0.75;
+          ringAnim.pulse = (instant || reduced.matches) ? 0 : 0.75;
           selRing.position.set(ringAnim.x, 0.018, ringAnim.z);
-          if (!reduced.matches) startFxLoop();
+          if (!instant && !reduced.matches) startFxLoop();
         } else if (Math.hypot(ringAnim.tx - ringAnim.x, ringAnim.tz - ringAnim.z) > 0.01) {
           ringAnim.pulse = 1;
           startFxLoop();
@@ -1364,7 +1373,7 @@
 
     function syncScanFinishes() {
       scanObjects.visible = showScanObjects;
-      sun.shadow.needsUpdate = true;
+      markShadowDirty();
       for (const m of scanObjects.children) {
         const { original, tint } = m.userData;
         if (colorScanByCategory && tint) m.material.color.set(tint);
@@ -1700,24 +1709,29 @@
       const heroPeers = el('userHeroPeers');
       const butlerInp = el('butlerInput');
       const avatarMarkup = mb => mb.avatar_url
-        ? `<img class="user-hero-img" src="${esc(mb.avatar_url)}" alt="${esc(mb.name)}">`
+        ? `<img class="user-hero-img" src="${esc(mb.avatar_url)}" alt="${esc(mb.name)}" decoding="async">`
         : `<span class="tv-av is-hero tv-av-${esc(mb.avatar_color || 'blue')}"><span>${esc(memberInitial(mb))}</span></span>`;
       if (heroDock && heroBtn) {
         if (activeMember) {
-          heroBtn.innerHTML = `
-            <span class="user-hero-ring">${avatarMarkup(activeMember)}</span>
-            <span class="user-av-tag">${esc(activeMember.name)}</span>`;
-          heroBtn.setAttribute('aria-label', `当前成员 ${activeMember.name}，点击展开切换成员`);
-          if (heroPeers) {
-            const others = members.filter(m => String(m.id) !== String(activeMember.id));
-            heroPeers.innerHTML = others.map(mb => `
-              <button type="button" class="user-peer-btn" data-pick-member="${esc(mb.id)}" role="option" aria-selected="false" aria-label="切换为 ${esc(mb.name)}" title="${esc(mb.name)}">
-                <span class="user-hero-ring">${avatarMarkup(mb)}</span>
-                <span class="user-av-tag">${esc(mb.name)}</span>
-              </button>`).join('');
+          const others = members.filter(m => String(m.id) !== String(activeMember.id));
+          const heroSig = [activeMember, ...others].map(m => `${m.id}:${m.name}:${m.avatar_url || ''}:${m.avatar_color || ''}`).join('|');
+          if (heroSig !== lastHeroSig) {
+            lastHeroSig = heroSig;
+            heroBtn.innerHTML = `
+              <span class="user-hero-ring">${avatarMarkup(activeMember)}</span>
+              <span class="user-av-tag">${esc(activeMember.name)}</span>`;
+            heroBtn.setAttribute('aria-label', `当前成员 ${activeMember.name}，点击展开切换成员`);
+            if (heroPeers) {
+              heroPeers.innerHTML = others.map(mb => `
+                <button type="button" class="user-peer-btn" data-pick-member="${esc(mb.id)}" role="option" aria-selected="false" aria-label="切换为 ${esc(mb.name)}" title="${esc(mb.name)}">
+                  <span class="user-hero-ring">${avatarMarkup(mb)}</span>
+                  <span class="user-av-tag">${esc(mb.name)}</span>
+                </button>`).join('');
+            }
           }
           heroDock.hidden = false;
         } else {
+          lastHeroSig = '';
           setMemberDockOpen(false);
           heroDock.hidden = true;
           heroBtn.innerHTML = '';
@@ -1895,10 +1909,11 @@
       if (reduced.matches) { mutateFn(); return; }
       const firstRects = new Map();
       chipsEl.querySelectorAll('.acc-tile[data-dev]').forEach(el => {
+        el._flipAnim?.cancel();
+        el._flipAnim = null;
         firstRects.set(el.dataset.dev, el.getBoundingClientRect());
       });
       mutateFn();
-      const movers = [];
       chipsEl.querySelectorAll('.acc-tile[data-dev]').forEach(el => {
         const f = firstRects.get(el.dataset.dev);
         if (!f) return;
@@ -1906,22 +1921,11 @@
         const dx = f.left - l.left;
         const dy = f.top - l.top;
         if (Math.abs(dx) > 0.5 || Math.abs(dy) > 0.5) {
-          el.style.willChange = 'transform';
-          el.style.transition = 'none';
-          el.style.transform = `translate3d(${dx}px, ${dy}px, 0)`;
-          movers.push(el);
+          el._flipAnim = el.animate(
+            [{ transform: `translate3d(${dx}px, ${dy}px, 0)` }, { transform: 'translate3d(0, 0, 0)' }],
+            { duration: 220, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' }
+          );
         }
-      });
-      if (!movers.length) return;
-      void chipsEl.offsetHeight;
-      requestAnimationFrame(() => {
-        movers.forEach(el => {
-          el.style.transition = 'transform 0.22s cubic-bezier(0.22, 1, 0.36, 1)';
-          el.style.transform = '';
-        });
-        setTimeout(() => {
-          movers.forEach(el => { el.style.transition = ''; el.style.willChange = ''; });
-        }, 240);
       });
     }
 
@@ -2335,7 +2339,6 @@
 
         if (animateSchemaSwap) {
           box.classList.remove('is-switching');
-          void box.offsetWidth;
           box.classList.add('is-switching');
         }
       };
@@ -2343,10 +2346,10 @@
       const runExpandUpdate = () => {
         applyTileMarkupAndSlot();
         renderControlBody();
+        if (expandedDeviceId && box && !box.hidden) syncSlidingPills(box);
       };
       if (useFlip) animateAccGridFlip(chipsEl, runExpandUpdate);
       else runExpandUpdate();
-      if (expandedDeviceId && box && !box.hidden) syncSlidingPills(box);
     }
 
     let sceneStaging = null;
@@ -3039,9 +3042,9 @@
           move({ speed: 11 });
         } else unfocusBulb();
       }
-      updateSelectionRing();
+      updateSelectionRing(true);
       renderDevices(true);
-      requestAnimationFrame(repaint);
+      setTimeout(repaint, reduced.matches ? 0 : 230);
     };
 
     ctrlHost.onclick = async e => {

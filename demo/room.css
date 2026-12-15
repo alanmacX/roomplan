@@ -1193,9 +1193,11 @@ body { transition: background 0.35s ease; }
 .acc-orb:hover { transform: scale(1.06); }
 .acc-orb:active { transform: scale(0.88); }
 .acc-tile.is-on .acc-orb { transform: scale(1.02); }
-.acc-tile.is-on .acc-orb.is-lamp { background: #f59e0b; color: #fff; box-shadow: 0 3px 10px rgba(245, 158, 11, 0.34); }
-.acc-tile.is-on .acc-orb.is-ac-cool { background: #0ea5e9; color: #fff; box-shadow: 0 3px 10px rgba(14, 165, 233, 0.32); }
-.acc-tile.is-on .acc-orb.is-ac-heat { background: #f97316; color: #fff; box-shadow: 0 3px 10px rgba(249, 115, 22, 0.32); }
+.acc-tile.is-on .acc-orb.is-lamp { background: linear-gradient(150deg, #fbbf24, #f59e0b); color: #fff; box-shadow: 0 3px 10px rgba(245, 158, 11, 0.34); }
+.acc-tile.is-on .acc-orb.is-ac-cool { background: linear-gradient(150deg, #38bdf8, #0284c7); color: #fff; box-shadow: 0 3px 10px rgba(14, 165, 233, 0.32); }
+.acc-tile.is-on .acc-orb.is-ac-heat { background: linear-gradient(150deg, #fb923c, #ea580c); color: #fff; box-shadow: 0 3px 10px rgba(249, 115, 22, 0.32); }
+.acc-tile.is-on .acc-orb.is-ac-dry { background: linear-gradient(150deg, #2dd4bf, #0d9488); color: #fff; box-shadow: 0 3px 10px rgba(20, 184, 166, 0.30); }
+.acc-tile.is-on .acc-orb.is-ac-fan { background: linear-gradient(150deg, #34d399, #059669); color: #fff; box-shadow: 0 3px 10px rgba(16, 185, 129, 0.30); }
 .acc-tile.is-on .acc-orb.is-curtain { background: #14b8a6; color: #fff; box-shadow: 0 3px 10px rgba(20, 184, 166, 0.3); }
 .acc-tile.is-on .acc-orb.is-camera { background: #10b981; color: #fff; box-shadow: 0 3px 10px rgba(16, 185, 129, 0.32); }
 .acc-tile.is-on .acc-orb.is-lock { background: #f59e0b; color: #fff; box-shadow: 0 3px 10px rgba(245, 158, 11, 0.32); }

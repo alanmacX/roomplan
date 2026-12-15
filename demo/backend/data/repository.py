@@ -207,6 +207,47 @@ def _enrich_house_scan(house: dict) -> dict:
                     break
         return best or (round(tx, 2), round(ty, 2))
 
+    def _safe_room_point(room_obj: dict, dx: float, dy: float) -> tuple[float, float]:
+        poly = room_obj.get("p") or []
+        tx, ty = room_obj.get("tag", [0, 0])
+        px, py = round(tx + dx, 2), round(ty + dy, 2)
+        if len(poly) < 3 or point_in_poly(px, py, poly):
+            return px, py
+        for scale in (0.6, 0.35):
+            cx, cy = round(tx + dx * scale, 2), round(ty + dy * scale, 2)
+            if point_in_poly(cx, cy, poly):
+                return cx, cy
+        return round(tx, 2), round(ty, 2)
+
+    rooms_by_id = {r["id"]: r for r in house.get("rooms", [])}
+    extra_devices = [
+        ("entry", "scan-lock-entry", "lock", "玄关门锁", -32, -28, 32, 24, {"locked": True, "auto_lock": True}),
+        ("living", "scan-curtain-living", "curtain", "客厅窗帘", -90, -55, 86, 18, {"position": 75}),
+        ("living", "scan-purifier-living", "purifier", "客厅净化器", 68, 42, 34, 34, {"power": False, "mode": "自动", "fan_level": 2}),
+        ("living", "scan-speaker-living", "speaker", "客厅音箱", -52, 42, 26, 26, {"power": True, "volume": 42, "mute": False}),
+        ("living", "scan-vacuum-living", "vacuum", "扫拖机器人", 18, 56, 34, 34, {"power": False, "mode": "回充", "suction": "标准"}),
+        ("bed", "scan-curtain-bed", "curtain", "主卧窗帘", -48, 38, 74, 18, {"position": 0}),
+        ("bed", "scan-humidifier-bed", "humidifier", "主卧加湿器", 44, 34, 28, 28, {"power": False, "mode": "恒湿", "target_rh": 55}),
+        ("bed2", "scan-curtain-bed2", "curtain", "次卧窗帘", -42, 32, 68, 18, {"position": 20}),
+        ("bed2", "scan-floorheat-bed2", "floor_heat", "次卧地暖", 34, 28, 36, 36, {"power": False, "mode": "舒适", "heat_temp": 22}),
+        ("bed3", "scan-curtain-bed3", "curtain", "书房窗帘", -42, -32, 68, 18, {"position": 80}),
+        ("bed3", "scan-outlet-bed3", "outlet", "书房插座", 38, 32, 24, 24, {"power": True, "eco_cut": True}),
+        ("dining", "scan-fan-dining", "fan", "餐厅落地扇", 46, -34, 32, 32, {"power": False, "mode": "自然风", "fan_speed": 2}),
+        ("kitchen", "scan-outlet-kitchen", "outlet", "厨房插座", 36, 28, 24, 24, {"power": True, "eco_cut": True}),
+        ("bath", "scan-dehum-bath", "dehumidifier", "主卫除湿机", -24, 24, 32, 32, {"power": False, "mode": "除湿", "target_rh": 50}),
+    ]
+    for rid, did, dtype, dname, dx, dy, dw, dh, dprops in extra_devices:
+        r_obj = rooms_by_id.get(rid)
+        if not r_obj or did in existing_ids:
+            continue
+        px, py = _safe_room_point(r_obj, dx, dy)
+        house["items"].append({
+            "id": did, "type": dtype, "name": dname,
+            "x": px, "y": py, "w": dw, "h": dh, "angle": 0,
+            **dprops,
+        })
+        existing_ids.add(did)
+
     for r in house.get("rooms", []):
         rid = r["id"]
         tx, ty = r["tag"]

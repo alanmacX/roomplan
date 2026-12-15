@@ -19,8 +19,10 @@
 
   const ICONS = {
     bulb: `<svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2a6.5 6.5 0 0 0-4.2 11.45c.75.64 1.2 1.54 1.2 2.55h6c0-1.01.45-1.91 1.2-2.55A6.5 6.5 0 0 0 12 2zm-2.5 16h5v1.3a2.5 2.5 0 0 1-5 0V18z"/></svg>`,
-    snow: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"><path d="M12 2v20M4.93 4.93l14.14 14.14M2 12h20M4.93 19.07L19.07 4.93"/></svg>`,
+    snow: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v20M4.93 7l14.14 10M4.93 17L19.07 7M9.5 4.2L12 6.6l2.5-2.4M9.5 19.8L12 17.4l2.5 2.4M3.8 10.2l3.1-.5-1.1-2.9M18.2 17.2l-1.1-2.9 3.1-.5M3.8 13.8l3.1.5-1.1 2.9M18.2 6.8l-1.1 2.9 3.1.5"/></svg>`,
     flame: `<svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor"><path d="M12.4 2.3c.5 3.2-1.8 4.9-2.8 7.1-.7 1.5-.2 3.2 1.2 3.9-.3-1.4.5-2.6 1.7-3.4 2.1 2.1 3.5 4.6 3.5 7.1a5 5 0 0 1-10 0c0-3.3 2-6.1 4.1-8.4.9-1 1.8-3.2 2.3-6.3z"/></svg>`,
+    droplet: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2.7l5.66 5.66a8 8 0 1 1-11.32 0z"/></svg>`,
+    wind: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9.6 4.6A2 2 0 1 1 11 8H2m10.6 11.4A2 2 0 1 0 14 16H2m15.7-8.3A2.5 2.5 0 1 1 19.5 12H2"/></svg>`,
     curtain: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 4h18M5 4v16M10 4c0 6-2 10-5 12M19 4v16M14 4c0 6 2 10 5 12"/></svg>`,
     camera: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.95" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>`,
     power: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 2v10M18.4 6.6a9 9 0 1 1-12.8 0"/></svg>`,
@@ -253,7 +255,14 @@
     }
     const badgeLampOff = makeBadgeTex('', '#fffdf4', '#244c43');
     const badgeLampOn = makeBadgeTex('', '#ffd275', '#8a5514');
-    const badgeAc = makeBadgeTex('❄', '#eaf4fb', '#245f78');
+    const badgeAc = makeBadgeTex('AC', '#eaf4fb', '#245f78');
+    const acLedColorHex = it => {
+      if (!it.power) return '#94a3b8';
+      if (it.mode === '制热') return '#fb923c';
+      if (it.mode === '除湿') return '#2dd4bf';
+      if (it.mode === '送风') return '#34d399';
+      return '#38bdf8';
+    };
     const badgeCurtain = makeBadgeTex('▥', '#e6f4f1', '#1f6357');
     const badgeCam = makeBadgeTex('◎', '#e8f5ee', '#1f6a4a');
     const badgeCamOff = makeBadgeTex('◎', '#eef2f5', '#64748b');
@@ -564,6 +573,15 @@
             vis.diffuser.emissiveIntensity = vis.tgtEmissive;
             vis.light.color.copy(vis.tgtColor);
             vis.diffuser.emissive.copy(vis.tgtColor);
+          }
+        }
+        if (vis.acLouver && vis.tgtAcLouver !== undefined) {
+          const dl = vis.tgtAcLouver - vis.acLouver.rotation.x;
+          if (Math.abs(dl) > 0.005) {
+            vis.acLouver.rotation.x += dl * kLight;
+            active = true;
+          } else {
+            vis.acLouver.rotation.x = vis.tgtAcLouver;
           }
         }
         if (vis.boxMesh && vis.tgtScaleX !== undefined) {
@@ -1298,6 +1316,66 @@
             isCamera: true,
             isCeilingBulb: false
           });
+        } else if (it.type === 'ac') {
+          const iw = Math.max(0.58, (it.w || 68) / 100);
+          const idp = Math.max(0.18, (it.h || 24) / 100);
+          const h3d = 0.22;
+          const posY = 2.12;
+          const node = new T.Group();
+          node.position.set(wx, posY, wz);
+          node.rotation.y = -((it.angle || 0) * Math.PI) / 180;
+
+          const bodyMat = new T.MeshStandardMaterial({ color: '#f3f6fa', roughness: 0.45, metalness: 0.05 });
+          const boxMesh = new T.Mesh(sharedUnitBoxGeo, bodyMat);
+          boxMesh.scale.set(iw, h3d, idp);
+          boxMesh.castShadow = true; boxMesh.receiveShadow = true;
+          boxMesh.userData.deviceId = it.id;
+          node.add(boxMesh);
+
+          const groove = new T.Mesh(sharedUnitBoxGeo, mat('#dbe3ec', 0.6));
+          groove.scale.set(iw * 0.96, 0.012, 0.01);
+          groove.position.set(0, 0.045, idp * 0.5 + 0.003);
+          groove.userData.deviceId = it.id;
+          node.add(groove);
+
+          const vent = new T.Mesh(sharedUnitBoxGeo, mat('#24303d', 0.85));
+          vent.scale.set(iw * 0.88, 0.036, 0.018);
+          vent.position.set(0, -h3d * 0.36, idp * 0.5 + 0.002);
+          vent.userData.deviceId = it.id;
+          node.add(vent);
+
+          const acLouver = new T.Group();
+          acLouver.position.set(0, -h3d * 0.42, idp * 0.5 + 0.008);
+          const louverBlade = new T.Mesh(sharedUnitBoxGeo, mat('#e7edf4', 0.48));
+          louverBlade.scale.set(iw * 0.88, 0.038, 0.010);
+          louverBlade.position.set(0, 0.015, 0);
+          louverBlade.userData.deviceId = it.id;
+          acLouver.add(louverBlade);
+          acLouver.rotation.x = it.power ? 0.82 : 0;
+          node.add(acLouver);
+
+          const ledHex = acLedColorHex(it);
+          const acLedMat = new T.MeshBasicMaterial({ color: ledHex });
+          const acLed = new T.Mesh(sharedUnitBoxGeo, acLedMat);
+          acLed.scale.set(0.032, 0.012, 0.012);
+          acLed.position.set(iw * 0.36, -0.02, idp * 0.5 + 0.006);
+          node.add(acLed);
+
+          const marker = new T.Sprite(new T.SpriteMaterial({
+            map: badgeAc, transparent: true, depthTest: false, depthWrite: false, toneMapped: false
+          }));
+          marker.position.y = h3d / 2 + 0.14;
+          marker.renderOrder = 6;
+          marker.userData.deviceId = it.id;
+          node.add(marker);
+
+          deviceNodesGroup.add(node);
+          deviceVisuals.set(it.id, {
+            node, marker, hit: boxMesh, acLouver, acLed,
+            tgtAcLouver: it.power ? 0.82 : 0,
+            worldPos: new T.Vector3(wx, posY, wz),
+            isCeilingBulb: false
+          });
         } else {
           const tspec = types[it.type] || {};
           const hasCaps = Object.keys(tspec.caps || {}).length > 0;
@@ -1381,6 +1459,10 @@
           }
           if (vis.lensLed) vis.lensLed.material.color.set(!it.power ? '#64748b' : masked ? '#f59e0b' : '#22c55e');
           if (vis.marker) vis.marker.material.map = masked ? badgeCamOff : badgeCam;
+        } else if (vis.acLouver) {
+          vis.tgtAcLouver = it.power ? 0.82 : 0;
+          if (vis.acLed) vis.acLed.material.color.set(acLedColorHex(it));
+          if (reduced.matches) vis.acLouver.rotation.x = vis.tgtAcLouver;
         } else if (vis.boxMesh) {
           const tspec = types[it.type] || {};
           let bodyHex = tspec.color || '#cbd5e1';
@@ -1787,7 +1869,12 @@
 
     function itemOrb(it) {
       if (it.type === 'lamp') return { cls: 'is-lamp', svg: ICONS.bulb };
-      if (it.type === 'ac') return { cls: it.mode === '制热' ? 'is-ac-heat' : 'is-ac-cool', svg: it.mode === '制热' ? ICONS.flame : ICONS.snow };
+      if (it.type === 'ac') {
+        if (it.mode === '制热') return { cls: 'is-ac-heat', svg: ICONS.flame };
+        if (it.mode === '除湿') return { cls: 'is-ac-dry', svg: ICONS.droplet };
+        if (it.mode === '送风') return { cls: 'is-ac-fan', svg: ICONS.wind };
+        return { cls: 'is-ac-cool', svg: ICONS.snow };
+      }
       if (it.type === 'curtain') return { cls: 'is-curtain', svg: ICONS.curtain };
       if (it.type === 'camera') return { cls: 'is-camera', svg: ICONS.camera };
       if (it.type === 'lock') return { cls: 'is-lock', svg: ICONS.lock };

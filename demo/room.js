@@ -434,6 +434,7 @@
     let camAttachment = null;
     const camLiveFeedMap = new Map();
     let camFeedFrame = 0;
+    let camFeedTimer = 0;
 
     let customTotalBounds = new T.Box3(new T.Vector3(-6, 0, -4), new T.Vector3(6, 2.55, 4));
     const customRoomBounds = new Map();
@@ -1546,7 +1547,7 @@
           const rid = pickInitialMemberRoom(mb, idx, roomSlotCounts);
           const slotIdx = roomSlotCounts.get(rid) || 0;
           roomSlotCounts.set(rid, slotIdx + 1);
-          const actor = w.createResident({ id, name: mb.name, colorHex });
+          const actor = w.createResident({ id, name: mb.name, colorHex, roleTag: mb.role_tag || 'adult' });
           const spot = w.roomSpot(rid, slotIdx);
           actor.avatar.position.copy(spot);
           actor.avatar.rotation.y = ((idx * 1.4) % (Math.PI * 2)) - Math.PI;
@@ -1688,6 +1689,7 @@
       selectedRoom = id;
       expandedDeviceId = null;
       zoom = 1;
+      if (!id) { yaw3 = YAW; tilt3 = ANGLE; }
       passage.visible = Boolean(door && isScanMode());
       if (door && isScanMode()) {
         passage.rotation.set(-Math.PI / 2, 0, Math.atan2(-door.t[1], door.t[0]));
@@ -2073,83 +2075,80 @@
 
     function animateAccGridFlip(chipsEl, mutateFn) {
       if (reduced.matches) { mutateFn(); return; }
-      const detailsEl = chipsEl.closest('.details');
-      if (detailsEl) {
-        detailsEl._clipAnim?.cancel();
-        detailsEl._clipAnim = null;
-        detailsEl.style.minHeight = '';
+      const box = el('deviceControls');
+      if (box) {
+        box._bodyAnim?.cancel();
+        box._bodyAnim = null;
       }
-      const detailsFirstH = detailsEl ? detailsEl.getBoundingClientRect().height : 0;
       const firstRects = new Map();
-      chipsEl.querySelectorAll('.acc-tile[data-dev]').forEach(el => {
-        el._flipAnim?.cancel();
-        el._flipAnim = null;
-        firstRects.set(el.dataset.dev, {
-          rect: el.getBoundingClientRect(),
-          wasExpanded: el.classList.contains('is-expanded')
+      chipsEl.querySelectorAll('.acc-tile[data-dev]').forEach(tile => {
+        tile._flipAnim?.cancel();
+        tile._flipAnim = null;
+        tile.style.transformOrigin = '';
+        firstRects.set(tile.dataset.dev, {
+          rect: tile.getBoundingClientRect(),
+          wasExpanded: tile.classList.contains('is-expanded')
         });
       });
 
       mutateFn();
 
-      const detailsLastH = detailsEl ? detailsEl.getBoundingClientRect().height : 0;
-      const detailsNoScroll = detailsEl && detailsEl.scrollHeight <= detailsEl.clientHeight + 2;
-      const deltaH = detailsLastH - detailsFirstH;
       const tileShots = [];
-      chipsEl.querySelectorAll('.acc-tile[data-dev]').forEach(el => {
-        const f = firstRects.get(el.dataset.dev);
-        if (f) tileShots.push({ el, first: f, last: el.getBoundingClientRect(), nowExpanded: el.classList.contains('is-expanded') });
+      chipsEl.querySelectorAll('.acc-tile[data-dev]').forEach(tile => {
+        const f = firstRects.get(tile.dataset.dev);
+        if (f) tileShots.push({ el: tile, first: f, last: tile.getBoundingClientRect(), nowExpanded: tile.classList.contains('is-expanded') });
       });
 
       const ease = 'cubic-bezier(0.22, 1, 0.36, 1)';
-      if (detailsEl && detailsNoScroll && Math.abs(deltaH) > 1) {
-        if (deltaH > 0) {
-          const clipStart = `inset(0px 0px ${Math.round(deltaH)}px 0px round 28px)`;
-          detailsEl._clipAnim = detailsEl.animate(
-            [{ clipPath: clipStart }, { clipPath: 'inset(0px 0px 0px 0px round 28px)' }],
-            { duration: 250, easing: ease }
-          );
-        } else {
-          const clipEnd = `inset(0px 0px ${Math.round(-deltaH)}px 0px round 28px)`;
-          detailsEl.style.minHeight = `${detailsFirstH}px`;
-          const anim = detailsEl.animate(
-            [{ clipPath: 'inset(0px 0px 0px 0px round 28px)' }, { clipPath: clipEnd }],
-            { duration: 230, easing: ease }
-          );
-          const cleanupMinH = () => {
-            if (detailsEl._clipAnim === anim) detailsEl._clipAnim = null;
-            detailsEl.style.minHeight = '';
-          };
-          anim.onfinish = cleanupMinH;
-          anim.oncancel = cleanupMinH;
-          detailsEl._clipAnim = anim;
-        }
-      }
-
-      tileShots.forEach(({ el, first, last, nowExpanded }) => {
-        if (!first.wasExpanded && nowExpanded) {
-          const t = Math.max(0, first.rect.top - last.top);
-          const r = Math.max(0, last.right - first.rect.right);
-          const b = Math.max(0, last.bottom - first.rect.bottom);
-          const l = Math.max(0, first.rect.left - last.left);
-          el._flipAnim = el.animate(
-            [
-              { clipPath: `inset(${t}px ${r}px ${b}px ${l}px round 16px)` },
-              { clipPath: 'inset(0px 0px 0px 0px round 16px)' }
-            ],
-            { duration: 250, easing: ease }
-          );
-          return;
-        }
+      let expandedTileAnimated = false;
+      tileShots.forEach(({ el: tile, first, last, nowExpanded }) => {
         const dx = first.rect.left - last.left;
         const dy = first.rect.top - last.top;
-        if (Math.abs(dx) > 0.5 || Math.abs(dy) > 0.5) {
-          el._flipAnim = el.animate(
-            [{ transform: `translate3d(${dx}px, ${dy}px, 0)` }, { transform: 'translate3d(0, 0, 0)' }],
-            { duration: 250, easing: ease }
+        if (!first.wasExpanded && nowExpanded) {
+          expandedTileAnimated = true;
+          const originX = Math.max(0, Math.min(last.width, dx + first.rect.width * 0.5));
+          tile.style.transformOrigin = `${originX.toFixed(1)}px top`;
+          const anim = tile.animate(
+            [
+              { transform: `translate3d(0, ${dy}px, 0) scale(0.96, 0.90)` },
+              { transform: 'translate3d(0, 0, 0) scale(1, 1)' }
+            ],
+            { duration: 220, easing: ease }
           );
+          const cleanupOrigin = () => {
+            if (tile._flipAnim === anim) {
+              tile._flipAnim = null;
+              tile.style.transformOrigin = '';
+            }
+          };
+          anim.onfinish = cleanupOrigin;
+          anim.oncancel = cleanupOrigin;
+          tile._flipAnim = anim;
+          return;
+        }
+        if (Math.abs(dx) > 0.5 || Math.abs(dy) > 0.5) {
+          const anim = tile.animate(
+            [{ transform: `translate3d(${dx}px, ${dy}px, 0)` }, { transform: 'translate3d(0, 0, 0)' }],
+            { duration: 220, easing: ease }
+          );
+          anim.onfinish = () => { if (tile._flipAnim === anim) tile._flipAnim = null; };
+          anim.oncancel = () => { if (tile._flipAnim === anim) tile._flipAnim = null; };
+          tile._flipAnim = anim;
         }
       });
+
+      if (expandedTileAnimated && box && !box.hidden) {
+        const bAnim = box.animate(
+          [
+            { opacity: 0, transform: 'translate3d(0, -5px, 0)' },
+            { opacity: 1, transform: 'translate3d(0, 0, 0)' }
+          ],
+          { duration: 185, easing: ease }
+        );
+        bAnim.onfinish = () => { if (box._bodyAnim === bAnim) box._bodyAnim = null; };
+        bAnim.oncancel = () => { if (box._bodyAnim === bAnim) box._bodyAnim = null; };
+        box._bodyAnim = bAnim;
+      }
     }
 
     function renderDevices(useFlip = false) {
@@ -2372,7 +2371,7 @@
             if (rmBtn) rmBtn.disabled = busy;
             const relBtn = box.querySelector('[data-rel-dev]');
             if (relBtn) relBtn.disabled = busy;
-            if (camActive) scheduleCamFeedRefresh(item);
+            if (camActive) scheduleCamFeedRefresh(item, null, useFlip ? 240 : 0);
             syncSlidingPills(box);
             return;
           }
@@ -2513,7 +2512,7 @@
             </div>
             ${canRemove ? `<button type="button" class="sub-pill is-danger" data-remove>移除</button>` : ''}
           </div>`;
-        if (camActive) scheduleCamFeedRefresh(item);
+        if (camActive) scheduleCamFeedRefresh(item, null, useFlip ? 240 : 0);
       } else {
         const capKeys = Object.keys(caps).filter(k => k !== 'power');
         const boolKeys = capKeys.filter(k => typeof caps[k][0] === 'boolean');
@@ -2942,6 +2941,12 @@
         unfocusBulb();
         walkFollowActive = false;
         clearWasdWalk();
+        selectedRoom = null;
+        zoom = 1;
+        yaw3 = YAW;
+        tilt3 = ANGLE;
+        syncTimeOfDayAtmosphere();
+        syncUI();
         move({ speed: 11 });
         return;
       }
@@ -3089,14 +3094,6 @@
         } catch (err) { showToast(err.message, true); }
       };
     }
-    el('reset').onclick = () => {
-      cancelInstall(); cancelDevicePlacement(); unfocusBulb();
-      walkFollowActive = false; clearWasdWalk();
-      selectedRoom = null; zoom = 1; yaw3 = YAW; tilt3 = ANGLE; passage.visible = false;
-      syncTimeOfDayAtmosphere();
-      syncUI();
-      move({ speed: 12.5 });
-    };
 
     // Home Picker Menu
     el('homeMenuBtn').onclick = () => {
@@ -3470,13 +3467,21 @@
       };
     }
 
-    function scheduleCamFeedRefresh(camItem, panOverride = null) {
-      if (camFeedFrame) cancelAnimationFrame(camFeedFrame);
-      camFeedFrame = requestAnimationFrame(() => {
-        camFeedFrame = 0;
-        const fresh = localPlan?.items.find(x => x.id === camItem.id) || camItem;
-        captureCameraDeviceFeed(fresh, panOverride);
-      });
+    function scheduleCamFeedRefresh(camItem, panOverride = null, delayMs = 0) {
+      if (camFeedTimer) { clearTimeout(camFeedTimer); camFeedTimer = 0; }
+      if (camFeedFrame) { cancelAnimationFrame(camFeedFrame); camFeedFrame = 0; }
+      const enqueueRaf = () => {
+        camFeedFrame = requestAnimationFrame(() => {
+          camFeedFrame = 0;
+          const fresh = localPlan?.items.find(x => x.id === camItem.id) || camItem;
+          captureCameraDeviceFeed(fresh, panOverride);
+        });
+      };
+      if (delayMs > 0 && !reduced.matches) {
+        camFeedTimer = setTimeout(() => { camFeedTimer = 0; enqueueRaf(); }, delayMs);
+      } else {
+        enqueueRaf();
+      }
     }
 
     function captureCameraDeviceFeed(itemOrRoomId, panOverride = null) {

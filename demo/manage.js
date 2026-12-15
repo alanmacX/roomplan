@@ -1645,7 +1645,6 @@ window.createHomeManageStudio = function createHomeManageStudio(ctx) {
             <button type="button" class="mg-mini-pill ${state.logsFilter === k ? 'is-on' : ''}" data-log-filter="${k}">${lbl}</button>
           `).join('')}
         </div>
-        <button type="button" class="mg-act-btn" data-logs-refresh ${state.logsLoading ? 'disabled' : ''}>${state.logsLoading ? '刷新中…' : '刷新'}</button>
       </div>
       ${state.logsErr ? `<p class="mg-muted">${esc(state.logsErr)}</p>` : ''}
       ${state.logsLoading && !state.logsList ? '<p class="mg-muted">正在加载操作日志…</p>' : (
@@ -2546,10 +2545,6 @@ window.createHomeManageStudio = function createHomeManageStudio(ctx) {
     if (logFilter) {
       state.logsFilter = logFilter.dataset.logFilter;
       render();
-      return;
-    }
-    if (t.closest('[data-logs-refresh]')) {
-      loadLogs();
       return;
     }
     const logUndo = t.closest('[data-log-undo]');

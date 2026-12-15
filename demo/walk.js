@@ -133,78 +133,165 @@ window.createRoomWalker=(T,source,home)=>{
     soft.push(points.at(-1));
     return soft.map(([x,z])=>new T.Vector3(x,0,z));
   }
-  const sharedSphere=new T.SphereGeometry(1,12,8);
-  const sharedShadowGeo=new T.CircleGeometry(.23,24);
-  const sharedRingGeo=new T.RingGeometry(.20,.245,28);
-  const sharedHitGeo=new T.CylinderGeometry(.24,.24,1.65,10);
-  const stdMat=c=>new T.MeshStandardMaterial({color:c,roughness:.86});
-  const skinMat=stdMat('#c48b64'), trousersMat=stdMat('#39424b'), shoesMat=stdMat('#20252b'), hairMat=stdMat('#443228');
-  const shadowMat=new T.MeshBasicMaterial({color:'#344943',transparent:true,opacity:.22,depthWrite:false});
+  const sharedSphere=new T.SphereGeometry(1,18,14);
+  const sharedTorsoGeo=new T.CapsuleGeometry(.115,.25,8,16);
+  const sharedCollarGeo=new T.CylinderGeometry(.066,.086,.046,16);
+  const sharedBeltGeo=new T.CylinderGeometry(.125,.127,.044,16);
+  const sharedNeckGeo=new T.CylinderGeometry(.040,.045,.075,14);
+  const sharedArmGeo=new T.CapsuleGeometry(.035,.31,6,12);
+  const sharedLegGeo=new T.CapsuleGeometry(.047,.49,6,12);
+  const sharedSoleGeo=new T.CapsuleGeometry(.046,.065,5,10);
+  const sharedShadowGeo=new T.CircleGeometry(.24,28);
+  const sharedRingGeo=new T.RingGeometry(.21,.255,32);
+  const sharedHitGeo=new T.CylinderGeometry(.25,.25,1.72,12);
+
+  const stdMat=(c,roughness=.78)=>new T.MeshStandardMaterial({color:c,roughness});
+  const skinMat=stdMat('#e5b895',.76);
+  const collarMat=stdMat('#f2f5f9',.70);
+  const beltMat=stdMat('#242b33',.68);
+  const trousersMat=stdMat('#343d48',.84);
+  const shoesMat=stdMat('#1f252c',.72);
+  const soleMat=stdMat('#edf1f6',.65);
+  const eyeMat=stdMat('#191f26',.35);
+  const hairDarkMat=stdMat('#2a201b',.82);
+  const hairChestnutMat=stdMat('#472b20',.80);
+  const hairSilverMat=stdMat('#c8ced7',.78);
+  const shadowMat=new T.MeshBasicMaterial({color:'#1e293b',transparent:true,opacity:.20,depthWrite:false});
   const hitMat=new T.MeshBasicMaterial({visible:false});
 
-  const makePart=(parent,x,y,z,a,b,c,material)=>{
-    const node=new T.Mesh(sharedSphere,material);
+  const makeMesh=(parent,geo,x,y,z,sx,sy,sz,material,rx=0,ry=0,rz=0)=>{
+    const node=new T.Mesh(geo,material);
     node.position.set(x,y,z);
-    node.scale.set(a,b,c);
+    node.scale.set(sx,sy,sz);
+    if(rx||ry||rz)node.rotation.set(rx,ry,rz);
     node.matrixAutoUpdate=false;
     node.updateMatrix();
     parent.add(node);
     return node;
   };
-  const makeLimb=(parent,x,y,length,r,material,foot,arm)=>{
-    const g=new T.Group();g.position.set(x,y,0);parent.add(g);
-    makePart(g,0,-length*.48,0,r,length*.53,r,material);
-    makePart(g,0,-length,arm?0:.038,arm?.032:.05,arm?.056:.045,arm?.035:.09,foot);
+  const makePart=(parent,x,y,z,a,b,c,material,rx=0)=>makeMesh(parent,sharedSphere,x,y,z,a,b,c,material,rx,0,0);
+
+  const resolveResidentStyle=(id,name,roleTag)=>{
+    const key=String(id||'').toLowerCase();
+    const label=String(name||'');
+    if(roleTag==='elder'||key==='grandma'||label.includes('奶'))return 'grandma';
+    if(roleTag==='child'||key==='son'||label.includes('儿'))return 'son';
+    if(key==='mom'||label.includes('妈'))return 'mom';
+    return 'dad';
+  };
+
+  const buildHair=(parent,style)=>{
+    if(style==='grandma'){
+      makePart(parent,0,1.520,-.012,.113,.092,.110,hairSilverMat);
+      makePart(parent,-.094,1.482,-.008,.030,.056,.066,hairSilverMat);
+      makePart(parent,.094,1.482,-.008,.030,.056,.066,hairSilverMat);
+      makePart(parent,0,1.460,-.074,.095,.058,.044,hairSilverMat);
+      makePart(parent,0,1.515,-.116,.048,.044,.044,hairSilverMat);
+      return;
+    }
+    if(style==='mom'){
+      makePart(parent,0,1.522,-.012,.114,.094,.112,hairChestnutMat);
+      makePart(parent,-.092,1.452,-.008,.033,.086,.074,hairChestnutMat);
+      makePart(parent,.092,1.452,-.008,.033,.086,.074,hairChestnutMat);
+      makePart(parent,0,1.434,-.082,.098,.078,.046,hairChestnutMat);
+      makePart(parent,0,1.445,-.124,.044,.040,.040,hairChestnutMat);
+      return;
+    }
+    if(style==='son'){
+      makePart(parent,0,1.522,-.006,.114,.092,.112,hairDarkMat);
+      makePart(parent,0,1.542,.066,.094,.034,.048,hairDarkMat,.18);
+      makePart(parent,-.092,1.488,-.008,.026,.048,.058,hairDarkMat);
+      makePart(parent,.092,1.488,-.008,.026,.048,.058,hairDarkMat);
+      makePart(parent,0,1.468,-.078,.096,.058,.045,hairDarkMat);
+      return;
+    }
+    // dad (clean sculpted short hair)
+    makePart(parent,0,1.525,-.008,.111,.088,.108,hairDarkMat);
+    makePart(parent,.012,1.564,.052,.076,.032,.044,hairDarkMat,-.12);
+    makePart(parent,-.092,1.488,-.010,.025,.050,.056,hairDarkMat);
+    makePart(parent,.092,1.488,-.010,.025,.050,.056,hairDarkMat);
+    makePart(parent,0,1.466,-.078,.094,.056,.042,hairDarkMat);
+  };
+
+  const makeArm=(parent,x,coatMaterial)=>{
+    const side=Math.sign(x)||1;
+    const g=new T.Group();
+    g.position.set(x,1.24,0);
+    g.rotation.z=side*.07;
+    parent.add(g);
+    makePart(g,0,-.01,0,.045,.045,.045,coatMaterial);
+    makeMesh(g,sharedArmGeo,0,-.20,0,1,1,1,coatMaterial);
+    makePart(g,0,-.415,.006,.034,.040,.034,skinMat);
     return g;
   };
+  const makeLeg=(parent,x)=>{
+    const g=new T.Group();
+    g.position.set(x,.76,0);
+    parent.add(g);
+    makeMesh(g,sharedLegGeo,0,-.34,0,1,1,1,trousersMat);
+    makePart(g,0,-.695,.026,.050,.040,.086,shoesMat);
+    makeMesh(g,sharedSoleGeo,0,-.735,.026,1.04,1,.36,soleMat,Math.PI/2,0,0);
+    return g;
+  };
+
   const drawBadgeTexture=(name,accentHex)=>{
     const cvs=document.createElement('canvas');
-    cvs.width=256;cvs.height=72;
+    cvs.width=240;cvs.height=68;
     const ctx=cvs.getContext('2d');
     if(ctx){
-      ctx.clearRect(0,0,256,72);
-      ctx.fillStyle='rgba(16, 26, 38, 0.80)';
+      ctx.clearRect(0,0,240,68);
+      ctx.fillStyle='rgba(15, 24, 36, 0.78)';
       ctx.beginPath();
-      if(ctx.roundRect)ctx.roundRect(18,12,220,48,24);
-      else ctx.rect(18,12,220,48);
+      if(ctx.roundRect)ctx.roundRect(16,10,208,48,24);
+      else ctx.rect(16,10,208,48);
       ctx.fill();
-      ctx.strokeStyle='rgba(255, 255, 255, 0.28)';
-      ctx.lineWidth=2;
+      ctx.strokeStyle='rgba(255, 255, 255, 0.24)';
+      ctx.lineWidth=1.8;
       ctx.stroke();
       ctx.fillStyle=accentHex||'#38bdf8';
       ctx.beginPath();
-      ctx.arc(46,36,8,0,Math.PI*2);
+      ctx.arc(44,34,7.5,0,Math.PI*2);
       ctx.fill();
       ctx.fillStyle='#ffffff';
-      ctx.font='600 26px -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", sans-serif';
+      ctx.font='600 25px -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", sans-serif';
       ctx.textBaseline='middle';
       ctx.textAlign='left';
-      ctx.fillText(String(name||'?').slice(0,5),64,37);
+      ctx.fillText(String(name||'?').slice(0,5),62,35);
     }
     const tex=new T.CanvasTexture(cvs);
     tex.colorSpace=T.SRGBColorSpace;
     return tex;
   };
 
-  function createResident({id,name,colorHex='#2d6bc4'}={}){
+  function createResident({id,name,colorHex='#2d6bc4',roleTag='adult'}={}){
     const avatar=new T.Group();
     avatar.name=`resident-${id||name||'member'}`;
     home.add(avatar);
 
-    const coatMat=stdMat(colorHex);
-    const body=new T.Group();avatar.add(body);
-    makePart(body,0,1.12,0,.143,.255,.105,coatMat);
-    makePart(body,0,1.369,0,.048,.073,.052,skinMat);
-    makePart(body,0,1.485,.01,.092,.122,.091,skinMat);
-    makePart(body,0,1.553,-.013,.095,.076,.091,hairMat);
-    const legs=[
-      makeLimb(body,-.067,.83,.76,.056,trousersMat,shoesMat,false),
-      makeLimb(body,.067,.83,.76,.056,trousersMat,shoesMat,false)
-    ];
-    const arms=[
-      makeLimb(body,-.163,1.26,.48,.037,coatMat,skinMat,true),
-      makeLimb(body,.163,1.26,.48,.037,coatMat,skinMat,true)
-    ];
+    const style=resolveResidentStyle(id,name,roleTag);
+    const heightScale=style==='son'?.90:(style==='grandma'?.95:(style==='mom'?.97:1.02));
+
+    const coatMat=stdMat(colorHex,.74);
+    const body=new T.Group();
+    body.scale.setScalar(heightScale);
+    avatar.add(body);
+
+    // Tailored torso, collar & waistband
+    makeMesh(body,sharedTorsoGeo,0,1.04,0,1.10,1,.78,coatMat);
+    makeMesh(body,sharedBeltGeo,0,.79,0,1.02,1,.76,beltMat);
+    makeMesh(body,sharedCollarGeo,0,1.275,.006,1,1,.92,collarMat);
+
+    // Neck, head, subtle front eyes & per-member sculpted hair
+    makeMesh(body,sharedNeckGeo,0,1.335,.004,1,1,1,skinMat);
+    makePart(body,0,1.465,.008,.106,.118,.104,skinMat);
+    makePart(body,-.104,1.458,.002,.014,.024,.016,skinMat);
+    makePart(body,.104,1.458,.002,.014,.024,.016,skinMat);
+    makePart(body,-.036,1.462,.105,.011,.014,.009,eyeMat);
+    makePart(body,.036,1.462,.105,.011,.014,.009,eyeMat);
+    buildHair(body,style);
+
+    const legs=[makeLeg(body,-.068),makeLeg(body,.068)];
+    const arms=[makeArm(body,-.168,coatMat),makeArm(body,.168,coatMat)];
 
     const shadow=new T.Mesh(sharedShadowGeo,shadowMat);
     shadow.rotation.x=-Math.PI/2;shadow.position.y=.021;avatar.add(shadow);
@@ -214,15 +301,15 @@ window.createRoomWalker=(T,source,home)=>{
     ring.rotation.x=-Math.PI/2;ring.position.y=.023;avatar.add(ring);
 
     const hitMesh=new T.Mesh(sharedHitGeo,hitMat);
-    hitMesh.position.y=.84;
+    hitMesh.position.y=.86*heightScale;
     hitMesh.userData={memberId:id};
     avatar.add(hitMesh);
 
     let badgeTex=drawBadgeTexture(name,colorHex);
     const badgeMat=new T.SpriteMaterial({map:badgeTex,transparent:true,depthTest:false,depthWrite:false});
     const badge=new T.Sprite(badgeMat);
-    badge.position.set(0,1.86,0);
-    badge.scale.set(.68,.19,1);
+    badge.position.set(0,1.82*heightScale,0);
+    badge.scale.set(.64,.18,1);
     badge.renderOrder=12;
     avatar.add(badge);
 
@@ -235,7 +322,7 @@ window.createRoomWalker=(T,source,home)=>{
         ringMat.color.set(curActive?'#ffffff':curColor);
         ringMat.opacity=curActive?.94:.28;
         ring.scale.setScalar(curActive?1.16:1);
-        badgeMat.opacity=curActive?1:.82;
+        badgeMat.opacity=curActive?1:.84;
       },
       setIdentity(nextName,nextColor){
         if(nextColor&&nextColor!==curColor){
@@ -254,8 +341,8 @@ window.createRoomWalker=(T,source,home)=>{
       },
       stride(distance,amount){
         const stride=Math.sin(distance*10.4)*amount;
-        body.position.y=Math.abs(stride)*.024;
-        body.rotation.z=stride*-.032;
+        body.position.y=Math.abs(stride)*.022*heightScale;
+        body.rotation.z=stride*-.028;
         legs.forEach((g,i)=>{g.rotation.x=stride*(i?-.49:.49);});
         arms.forEach((g,i)=>{g.rotation.x=stride*(i?.41:-.41);});
         ring.scale.setScalar((curActive?1.16:1)+Math.abs(stride)*.08);

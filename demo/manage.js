@@ -307,6 +307,34 @@ window.createHomeManageStudio = function createHomeManageStudio(ctx) {
       && capFields(spec).some(([key, field]) => writable(field) && Object.hasOwn(group.caps, key));
   }
 
+  const whenPresets = [
+    ['', '无条件'],
+    ['outdoor:<=:14', '室外 ≤ 14°C'],
+    ['outdoor:>=:28', '室外 ≥ 28°C'],
+    ['indoor:<=:18', '室内 ≤ 18°C'],
+    ['indoor:>=:27', '室内 ≥ 27°C'],
+    ['humidity:>=:75', '湿度 ≥ 75%'],
+    ['pm25:>=:75', 'PM2.5 ≥ 75'],
+    ['weather:contains:雨', '下雨天'],
+    ['time_window:==:night', '夜间 22–06点'],
+    ['anyone_sleeping:==:true', '有人在睡']
+  ];
+  const encodeWhen = w => (w && w.metric ? `${w.metric}:${w.op || '=='}:${w.value ?? ''}` : '');
+  const decodeWhen = s => {
+    if (!s) return null;
+    const [metric, op, raw] = String(s).split(':');
+    const value = raw === 'true' ? true : raw === 'false' ? false : (/^-?\d+(\.\d+)?$/.test(raw) ? Number(raw) : raw);
+    return { metric, op, value };
+  };
+  const whenLabel = w => {
+    if (!w || !w.metric) return '';
+    const found = whenPresets.find(([k]) => k === encodeWhen(w));
+    if (found) return `如果 ${found[1]}`;
+    const [lbl, unit] = metrics[w.metric] || [w.metric, ''];
+    return `如果 ${lbl} ${operators[w.op] || w.op} ${w.value}${unit}`;
+  };
+  const hvacModes = ['制冷', '制热', '除湿', '送风'];
+
   function renderGroupActionEditor() {
     const draft = state.edGroupDraft;
     return `<section class="mg-card mg-group-box">
@@ -314,20 +342,32 @@ window.createHomeManageStudio = function createHomeManageStudio(ctx) {
         <button type="button" class="mg-act-btn" data-group-open aria-expanded="${Boolean(draft)}"
           ${!draft && state.edGroupActions.length >= 20 ? 'disabled' : ''}>${draft ? '收起' : '+ 添加批量动作'}</button>
       </div>
-      ${state.edGroupActions.map((group, index) => `<div class="mg-group-row" data-group-index="${index}">
-        <span>${esc(scopeLabel(group.scope))} · ${esc(roleNames[group.role])}</span>
+      ${state.edGroupActions.map((group, index) => {
+        const wBadge = whenLabel(group.when);
+        const hvacBadge = group.role === 'hvac' && group.caps.power !== false
+          ? `<span class="mg-mini-pill is-on">${esc(group.caps.mode || '自动')} ${group.caps.mode !== '送风' && group.caps.target != null ? `${esc(group.caps.target)}°` : ''}</span>`
+          : '';
+        return `<div class="mg-group-row" data-group-index="${index}">
+        <span>${wBadge ? `<em class="mg-if-badge">${esc(wBadge)}</em> ` : ''}${esc(scopeLabel(group.scope))} · ${esc(roleNames[group.role])}</span>
+        ${hvacBadge}
         ${group.role === 'shade'
           ? `<label class="mg-group-position">开合度 <input type="range" min="0" max="100" value="${esc(group.caps.position ?? 80)}" data-group-position><output>${esc(group.caps.position ?? 80)}%</output></label>`
           : `<button type="button" class="mg-mini-pill" data-group-power>${group.caps.power === false ? '关闭' : '开启'}</button>`}
         <button type="button" class="mg-mini-pill" data-group-delay>${delayLabel(group.delay_sec)}</button>
         <button type="button" class="mg-act-btn" data-group-delete aria-label="删除这条批量动作">✕</button>
-      </div>`).join('') || '<p class="mg-muted">按品类一次调一批，单台可单独覆盖。</p>'}
+      </div>`;
+      }).join('') || '<p class="mg-muted">支持按品类 + 条件（如室外过冷/过热）组合动作。</p>'}
       ${draft ? `<div class="mg-group-row mg-group-compose">
+        <label class="field-box"><span>如果（条件）</span><select data-group-field="when">${whenPresets.map(([key, label]) => option(key, label, encodeWhen(draft.when))).join('')}</select></label>
         <label class="field-box"><span>范围</span><select data-group-field="scope">${scopes().map(([key, label]) => option(key, label, draft.scope)).join('')}</select></label>
         <label class="field-box"><span>品类</span><select data-group-field="role">${Object.entries(roleNames).map(([key, label]) => option(key, label, draft.role)).join('')}</select></label>
         ${draft.role === 'shade'
           ? `<label class="field-box"><span>开合度</span><div class="mg-cap-range"><input type="range" min="0" max="100" value="${draft.caps.position}" data-group-position><output>${draft.caps.position}%</output></div></label>`
-          : `<label class="field-box"><span>动作</span><select data-group-field="power">${option('true', '开启', String(draft.caps.power))}${option('false', '关闭', String(draft.caps.power))}</select></label>`}
+          : `<label class="field-box"><span>动作</span><select data-group-field="power">${option('true', '开启', String(draft.caps.power !== false))}${option('false', '关闭', String(draft.caps.power !== false))}</select></label>`}
+        ${draft.role === 'hvac' && draft.caps.power !== false ? `
+          <label class="field-box"><span>模式</span><select data-group-field="hvac_mode">${hvacModes.map(m => option(m, m, draft.caps.mode || '制热')).join('')}</select></label>
+          ${(draft.caps.mode || '制热') !== '送风' ? `<label class="field-box"><span>目标温</span><select data-group-field="hvac_target">${[18, 20, 22, 24, 25, 26, 27].map(t => option(String(t), `${t}°C`, String(draft.caps.target ?? 22))).join('')}</select></label>` : ''}
+        ` : ''}
         <label class="field-box"><span>执行时间</span><select data-group-field="delay_sec">${delays.map(delay => option(delay, delayLabel(delay), draft.delay_sec)).join('')}</select></label>
         <button type="button" class="mg-pill-btn primary" data-group-add>添加</button>
       </div>` : ''}
@@ -1875,11 +1915,31 @@ window.createHomeManageStudio = function createHomeManageStudio(ctx) {
     const { value } = e.target;
     if (groupField && state.edGroupDraft) {
       const group = state.edGroupDraft;
-      if (groupField === 'role') {
+      if (groupField === 'when') {
+        group.when = decodeWhen(value);
+      } else if (groupField === 'role') {
         group.role = value;
-        group.caps = value === 'shade' ? { position: 80 } : { power: true };
-      } else if (groupField === 'power') group.caps.power = value === 'true';
-      else group[groupField] = groupField === 'delay_sec' ? Number(value) : value;
+        group.caps = value === 'shade' ? { position: 80 }
+          : value === 'hvac' ? { power: true, mode: '制热', target: 22 }
+          : { power: true };
+      } else if (groupField === 'power') {
+        const on = value === 'true';
+        if (group.role === 'hvac') {
+          group.caps = on ? { power: true, mode: group.caps.mode || '制热', target: group.caps.target ?? 22 } : { power: false };
+        } else {
+          group.caps.power = on;
+        }
+      } else if (groupField === 'hvac_mode') {
+        group.caps.power = true;
+        group.caps.mode = value;
+        if (value === '送风') delete group.caps.target;
+        else if (group.caps.target == null) group.caps.target = value === '制热' ? 22 : 26;
+      } else if (groupField === 'hvac_target') {
+        group.caps.power = true;
+        group.caps.target = Number(value);
+      } else {
+        group[groupField] = groupField === 'delay_sec' ? Number(value) : value;
+      }
       render();
     } else if (ruleCap && draft) {
       setRuleCap(draft, ruleCap, value ? JSON.parse(value) : undefined);
@@ -2265,7 +2325,7 @@ window.createHomeManageStudio = function createHomeManageStudio(ctx) {
       return;
     }
     if (t.closest('[data-group-open]')) {
-      state.edGroupDraft = state.edGroupDraft ? null : { scope: 'whole_home', role: 'all', caps: { power: false }, delay_sec: 0 };
+      state.edGroupDraft = state.edGroupDraft ? null : { scope: 'whole_home', role: 'all', caps: { power: false }, delay_sec: 0, when: null };
       render();
       return;
     }

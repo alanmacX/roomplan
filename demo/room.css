@@ -326,6 +326,68 @@ h2, p { margin: 0; }
 .weather-pill:active { transform: scale(0.96); }
 .wp-sep { color: var(--glass-sub); opacity: 0.7; }
 
+/* Apple Watch Graphic Circular Micro-Complications (Indoor Temp & Humidity) */
+.watch-comp {
+  position: relative;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  color: var(--glass-ink);
+  transition: transform 0.16s var(--ease-spring), opacity 0.18s ease;
+}
+.watch-comp:hover { opacity: 0.94; color: var(--glass-strong); }
+.watch-comp:active { transform: scale(0.94); }
+.watch-comp svg {
+  width: 40px;
+  height: 40px;
+  display: block;
+}
+.watch-comp path {
+  fill: none;
+  stroke-width: 3.1;
+  stroke-linecap: round;
+}
+.watch-track { stroke: rgba(255, 255, 255, 0.20); }
+:root[data-theme="day"] .watch-track { stroke: rgba(15, 28, 42, 0.12); }
+.watch-temp-arc { opacity: 0.95; }
+.watch-hum-arc {
+  stroke: #38bdf8;
+  transition: stroke-dashoffset 0.35s var(--ease-soft);
+}
+.watch-dot {
+  fill: #ffffff;
+  stroke: rgba(15, 24, 36, 0.72);
+  stroke-width: 1.1;
+}
+.watch-comp-val {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -62%);
+  font-size: 0.70rem;
+  font-weight: 710;
+  letter-spacing: -0.03em;
+  line-height: 1;
+  color: var(--glass-strong);
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+.watch-comp-lbl {
+  position: absolute;
+  bottom: 4.5px;
+  left: 50%;
+  transform: translateX(-50%);
+  font-size: 0.48rem;
+  font-weight: 660;
+  line-height: 1;
+  letter-spacing: 0.02em;
+  color: var(--glass-sub);
+  pointer-events: none;
+}
+
 .tw-pop {
   position: absolute;
   top: 52px;
@@ -2883,6 +2945,21 @@ dialog::backdrop {
   font-size: .8rem;
 }
 .mg-group-row > span:first-child { margin-right: auto; }
+.mg-if-badge {
+  display: inline-block;
+  font-style: normal;
+  font-size: .71rem;
+  font-weight: 640;
+  padding: 2px 7px;
+  margin-right: 4px;
+  border-radius: 999px;
+  background: rgba(56, 189, 248, 0.18);
+  color: #38bdf8;
+}
+:root[data-theme="day"] .mg-if-badge {
+  background: rgba(2, 132, 199, 0.12);
+  color: #0369a1;
+}
 .mg-group-compose { align-items: end; }
 .mg-group-compose > .field-box { flex: 1 1 100px; min-width: 0; }
 .mg-group-position { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 5px; }

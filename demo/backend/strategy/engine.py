@@ -44,7 +44,9 @@ class StrategyEngine:
                 raise Problem("场景动作需包含合法的 deviceId、capability 与 value。")
 
         valid_scopes = ("whole_home", "public", "public_main", "rest", "work", "corridor")
-        valid_roles = ("all", "lighting", "hvac", "shade", "air_purifier", "dehumidifier", "humidifier", "floor_heat")
+        valid_roles = ("all", "lighting", "hvac", "shade", "security", "air_purifier", "dehumidifier", "humidifier", "floor_heat")
+        valid_metrics = ("outdoor", "indoor", "humidity", "pm25", "lux", "weather", "time_window", "anyone_sleeping", "someone_home")
+        valid_ops = ("<=", ">=", "==", "contains")
         raw_groups = body.get("group_actions", existing.get("group_actions", []))
         if not isinstance(raw_groups, list) or len(raw_groups) > 20:
             raise Problem("批量组动作最多 20 项。")
@@ -61,13 +63,26 @@ class StrategyEngine:
             g_caps = ga.get("caps")
             if not isinstance(g_caps, dict) or not g_caps:
                 raise Problem("批量组动作至少需包含一项控制属性。")
-            group_actions.append({
+            g_when = ga.get("when")
+            clean_when = None
+            if isinstance(g_when, dict) and g_when.get("metric"):
+                wm = str(g_when.get("metric"))
+                wop = str(g_when.get("op", "=="))
+                if wm not in valid_metrics:
+                    raise Problem(f"不支持的场景条件指标：{wm}")
+                if wop not in valid_ops:
+                    raise Problem(f"不支持的场景条件运算符：{wop}")
+                clean_when = {"metric": wm, "op": wop, "value": g_when.get("value")}
+            item_ga: dict = {
                 "id": str(ga.get("id") or f"ga_{idx + 1}"),
                 "scope": g_scope,
                 "role": g_role,
                 "caps": g_caps,
                 "delay_sec": max(0, int(ga.get("delay_sec", 0) or 0)),
-            })
+            }
+            if clean_when is not None:
+                item_ga["when"] = clean_when
+            group_actions.append(item_ga)
 
         spec = {
             **existing,
@@ -182,10 +197,55 @@ class StrategyEngine:
             return rid == scope.split(":", 1)[1]
         return False
 
+    def _group_when_matches(self, m: dict, when: dict | None) -> bool:
+        """Evaluate optional 'when' (`IF` condition) on a composable scene group_action block."""
+        if not isinstance(when, dict) or not when.get("metric"):
+            return True
+        metric = str(when.get("metric"))
+        op = str(when.get("op", "=="))
+        target = when.get("value")
+        clim = m.get("climate", {})
+        cur_hour = self._current_hour(clim)
+        members = m.get("members") or []
+
+        if metric == "time_window":
+            is_night = (cur_hour >= 22.0 or cur_hour < 6.0)
+            actual: object = "night" if is_night else ("day" if 7.0 <= cur_hour < 19.0 else "evening")
+        elif metric == "anyone_sleeping":
+            actual = any(x.get("sleeping") and x.get("presence") == "home" for x in members) or any(
+                r.get("sleep") for r in m.get("plan", {}).get("rooms", [])
+            )
+        elif metric == "someone_home":
+            actual = any(x.get("presence") == "home" for x in members) or len(members) == 0
+        elif metric in ("outdoor", "indoor", "humidity", "pm25", "lux", "weather"):
+            actual = clim.get(metric)
+        else:
+            return True
+
+        if op == "contains":
+            return str(target or "") in str(actual or "")
+        if op == "==":
+            if isinstance(actual, bool) or isinstance(target, bool):
+                t_bool = target if isinstance(target, bool) else str(target).lower() == "true"
+                return bool(actual) == t_bool
+            return str(actual) == str(target)
+        try:
+            a_num = float(actual)
+            t_num = float(target)
+        except (TypeError, ValueError):
+            return False
+        if op == "<=":
+            return a_num <= t_num
+        if op == ">=":
+            return a_num >= t_num
+        return False
+
     def _expand_group_actions(self, m: dict, scene_cfg: dict, types: dict, explicit_ids: set[str]) -> list[dict]:
         """Expand dynamic Matter group_actions across live items while letting per-device explicit actions take precedence."""
         expanded: dict[str, list[dict]] = {}
         for ga in scene_cfg.get("group_actions") or []:
+            if not self._group_when_matches(m, ga.get("when")):
+                continue
             g_scope = str(ga.get("scope", "whole_home"))
             g_role = str(ga.get("role", "all"))
             g_caps = ga.get("caps") or {}

@@ -313,6 +313,8 @@ def build_default_builtin_scene(plan: dict, sid: str) -> dict:
     if sid == "arriving":
         group_actions = [
             {"id": "ga_arr_shade", "scope": "public", "role": "shade", "caps": {"position": 75}, "delay_sec": 0},
+            {"id": "ga_arr_cold_heat", "scope": "public", "role": "hvac", "when": {"metric": "outdoor", "op": "<=", "value": 14}, "caps": {"power": True, "mode": "制热", "target": 22}, "delay_sec": 0},
+            {"id": "ga_arr_hot_cool", "scope": "public", "role": "hvac", "when": {"metric": "outdoor", "op": ">=", "value": 28}, "caps": {"power": True, "mode": "制冷", "target": 26}, "delay_sec": 0},
         ]
         for o in items:
             rm = room_for_item(plan, o)
@@ -324,6 +326,8 @@ def build_default_builtin_scene(plan: dict, sid: str) -> dict:
     elif sid == "home":
         group_actions = [
             {"id": "ga_home_shade", "scope": "public", "role": "shade", "caps": {"position": 85}, "delay_sec": 0},
+            {"id": "ga_home_cold_heat", "scope": "public", "role": "hvac", "when": {"metric": "outdoor", "op": "<=", "value": 14}, "caps": {"power": True, "mode": "制热", "target": 22}, "delay_sec": 0},
+            {"id": "ga_home_hot_cool", "scope": "public", "role": "hvac", "when": {"metric": "outdoor", "op": ">=", "value": 28}, "caps": {"power": True, "mode": "制冷", "target": 26}, "delay_sec": 0},
         ]
         for o in items:
             rm = room_for_item(plan, o)
@@ -806,7 +810,11 @@ class SQLiteRepository:
                         )
                     else:
                         s_obj = json.loads(s_row[0])
-                        if not s_obj.get("customized") and (not s_obj.get("group_actions") or (sid == "away" and not any(ga.get("id") == "ga_away_security" for ga in s_obj.get("group_actions", [])))):
+                        has_climate_if = (sid not in ("arriving", "home")) or any(
+                            ga.get("id") in ("ga_arr_cold_heat", "ga_home_cold_heat")
+                            for ga in s_obj.get("group_actions", [])
+                        )
+                        if not s_obj.get("customized") and (not s_obj.get("group_actions") or not has_climate_if or (sid == "away" and not any(ga.get("id") == "ga_away_security" for ga in s_obj.get("group_actions", [])))):
                             self.db.execute(
                                 "UPDATE scenes SET payload=? WHERE plan=? AND scene_id=?",
                                 (packed(build_default_builtin_scene(cur_plan, sid)), key, sid)

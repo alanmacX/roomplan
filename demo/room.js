@@ -966,9 +966,21 @@
         if (el('twClockBig')) el('twClockBig').textContent = clk;
         const outT = clim.outdoor !== undefined ? `${Math.round(Number(clim.outdoor))}°` : '24°';
         if (el('weatherText')) el('weatherText').textContent = `${weather} ${outT}`;
-        const inT = Number(clim.indoor ?? 25).toFixed(1);
-        const rh = Math.round(Number(clim.humidity ?? 55));
+        const inNum = Number(clim.indoor ?? 25);
+        const inT = inNum.toFixed(1);
+        const rh = Math.max(0, Math.min(100, Math.round(Number(clim.humidity ?? 55))));
         if (el('twMeta')) el('twMeta').textContent = `室内 ${inT}° · 湿度 ${rh}% · PM2.5 ${clim.pm25 ?? 36}`;
+        if (el('indoorTempVal')) el('indoorTempVal').textContent = `${Math.round(inNum)}°`;
+        const dotEl = el('indoorTempDot');
+        if (dotEl) {
+          const frac = Math.max(0, Math.min(1, (inNum - 10) / 25));
+          const ang = (140 + frac * 260) * Math.PI / 180;
+          dotEl.setAttribute('cx', (20 + 16 * Math.cos(ang)).toFixed(2));
+          dotEl.setAttribute('cy', (20 + 16 * Math.sin(ang)).toFixed(2));
+        }
+        if (el('indoorHumVal')) el('indoorHumVal').textContent = `${rh}%`;
+        const humArc = el('indoorHumArc');
+        if (humArc) humArc.setAttribute('stroke-dashoffset', (72.61 * (1 - rh / 100)).toFixed(2));
         const rng = el('twHourRange');
         if (rng && localScrubHour === null && document.activeElement !== rng) rng.value = String(h.toFixed(1));
         el('twWeatherBtns')?.querySelectorAll('[data-w]').forEach(btn => {
@@ -3056,16 +3068,19 @@
     el('topView').onclick = () => setView2D(true);
 
     if (el('weatherPillBtn')) {
-      el('weatherPillBtn').onclick = e => {
+      const toggleWeatherPop = e => {
         e.stopPropagation();
         const pop = el('timeWeatherPop');
         const opening = pop.hidden;
         pop.hidden = !opening;
         el('weatherPillBtn').setAttribute('aria-expanded', String(opening));
       };
+      el('weatherPillBtn').onclick = toggleWeatherPop;
+      if (el('indoorTempComp')) el('indoorTempComp').onclick = toggleWeatherPop;
+      if (el('indoorHumComp')) el('indoorHumComp').onclick = toggleWeatherPop;
       document.addEventListener('pointerdown', e => {
         const pop = el('timeWeatherPop');
-        if (pop && !pop.hidden && !e.target.closest('.time-weather-wrap')) {
+        if (pop && !pop.hidden && !e.target.closest('.time-weather-wrap') && !e.target.closest('.watch-comp')) {
           pop.hidden = true;
           el('weatherPillBtn').setAttribute('aria-expanded', 'false');
         }

@@ -2045,7 +2045,10 @@ dialog::backdrop {
   color: var(--glass-sub);
 }
 .field-box input, .mg-member-fields select, .dropdown-trigger {
-  height: 35px;
+  height: 36px;
+  min-height: 36px;
+  box-sizing: border-box;
+  line-height: 1.2;
   padding: 0 10px;
   border-radius: 10px;
   border: 1px solid var(--glass-border-strong);
@@ -2155,7 +2158,10 @@ dialog::backdrop {
   height: min(650px, 88vh);
   margin: auto;
   overflow: hidden;
-  background: transparent;
+  background: var(--glass);
+  background-clip: padding-box;
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
   border: 1px solid var(--glass-edge);
   color: var(--glass-ink);
   box-shadow: var(--shadow);
@@ -2210,9 +2216,7 @@ dialog::backdrop {
   grid-template-columns: 168px minmax(0, 1fr);
   height: 100%;
   border-radius: inherit;
-  background: var(--glass);
-  -webkit-backdrop-filter: blur(22px) saturate(165%);
-  backdrop-filter: blur(22px) saturate(165%);
+  background: transparent;
 }
 .manage-rail {
   display: flex;
@@ -2851,8 +2855,8 @@ dialog::backdrop {
 }
 .mg-dev-head, .mg-rule-card { display: flex; align-items: center; justify-content: space-between; gap: 8px 12px; flex-wrap: wrap; }
 .mg-dev-head strong, .mg-rule-card h4 { margin: 0; font-weight: 650; font-size: .88rem; overflow-wrap: anywhere; color: var(--glass-strong); }
-.mg-cap-grid, .mg-rule-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr)); gap: 8px 12px; }
-.mg-cap-grid { margin-top: 9px; }
+.mg-cap-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr)); gap: 8px 12px; margin-top: 9px; }
+.mg-rule-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); align-items: end; gap: 10px 12px; }
 .mg-cap-field { display: grid; align-content: start; min-width: 0; gap: 4px; font-size: .78rem; color: var(--glass-ink); }
 .mg-cap-field small { color: var(--glass-sub); }
 .mg-cap-range { display: flex; gap: 8px; align-items: center; }
@@ -2887,7 +2891,10 @@ dialog::backdrop {
 .mg-rule-fields select {
   width: 100%;
   min-width: 0;
-  height: 35px;
+  height: 36px;
+  min-height: 36px;
+  box-sizing: border-box;
+  line-height: 1.2;
   padding: 0 8px;
   border: 1px solid var(--glass-border-strong);
   border-radius: 10px;
@@ -2960,8 +2967,13 @@ dialog::backdrop {
   background: rgba(2, 132, 199, 0.12);
   color: #0369a1;
 }
-.mg-group-compose { align-items: end; }
-.mg-group-compose > .field-box { flex: 1 1 100px; min-width: 0; }
+.mg-group-compose {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  align-items: end;
+  gap: 8px 10px;
+}
+.mg-group-compose > .field-box { min-width: 0; }
 .mg-group-position { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 5px; }
 .mg-group-position input { width: 84px; }
 .mg-group-badge {
@@ -2986,24 +2998,75 @@ dialog::backdrop {
 .mg-cap-field.is-kept .mg-part-seg { opacity: .52; }
 .mg-sleep-link { align-self: start; text-align: left; }
 
-.mg-rule-step {
+/* Apple Shortcuts-style Automation Flow Blocks */
+.mg-sc-flow {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.mg-sc-flow::before {
+  content: '';
+  position: absolute;
+  left: 20px;
+  top: 28px;
+  bottom: 28px;
+  width: 2px;
+  background: var(--glass-border-strong);
+  border-radius: 2px;
+  pointer-events: none;
+}
+.mg-sc-block {
+  position: relative;
+  z-index: 1;
   display: grid;
   gap: 10px;
-  margin: 0;
   min-width: 0;
-  padding: 9px 12px 12px;
+  padding: 12px 14px;
   border: 1px solid var(--glass-border);
   border-radius: 16px;
   background: var(--glass-card);
 }
-.mg-rule-step legend { padding: 0 5px; color: var(--glass-strong); font-size: .88rem; font-weight: 650; }
-.mg-rule-step legend small { margin-left: 3px; color: var(--glass-sub); font-weight: 450; }
+.mg-sc-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.mg-sc-head strong {
+  font-size: .88rem;
+  font-weight: 650;
+  color: var(--glass-strong);
+}
+.mg-sc-head small {
+  font-size: .74rem;
+  color: var(--glass-sub);
+}
+.mg-sc-tag {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 22px;
+  padding: 0 9px;
+  border-radius: 999px;
+  font-size: .72rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+.mg-sc-block.is-when .mg-sc-tag { background: rgba(245, 158, 11, 0.22); color: #f59e0b; }
+.mg-sc-block.is-if .mg-sc-tag { background: rgba(56, 189, 248, 0.22); color: #38bdf8; }
+.mg-sc-block.is-do .mg-sc-tag { background: rgba(16, 185, 129, 0.22); color: #10b981; }
+:root[data-theme="day"] .mg-sc-block.is-when .mg-sc-tag { background: rgba(245, 158, 11, 0.16); color: #b45309; }
+:root[data-theme="day"] .mg-sc-block.is-if .mg-sc-tag { background: rgba(2, 132, 199, 0.14); color: #0369a1; }
+:root[data-theme="day"] .mg-sc-block.is-do .mg-sc-tag { background: rgba(16, 185, 129, 0.16); color: #047857; }
 .mg-rule-group-fields { border-top: 1px solid var(--glass-border); padding-top: 8px; }
 .mg-group-row select,
-.mg-rule-step input[type="time"] {
+.mg-sc-block input[type="time"] {
   width: 100%;
   min-width: 0;
-  min-height: 35px;
+  height: 36px;
+  min-height: 36px;
+  box-sizing: border-box;
+  line-height: 1.2;
   padding: 0 8px;
   border: 1px solid var(--glass-border-strong);
   border-radius: 10px;
@@ -3285,6 +3348,6 @@ dialog::backdrop {
 }
 :root[data-theme="day"] .mg-spark-wrap { color: #0284c7; }
 :root[data-theme="day"] .mg-range-box input[type="range"] { accent-color: #0284c7; }
-:root[data-theme="day"] :is(.field-box input, .mg-member-fields select, .dropdown-trigger, .mg-search-box, .mg-input, .mg-quick-submit input, .mg-paste-box textarea, .mg-rule-fields select, .mg-group-row select, .mg-rule-step input[type="time"]) {
+:root[data-theme="day"] :is(.field-box input, .mg-member-fields select, .dropdown-trigger, .mg-search-box, .mg-input, .mg-quick-submit input, .mg-paste-box textarea, .mg-rule-fields select, .mg-group-row select, .mg-sc-block input[type="time"]) {
   background: rgba(255, 255, 255, 0.60);
 }

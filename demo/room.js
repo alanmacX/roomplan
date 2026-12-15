@@ -332,6 +332,43 @@
     const thresholdMat = mat('#b8b9a4');
     const vec = (p, y = 0) => new T.Vector3(p[0], y, p[1]);
 
+    function makeRoomLabelTex(text) {
+      const c = document.createElement('canvas');
+      c.width = 256;
+      c.height = 80;
+      const ctx = c.getContext('2d');
+      const r = 24;
+      const x = 14, y = 12, w = 228, h = 56;
+      ctx.save();
+      ctx.shadowColor = 'rgba(15, 23, 42, 0.16)';
+      ctx.shadowBlur = 10;
+      ctx.shadowOffsetY = 3;
+      ctx.beginPath();
+      ctx.roundRect(x, y, w, h, r);
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.72)';
+      ctx.fill();
+      ctx.restore();
+
+      ctx.beginPath();
+      ctx.roundRect(x, y, w, h, r);
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.85)';
+      ctx.lineWidth = 2.5;
+      ctx.stroke();
+
+      ctx.fillStyle = '#1e293b';
+      ctx.font = '650 30px -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(text, 128, 41);
+
+      const tex = new T.CanvasTexture(c);
+      tex.colorSpace = T.SRGBColorSpace;
+      return tex;
+    }
+    const roomLabelsGroup = new T.Group();
+    scene.add(roomLabelsGroup);
+    const roomLabelSprites = [];
+
     const scanRooms = new Map();
     const scanFurnMats = new Map();
     for (const entry of source.rooms) {
@@ -366,6 +403,16 @@
       }
       const floorBounds = new T.Box3().setFromPoints(entry.outline.map(p => vec(p)));
       scanRooms.set(entry.id, { ...entry, bounds: rBounds, floorBounds, neighbors: new Map() });
+      const labelText = SHORT_ROOM[entry.id] || entry.name || entry.id;
+      const lblCenter = floorBounds.getCenter(new T.Vector3());
+      const lblSprite = new T.Sprite(new T.SpriteMaterial({
+        map: makeRoomLabelTex(labelText),
+        transparent: true, depthTest: false, depthWrite: false, toneMapped: false
+      }));
+      lblSprite.position.set(lblCenter.x, 0.08, lblCenter.z);
+      lblSprite.renderOrder = 4;
+      roomLabelsGroup.add(lblSprite);
+      roomLabelSprites.push(lblSprite);
     }
 
     const passage = new T.Mesh(
@@ -659,6 +706,12 @@
 
     function updateDeviceMarkers(metersPerPixel, polar, detail) {
       const overheadFactor = (1 - T.MathUtils.smoothstep(polar, 0.12, 0.44)) * (1 - T.MathUtils.smoothstep(detail, 0.04, 0.35));
+      const lblW = metersPerPixel * 64;
+      for (const lbl of roomLabelSprites) {
+        lbl.visible = overheadFactor > 0.05;
+        lbl.material.opacity = overheadFactor * 0.92;
+        lbl.scale.set(lblW, lblW * (80 / 256), 1);
+      }
       const mScale = metersPerPixel * 34;
       for (const [id, vis] of deviceVisuals) {
         if (!vis.marker) continue;

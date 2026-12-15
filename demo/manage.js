@@ -1017,43 +1017,45 @@ window.createHomeManageStudio = function createHomeManageStudio(ctx) {
       <h3>${rules().some(saved => saved.id === rule.id) ? '编辑规则' : '新建规则'}</h3></div></div>
       <form id="mgRuleForm" class="mg-card">
         <label class="field-box"><span>规则名称</span><input name="ruleName" value="${esc(rule.name)}" required></label>
-        <fieldset class="mg-rule-step">
-          <legend>触发条件</legend>
-          <div class="mg-rule-fields">
-            ${selectRuleField('trigger_kind', '什么时候', [['metric', '环境变化时'], ['time', '每天定时'], ['occupancy', '房间有人或无人时']], kind)}
-            ${kind === 'time' ? `<label class="field-box"><span>每天几点</span><input name="ruleTime" type="time" required value="${formatRuleHour(hour)}"></label>`
-              : kind === 'occupancy' ? selectRuleField('trigger_room', '哪个房间', occupancyRooms(), room)
-                + selectRuleField('trigger_state', '房间状态', [['occupied', '有人'], ['vacant', '无人']], presence)
-              : `${selectRuleField('metric', '关注什么', Object.entries(metrics).map(([key, [label]]) => [key, label]), metric)}
-                ${selectRuleField('op', '满足条件', Object.entries(operators).filter(([key]) => (key === 'contains') === weather), op)}
-                <label class="field-box"><span>${weather ? '天气关键词' : `数值${metrics[metric]?.[1] ? '（' + metrics[metric][1].trim() + '）' : ''}`}</span>
-                  <input name="ruleValue" type="${weather ? 'text' : 'number'}" step="any" required value="${esc(value)}"></label>`}
-          </div>
-        </fieldset>
-        <fieldset class="mg-rule-step">
-          <legend>前提条件 <small>可选</small></legend>
-          <div class="mg-rule-fields">
-            ${selectRuleField('condition_mode', '居家模式', modeChoices, modeValue)}
-            ${selectRuleField('condition_window', '时段限制', [['', '全天'], ...Object.entries(timeWindows)],
-              rule.conditions.find(condition => condition.kind === 'time_window')?.value || '')}
-            ${selectRuleField('condition_family', '家庭状态', familyChoices, familyCondVal)}
-          </div>
-        </fieldset>
-        <fieldset class="mg-rule-step">
-          <legend>执行动作</legend>
-          <div class="mg-rule-fields">
-            ${selectRuleField('action_type', '怎么做', Object.entries(actionTypes), rule.action_type)}
-            ${rule.action_type === 'scene' ? selectRuleField('scene_id', '选择场景', Object.entries(sceneList()).map(([id, scene]) => [id, scene.name]), rule.scene_id || '', '请选择场景')
-              : rule.action_type === 'device' ? selectRuleField('device_id', '选择设备', devices.map(dev => {
-                const room = ctx.roomOfPlanItem(dev);
-                return [dev.id, `${room ? ctx.shortRoomLabel(room) : '未分区'} · ${dev.name || typeOf(dev).name}`];
-              }), rule.device_id || '', '请选择设备')
-              : selectRuleField('scope', '范围', scopes(), rule.scope)
-                + selectRuleField('target_role', '设备品类', Object.entries(roleNames).filter(([key]) => key !== 'all'), rule.target_role || '', '请选择品类')}
-          </div>
-          ${rule.action_type === 'device' && dev && state.ruleRow ? renderDeviceCard(dev, state.ruleRow, true) : ''}
-          ${rule.action_type === 'cluster_role' ? renderRuleGroupControls(rule) : ''}
-        </fieldset>
+        <div class="mg-sc-flow">
+          <section class="mg-sc-block is-when">
+            <div class="mg-sc-head"><span class="mg-sc-tag">当</span><strong>触发条件</strong></div>
+            <div class="mg-rule-fields">
+              ${selectRuleField('trigger_kind', '什么时候', [['metric', '环境变化时'], ['time', '每天定时'], ['occupancy', '房间有人或无人时']], kind)}
+              ${kind === 'time' ? `<label class="field-box"><span>每天几点</span><input name="ruleTime" type="time" required value="${formatRuleHour(hour)}"></label>`
+                : kind === 'occupancy' ? selectRuleField('trigger_room', '哪个房间', occupancyRooms(), room)
+                  + selectRuleField('trigger_state', '房间状态', [['occupied', '有人'], ['vacant', '无人']], presence)
+                : `${selectRuleField('metric', '关注什么', Object.entries(metrics).map(([key, [label]]) => [key, label]), metric)}
+                  ${selectRuleField('op', '满足条件', Object.entries(operators).filter(([key]) => (key === 'contains') === weather), op)}
+                  <label class="field-box"><span>${weather ? '天气关键词' : `数值${metrics[metric]?.[1] ? '（' + metrics[metric][1].trim() + '）' : ''}`}</span>
+                    <input name="ruleValue" type="${weather ? 'text' : 'number'}" step="any" required value="${esc(value)}"></label>`}
+            </div>
+          </section>
+          <section class="mg-sc-block is-if">
+            <div class="mg-sc-head"><span class="mg-sc-tag">如果</span><strong>前提条件</strong><small>可选</small></div>
+            <div class="mg-rule-fields">
+              ${selectRuleField('condition_mode', '居家模式', modeChoices, modeValue)}
+              ${selectRuleField('condition_window', '时段限制', [['', '全天'], ...Object.entries(timeWindows)],
+                rule.conditions.find(condition => condition.kind === 'time_window')?.value || '')}
+              ${selectRuleField('condition_family', '家庭状态', familyChoices, familyCondVal)}
+            </div>
+          </section>
+          <section class="mg-sc-block is-do">
+            <div class="mg-sc-head"><span class="mg-sc-tag">执行</span><strong>执行动作</strong></div>
+            <div class="mg-rule-fields">
+              ${selectRuleField('action_type', '怎么做', Object.entries(actionTypes), rule.action_type)}
+              ${rule.action_type === 'scene' ? selectRuleField('scene_id', '选择场景', Object.entries(sceneList()).map(([id, scene]) => [id, scene.name]), rule.scene_id || '', '请选择场景')
+                : rule.action_type === 'device' ? selectRuleField('device_id', '选择设备', devices.map(dev => {
+                  const room = ctx.roomOfPlanItem(dev);
+                  return [dev.id, `${room ? ctx.shortRoomLabel(room) : '未分区'} · ${dev.name || typeOf(dev).name}`];
+                }), rule.device_id || '', '请选择设备')
+                : selectRuleField('scope', '范围', scopes(), rule.scope)
+                  + selectRuleField('target_role', '设备品类', Object.entries(roleNames).filter(([key]) => key !== 'all'), rule.target_role || '', '请选择品类')}
+            </div>
+            ${rule.action_type === 'device' && dev && state.ruleRow ? renderDeviceCard(dev, state.ruleRow, true) : ''}
+            ${rule.action_type === 'cluster_role' ? renderRuleGroupControls(rule) : ''}
+          </section>
+        </div>
         <div class="mg-head-links"><button type="submit" class="mg-pill-btn primary" ${busy}>保存</button></div>
       </form>`;
   }

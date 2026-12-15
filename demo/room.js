@@ -122,31 +122,42 @@
   }
 
   function syncSlidingPills(scope = document) {
-    const bars = scope.querySelectorAll('.view-switch, .scene-bar, .seg-bar, .swatch-bar');
-    bars.forEach(bar => {
+    const bars = [...scope.querySelectorAll('.view-switch, .scene-bar, .seg-bar, .swatch-bar')];
+    const items = bars.map(bar => {
       const active = bar.querySelector('button[aria-pressed="true"]');
       let thumb = bar.querySelector(':scope > .seg-pill-thumb');
-      if (!active || !active.offsetWidth) {
-        if (thumb) thumb.style.opacity = '0';
-        return;
-      }
-      const firstMount = !thumb;
-      if (!thumb) {
+      const firstMount = Boolean(active && !thumb);
+      if (firstMount) {
         thumb = document.createElement('span');
         thumb.className = 'seg-pill-thumb';
         thumb.setAttribute('aria-hidden', 'true');
+        thumb.style.transition = 'none';
         bar.prepend(thumb);
       }
-      if (firstMount) thumb.style.transition = 'none';
+      return { bar, active, thumb, firstMount };
+    });
+    const rects = items.map(({ active }) => (
+      active && active.offsetWidth
+        ? { w: active.offsetWidth, h: active.offsetHeight, x: active.offsetLeft, y: active.offsetTop }
+        : null
+    ));
+    const newlyMounted = [];
+    items.forEach(({ bar, thumb, firstMount }, i) => {
+      const r = rects[i];
+      if (!r) {
+        if (thumb) thumb.style.opacity = '0';
+        return;
+      }
       bar.classList.add('has-pill-thumb');
       thumb.style.opacity = '1';
-      thumb.style.height = `${active.offsetHeight}px`;
-      thumb.style.width = `${active.offsetWidth}px`;
-      thumb.style.transform = `translate3d(${active.offsetLeft}px, ${active.offsetTop}px, 0)`;
-      if (firstMount) {
-        requestAnimationFrame(() => { if (thumb) thumb.style.transition = ''; });
-      }
+      thumb.style.height = `${r.h}px`;
+      thumb.style.width = `${r.w}px`;
+      thumb.style.transform = `translate3d(${r.x}px, ${r.y}px, 0)`;
+      if (firstMount) newlyMounted.push(thumb);
     });
+    if (newlyMounted.length) {
+      requestAnimationFrame(() => newlyMounted.forEach(t => { if (t) t.style.transition = ''; }));
+    }
   }
 
   try {
@@ -1907,23 +1918,80 @@
 
     function animateAccGridFlip(chipsEl, mutateFn) {
       if (reduced.matches) { mutateFn(); return; }
+      const detailsEl = chipsEl.closest('.details');
+      if (detailsEl) {
+        detailsEl._clipAnim?.cancel();
+        detailsEl._clipAnim = null;
+        detailsEl.style.minHeight = '';
+      }
+      const detailsFirstH = detailsEl ? detailsEl.getBoundingClientRect().height : 0;
       const firstRects = new Map();
       chipsEl.querySelectorAll('.acc-tile[data-dev]').forEach(el => {
         el._flipAnim?.cancel();
         el._flipAnim = null;
-        firstRects.set(el.dataset.dev, el.getBoundingClientRect());
+        firstRects.set(el.dataset.dev, {
+          rect: el.getBoundingClientRect(),
+          wasExpanded: el.classList.contains('is-expanded')
+        });
       });
+
       mutateFn();
+
+      const detailsLastH = detailsEl ? detailsEl.getBoundingClientRect().height : 0;
+      const detailsNoScroll = detailsEl && detailsEl.scrollHeight <= detailsEl.clientHeight + 2;
+      const deltaH = detailsLastH - detailsFirstH;
+      const tileShots = [];
       chipsEl.querySelectorAll('.acc-tile[data-dev]').forEach(el => {
         const f = firstRects.get(el.dataset.dev);
-        if (!f) return;
-        const l = el.getBoundingClientRect();
-        const dx = f.left - l.left;
-        const dy = f.top - l.top;
+        if (f) tileShots.push({ el, first: f, last: el.getBoundingClientRect(), nowExpanded: el.classList.contains('is-expanded') });
+      });
+
+      const ease = 'cubic-bezier(0.22, 1, 0.36, 1)';
+      if (detailsEl && detailsNoScroll && Math.abs(deltaH) > 1) {
+        if (deltaH > 0) {
+          const clipStart = `inset(0px 0px ${Math.round(deltaH)}px 0px round 28px)`;
+          detailsEl._clipAnim = detailsEl.animate(
+            [{ clipPath: clipStart }, { clipPath: 'inset(0px 0px 0px 0px round 28px)' }],
+            { duration: 250, easing: ease }
+          );
+        } else {
+          const clipEnd = `inset(0px 0px ${Math.round(-deltaH)}px 0px round 28px)`;
+          detailsEl.style.minHeight = `${detailsFirstH}px`;
+          const anim = detailsEl.animate(
+            [{ clipPath: 'inset(0px 0px 0px 0px round 28px)' }, { clipPath: clipEnd }],
+            { duration: 230, easing: ease }
+          );
+          const cleanupMinH = () => {
+            if (detailsEl._clipAnim === anim) detailsEl._clipAnim = null;
+            detailsEl.style.minHeight = '';
+          };
+          anim.onfinish = cleanupMinH;
+          anim.oncancel = cleanupMinH;
+          detailsEl._clipAnim = anim;
+        }
+      }
+
+      tileShots.forEach(({ el, first, last, nowExpanded }) => {
+        if (!first.wasExpanded && nowExpanded) {
+          const t = Math.max(0, first.rect.top - last.top);
+          const r = Math.max(0, last.right - first.rect.right);
+          const b = Math.max(0, last.bottom - first.rect.bottom);
+          const l = Math.max(0, first.rect.left - last.left);
+          el._flipAnim = el.animate(
+            [
+              { clipPath: `inset(${t}px ${r}px ${b}px ${l}px round 16px)` },
+              { clipPath: 'inset(0px 0px 0px 0px round 16px)' }
+            ],
+            { duration: 250, easing: ease }
+          );
+          return;
+        }
+        const dx = first.rect.left - last.left;
+        const dy = first.rect.top - last.top;
         if (Math.abs(dx) > 0.5 || Math.abs(dy) > 0.5) {
           el._flipAnim = el.animate(
             [{ transform: `translate3d(${dx}px, ${dy}px, 0)` }, { transform: 'translate3d(0, 0, 0)' }],
-            { duration: 220, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' }
+            { duration: 250, easing: ease }
           );
         }
       });
@@ -3013,6 +3081,7 @@
       else lookAtRoom(targetId, door);
     };
 
+    let expandRepaintTimer = 0;
     el('deviceChips').onclick = e => {
       if (e.target.closest('#deviceControls')) return;
       const toggleBtn = e.target.closest('[data-tile-toggle]');
@@ -3044,7 +3113,8 @@
       }
       updateSelectionRing(true);
       renderDevices(true);
-      setTimeout(repaint, reduced.matches ? 0 : 230);
+      clearTimeout(expandRepaintTimer);
+      expandRepaintTimer = setTimeout(repaint, reduced.matches ? 0 : 270);
     };
 
     ctrlHost.onclick = async e => {

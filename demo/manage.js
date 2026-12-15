@@ -4,7 +4,6 @@ window.createHomeManageStudio = function createHomeManageStudio(ctx) {
   const modal = document.getElementById('manageModal');
   const stage = document.getElementById('manageStage');
   const nav = document.getElementById('manageNav');
-  const subTitle = document.getElementById('manageHomeSub');
   if (!modal || !stage || !nav) return null;
 
   const esc = s => String(s ?? '').replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
@@ -623,7 +622,6 @@ window.createHomeManageStudio = function createHomeManageStudio(ctx) {
         <div class="mg-scan-frame" data-camera-scan title="开启摄像头扫码">
           <video id="mgScanVideo" class="mg-scan-video" autoplay playsinline muted hidden></video>
           <div class="mg-scan-corners"></div>
-          <div class="mg-scan-line"></div>
           <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="3" y="3" width="7" height="7" rx="1.2"/><rect x="14" y="3" width="7" height="7" rx="1.2"/><rect x="3" y="14" width="7" height="7" rx="1.2"/><path d="M14 14h3v3h-3zM19 14h2v2h-2zM14 19h2v2h-2zM18 18h3v3h-3z"/></svg>
           <span id="mgScanHint">点击开启摄像头扫码</span>
         </div>
@@ -1338,10 +1336,6 @@ window.createHomeManageStudio = function createHomeManageStudio(ctx) {
         <div class="mg-card-head">
           <h4>家庭成员档案</h4>
           <div class="mg-member-tools">
-            <div class="mg-scale-seg" role="group" aria-label="家庭人数">
-              <button type="button" data-member-preset="solo" aria-pressed="${members.length === 1}">独居 (1人)</button>
-              <button type="button" data-member-preset="family" aria-pressed="${members.length > 1}">三代同堂 (4人)</button>
-            </div>
             <button type="button" class="mg-act-btn" data-member-new>+ 添加成员</button>
           </div>
         </div>
@@ -1496,10 +1490,6 @@ window.createHomeManageStudio = function createHomeManageStudio(ctx) {
   }
 
   function render() {
-    const snap = ctx.getSnapshot();
-    const rawSub = snap?.plan?.title?.split('·')[0]?.trim() || '我的家';
-    if (subTitle) subTitle.textContent = rawSub === 'Apple RoomPlan' ? '扫描户型' : rawSub;
-
     nav.querySelectorAll('[data-tab]').forEach(btn => {
       btn.setAttribute('aria-pressed', String(btn.dataset.tab === state.tab));
     });
@@ -1631,13 +1621,7 @@ window.createHomeManageStudio = function createHomeManageStudio(ctx) {
 
     return `
       <div class="mg-head">
-        <div>
-          <h3>操作日志</h3>
-          <p class="mg-desc">仅保留近 1 小时内的操作成员，超时自动匿名；实体面板操作记为「实体面板」。</p>
-        </div>
-        <div class="mg-head-links">
-          <span class="mg-badge">1 小时后自动匿名</span>
-        </div>
+        <h3>操作日志</h3>
       </div>
       <div class="mg-log-bar">
         <div class="mg-inline-pills">

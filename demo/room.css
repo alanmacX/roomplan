@@ -27,7 +27,7 @@
   --glass-card: rgba(255, 255, 255, 0.10);
   --glass-border: rgba(180, 205, 232, 0.07);
   --glass-border-strong: rgba(180, 205, 232, 0.12);
-  --glass-rail: rgba(12, 20, 30, 0.24);
+  --glass-rail: rgba(255, 255, 255, 0.06);
   --glass-cta-bg: #ffffff;
   --glass-cta-ink: #16212a;
   --glass-shadow-text: none;
@@ -79,7 +79,7 @@
   --glass-card: rgba(255, 255, 255, 0.48);
   --glass-border: rgba(15, 28, 42, 0.10);
   --glass-border-strong: rgba(15, 28, 42, 0.18);
-  --glass-rail: rgba(255, 255, 255, 0.24);
+  --glass-rail: rgba(255, 255, 255, 0.14);
   --glass-cta-bg: #1c2b38;
   --glass-cta-ink: #ffffff;
   --glass-shadow-text: none;
@@ -2093,14 +2093,12 @@ dialog::backdrop {
   height: min(650px, 88vh);
   margin: auto;
   overflow: hidden;
-  background: var(--glass-heavy);
+  background: transparent;
   border: 1px solid var(--glass-edge);
   color: var(--glass-ink);
-  -webkit-backdrop-filter: var(--glass-blur);
-  backdrop-filter: var(--glass-blur);
   box-shadow: var(--shadow);
 }
-.manage-modal::backdrop { background: rgba(12, 20, 30, 0.24); }
+.manage-modal::backdrop { background: rgba(10, 18, 28, 0.14); }
 
 .siri-risk-box {
   margin-top: 8px;
@@ -2145,7 +2143,15 @@ dialog::backdrop {
   margin-top: 2px;
 }
 .siri-risk-confirm { background: #d97706 !important; color: #fff !important; }
-.manage-shell { display: grid; grid-template-columns: 168px minmax(0, 1fr); height: 100%; }
+.manage-shell {
+  display: grid;
+  grid-template-columns: 168px minmax(0, 1fr);
+  height: 100%;
+  border-radius: inherit;
+  background: var(--glass);
+  -webkit-backdrop-filter: blur(22px) saturate(165%);
+  backdrop-filter: blur(22px) saturate(165%);
+}
 .manage-rail {
   display: flex;
   flex-direction: column;
@@ -2153,9 +2159,8 @@ dialog::backdrop {
   background: var(--glass-rail);
   border-right: 1px solid var(--glass-border);
 }
-.manage-brand { padding: 2px 10px 14px; }
+.manage-brand { padding: 4px 10px 16px; }
 .manage-brand h2 { margin: 0; font-size: 1.05rem; font-weight: 660; color: var(--glass-strong); }
-.manage-brand span { font-size: 0.76rem; color: var(--glass-sub); }
 .manage-nav { display: flex; flex-direction: column; gap: 3px; flex: 1; }
 .manage-nav button {
   text-align: left;
@@ -2610,18 +2615,6 @@ dialog::backdrop {
   border: 2px solid rgba(255, 255, 255, 0.35);
   border-radius: 10px;
   pointer-events: none;
-}
-.mg-scan-line {
-  position: absolute;
-  left: 18px;
-  right: 18px;
-  height: 1.5px;
-  background: linear-gradient(90deg, transparent, #38bdf8, transparent);
-  animation: scanSweep 2.4s ease-in-out infinite;
-}
-@keyframes scanSweep {
-  0%, 100% { top: 22px; opacity: 0.35; }
-  50% { top: 108px; opacity: 0.95; }
 }
 .mg-scan-code-col { display: flex; flex-direction: column; gap: 8px; }
 .mg-scan-code-col h4 { margin: 0; font-size: 0.92rem; font-weight: 630; color: var(--glass-strong); }

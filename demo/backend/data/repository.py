@@ -235,6 +235,14 @@ def _enrich_house_scan(house: dict) -> dict:
         ("dining", "scan-fan-dining", "fan", "餐厅落地扇", 46, -34, 32, 32, {"power": False, "mode": "自然风", "fan_speed": 2}),
         ("kitchen", "scan-outlet-kitchen", "outlet", "厨房插座", 36, 28, 24, 24, {"power": True, "eco_cut": True}),
         ("bath", "scan-dehum-bath", "dehumidifier", "主卫除湿机", -24, 24, 32, 32, {"power": False, "mode": "除湿", "target_rh": 50}),
+        ("entry", "scan-sensor-entry", "sensor", "玄关人体存在传感器", 24, -22, 24, 24, {}),
+        ("hall", "scan-sensor-hall", "sensor", "走廊人体存在传感器", 0, -18, 24, 24, {}),
+        ("living", "scan-sensor-living", "sensor", "客厅四维存在传感器", 58, -42, 24, 24, {}),
+        ("bed", "scan-sensor-bed", "sensor", "主卧人体存在传感器", 38, -28, 24, 24, {}),
+        ("bed2", "scan-sensor-bed2", "sensor", "次卧人体存在传感器", 32, -26, 24, 24, {}),
+        ("bed3", "scan-sensor-bed3", "sensor", "书房人体存在传感器", -34, 28, 24, 24, {}),
+        ("bath", "scan-sensor-bath", "sensor", "主卫人体存在传感器", 20, -18, 24, 24, {}),
+        ("kitchen", "scan-sensor-kitchen", "sensor", "厨房人体存在传感器", -28, -24, 24, 24, {}),
     ]
     for rid, did, dtype, dname, dx, dy, dw, dh, dprops in extra_devices:
         r_obj = rooms_by_id.get(rid)
@@ -837,6 +845,14 @@ class SQLiteRepository:
                                 if seed_it.get("type") == "camera" and seed_it.get("id") not in ex_ids:
                                     ex_items.append(json.loads(json.dumps(seed_it)))
                             existing["camera_seeded"] = True
+                            changed = True
+                        if key == "house" and not existing.get("presence_sensor_seeded"):
+                            ex_items = existing.get("plan", {}).get("items", [])
+                            ex_ids = {o.get("id") for o in ex_items}
+                            for seed_it in plan.get("items", []):
+                                if str(seed_it.get("id", "")).startswith("scan-sensor-") and seed_it["id"] not in ex_ids:
+                                    ex_items.append(json.loads(json.dumps(seed_it)))
+                            existing["presence_sensor_seeded"] = True
                             changed = True
                     if changed:
                         self.db.execute("UPDATE plans SET payload=? WHERE id=?", (packed(existing), key))

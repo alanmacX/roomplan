@@ -51,6 +51,8 @@ HARNESS_TRIGGER_CUES: tuple[str, ...] = (
     "找到", "找出", "排查", "巡检", "看看哪个", "哪个房间", "哪间房", "哪盏灯",
     "门锁", "开锁", "解锁", "上锁", "隐私遮蔽", "全屋离家", "全部离家",
     "落地扇", "风扇", "净化器", "除湿机", "加湿器", "地暖", "音箱", "扫拖", "扫地", "插座",
+    "创建场景", "新建场景", "做一个场景", "做个场景", "设计场景", "创建自动化", "新建自动化",
+    "新建规则", "创建规则", "建一条规则", "编排场景", "编排自动化", "以后只要",
 )
 
 
@@ -61,6 +63,10 @@ def needs_agent_harness(text: str) -> bool:
     if re.search(r"(?:调到|调至|设为|开到|调成)(?:最亮|最暗|最高温|最低温)", t) and "然后" not in t and "再" not in t:
         return False
     if any(cue in t for cue in HARNESS_TRIGGER_CUES):
+        return True
+    if re.search(r"(?:创建|新建|做|设计|编排|写).{0,12}(?:场景|自动化|规则)", t):
+        return True
+    if re.search(r"(?:如果|当|只要).*(?:就自动|自动打开|自动开启|自动关闭|自动执行|触发场景)", t):
         return True
     # Multi-step sequential connectors across heterogeneous targets
     steps = [p.strip() for p in re.split(r"[，,；;。]|然后|接着|之后|再看看|再去|顺便看看", t) if p.strip()]
@@ -424,6 +430,94 @@ class HomeToolset:
             return {"ok": False, "error": "卡片列表为空"}
         self.ui_widgets.append({"kind": k, "title": str(title or "")[:36], "items": clean_items})
         return {"ok": True, "kind": k, "rendered": len(clean_items)}
+
+    def list_scenes_and_automations(self) -> dict:
+        """List existing scenes and automation rules so the LLM avoids duplicate IDs/conflicts."""
+        scenes = self.strategy.repo.read_scenes(self.key)
+        rules = self.strategy.repo.read_automations(self.key)
+        return {
+            "scenes": [
+                {"id": sid, "name": sc.get("name", sid), "kind": sc.get("kind", "stage"), "builtin": bool(sc.get("builtin"))}
+                for sid, sc in scenes.items()
+            ],
+            "automations": [
+                {"id": r["id"], "name": r.get("name", r["id"]), "enabled": bool(r.get("enabled")), "trigger": r.get("trigger")}
+                for r in rules
+            ],
+        }
+
+    def compose_scene(
+        self,
+        name: str,
+        description: str = "",
+        kind: str = "stage",
+        pinned: bool = True,
+        group_actions: list[dict] | None = None,
+        actions: list[dict] | None = None,
+        security: str = "none",
+        enable_climate: bool = False,
+        scene_id: str | None = None,
+    ) -> dict:
+        """Create or update a persisted Scene built from group_actions (with optional `when`) and device actions."""
+        import time as _t
+        sid = (scene_id or f"sc_ai_{int(_t.time() * 1000) % 100000}").strip()
+        body: dict = {
+            "id": sid,
+            "name": str(name).strip()[:24],
+            "description": str(description or "").strip()[:120],
+            "kind": kind if kind in ("stage", "activity") else "stage",
+            "pinned": bool(pinned),
+            "enable_climate": bool(enable_climate),
+            "group_actions": list(group_actions or []),
+            "actions": list(actions or []),
+        }
+        if security and security != "none":
+            body["global_actions"] = [{"security": security}]
+        spec = self.strategy.upsert_scene(self.key, body, role=self.role)
+        self.add_trace(
+            "act",
+            f"创建场景「{spec['name']}」",
+            f"包含 {len(spec.get('group_actions', []))} 组品类策略、{len(spec.get('actions', []))} 项单设备动作",
+        )
+        return {"ok": True, "scene_id": spec["id"], "name": spec["name"], "spec": spec}
+
+    def compose_automation(
+        self,
+        name: str,
+        trigger: dict,
+        action_type: str = "cluster_role",
+        conditions: list[dict] | None = None,
+        scope: str = "whole_home",
+        target_role: str | None = None,
+        device_id: str | None = None,
+        scene_id: str | None = None,
+        actions: list[dict] | None = None,
+        enabled: bool = True,
+        rule_id: str | None = None,
+    ) -> dict:
+        """Create or update a persisted Automation Rule using trigger, optional conditions, and actions."""
+        import time as _t
+        rid = (rule_id or f"auto_ai_{int(_t.time() * 1000) % 100000}").strip()
+        body = {
+            "id": rid,
+            "name": str(name).strip()[:32],
+            "enabled": bool(enabled),
+            "trigger": dict(trigger or {}),
+            "conditions": list(conditions or []),
+            "action_type": action_type,
+            "scope": scope or "whole_home",
+            "target_role": target_role,
+            "device_id": device_id,
+            "scene_id": scene_id,
+            "actions": list(actions or []),
+        }
+        spec = self.strategy.upsert_automation(self.key, body, role=self.role)
+        self.add_trace(
+            "act",
+            f"创建自动化「{spec['name']}」",
+            f"触发={spec['trigger'].get('kind')} · 动作={spec['action_type']}",
+        )
+        return {"ok": True, "rule_id": spec["id"], "name": spec["name"], "spec": spec}
 
     def add_trace(self, kind: str, title: str, detail: str,
                   room_id: str | None = None, device_id: str | None = None) -> None:
@@ -1075,6 +1169,105 @@ class HomeAgentHarness:
                     },
                 },
             },
+            {
+                "type": "function",
+                "function": {
+                    "name": "list_scenes_and_automations",
+                    "description": "查看当前家庭已有的场景与自动化规则列表（在编排新场景/自动化前用于了解 scene_id 或避免冲突）",
+                    "parameters": {"type": "object", "properties": {}},
+                },
+            },
+            {
+                "type": "function",
+                "function": {
+                    "name": "compose_scene",
+                    "description": (
+                        "创建并持久化一个可视化场景（自动保存到家庭面板与场景列表）。"
+                        "可用积木：`group_actions` 支持按房间/区域/全屋+设备品类批量控制，并支持可选条件 `when` "
+                        "(如 `{'metric':'indoor','op':'>=','value':27}` 或 `{'metric':'lux','op':'<=','value':120}` 或 `{'metric':'presence','op':'==','value':'someone_home'}`)"
+                        "与延时 `delay_sec`；`actions` 支持指定单台 `deviceId` 的 `caps`。"
+                    ),
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "name": {"type": "string", "description": "简短场景名称，如 观影模式、周末阅读"},
+                            "description": {"type": "string"},
+                            "kind": {"type": "string", "enum": ["stage", "activity"]},
+                            "pinned": {"type": "boolean"},
+                            "security": {"type": "string", "enum": ["none", "disarmed", "armed", "night"]},
+                            "enable_climate": {"type": "boolean"},
+                            "group_actions": {
+                                "type": "array",
+                                "items": {
+                                    "type": "object",
+                                    "properties": {
+                                        "scope": {"type": "string", "description": "whole_home | public | private | room:<room_id>"},
+                                        "role": {"type": "string", "description": "all | lighting | hvac | shade | air_purifier | dehumidifier | humidifier | floor_heat"},
+                                        "caps": {"type": "object"},
+                                        "delay_sec": {"type": "number"},
+                                        "when": {"type": "object"},
+                                    },
+                                    "required": ["scope", "role", "caps"],
+                                },
+                            },
+                            "actions": {
+                                "type": "array",
+                                "items": {
+                                    "type": "object",
+                                    "properties": {
+                                        "deviceId": {"type": "string"},
+                                        "caps": {"type": "object"},
+                                        "delay_sec": {"type": "number"},
+                                    },
+                                    "required": ["deviceId", "caps"],
+                                },
+                            },
+                        },
+                        "required": ["name"],
+                    },
+                },
+            },
+            {
+                "type": "function",
+                "function": {
+                    "name": "compose_automation",
+                    "description": (
+                        "创建并持久化一条自动化规则（当-如果-执行 积木流）。"
+                        "`trigger`: "
+                        "{'kind':'metric','metric':'pm25|humidity|indoor|outdoor|lux|weather','op':'>=|<=|contains','value':...} | "
+                        "{'kind':'time','hour':18.5} | "
+                        "{'kind':'occupancy','room':'corridor|living|bed|bed2|bed3|bath|entry|hall|any','state':'occupied|vacant'} | "
+                        "{'kind':'member_event','event':'arriving|arrive|leave|sleep|wake'}。"
+                        "`conditions` (可选数组): mode / mode_not / time_window(night|day) / someone_home / all_away / anyone_sleeping / nobody_sleeping / "
+                        "{'kind':'metric','metric':...,'op':...,'value':...} / {'kind':'room_occupancy','room':...,'state':'occupied|vacant'}。"
+                    ),
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "name": {"type": "string"},
+                            "trigger": {"type": "object"},
+                            "conditions": {"type": "array", "items": {"type": "object"}},
+                            "action_type": {"type": "string", "enum": ["cluster_role", "device", "scene"]},
+                            "scope": {"type": "string"},
+                            "target_role": {"type": "string"},
+                            "device_id": {"type": "string"},
+                            "scene_id": {"type": "string"},
+                            "actions": {
+                                "type": "array",
+                                "items": {
+                                    "type": "object",
+                                    "properties": {
+                                        "capability": {"type": "string"},
+                                        "value": {},
+                                    },
+                                    "required": ["capability", "value"],
+                                },
+                            },
+                        },
+                        "required": ["name", "trigger", "action_type"],
+                    },
+                },
+            },
         ]
 
         user_prompt = text
@@ -1125,7 +1318,8 @@ class HomeAgentHarness:
                     "1) **指代与体感推理**：当说话人说“有点热/闷/暗”“再调低一度”“把它关了”未指明房间时，先结合其近10分钟历史/焦点或本人常用区/卧室处理，且不打扰处于 `sleep_dnd` 的他人卧室。\n"
                     "2) **正文极度精简**：最终 text 回复限 **1 句、40 字以内**，绝不写流水账；可用 `**加粗**` 突出关键结果。\n"
                     "3) **结构化优先 UI 卡片**：查日志用 `present_ui_card(kind='timeline')`，对比/统计用 `kind='metrics'`，追问建议用 `kind='actions'`。\n"
-                    "4) **安全与手动优先**：门锁/摄像头/全屋离家自动进二次确认，非明确要求勿覆盖 `manual_override` 设备；可同轮并行多 tool_calls。"
+                    "4) **安全与手动优先**：门锁/摄像头/全屋离家自动进二次确认，非明确要求勿覆盖 `manual_override` 设备；可同轮并行多 tool_calls。\n"
+                    "5) **场景与自动化编排**：当用户要求设计、新建或编排场景/自动化规则时，先必要时查询设备与现有场景，再调用 `compose_scene` 或 `compose_automation` 将积木保存生效，并可用 `present_ui_card(kind='actions')` 给出“立即运行/测试”快捷按钮。"
                 ),
             },
         ]
@@ -1145,7 +1339,7 @@ class HomeAgentHarness:
                     "messages": messages,
                     "tools": tool_schemas,
                     "temperature": 0.1,
-                    "max_tokens": 256,
+                    "max_tokens": 640,
                 }
                 if is_deepseek:
                     if thinking_mode == "low":
@@ -1224,6 +1418,33 @@ class HomeAgentHarness:
                             kind=str(args.get("kind", "")),
                             title=str(args.get("title", "")),
                             items=args.get("items"),
+                        )
+                    elif fn == "list_scenes_and_automations":
+                        obs = tools.list_scenes_and_automations()
+                        tools.add_trace("probe", "读取现有场景与自动化", f"{len(obs['scenes'])} 个场景 · {len(obs['automations'])} 条规则")
+                    elif fn == "compose_scene":
+                        obs = tools.compose_scene(
+                            name=str(args.get("name", "自定义场景")),
+                            description=str(args.get("description", "")),
+                            kind=str(args.get("kind", "stage")),
+                            pinned=bool(args.get("pinned", True)),
+                            group_actions=args.get("group_actions"),
+                            actions=args.get("actions"),
+                            security=str(args.get("security", "none")),
+                            enable_climate=bool(args.get("enable_climate", False)),
+                            scene_id=args.get("scene_id"),
+                        )
+                    elif fn == "compose_automation":
+                        obs = tools.compose_automation(
+                            name=str(args.get("name", "自定义自动化")),
+                            trigger=args.get("trigger") if isinstance(args.get("trigger"), dict) else {},
+                            action_type=str(args.get("action_type", "cluster_role")),
+                            conditions=args.get("conditions"),
+                            scope=str(args.get("scope", "whole_home")),
+                            target_role=args.get("target_role"),
+                            device_id=args.get("device_id"),
+                            scene_id=args.get("scene_id"),
+                            actions=args.get("actions"),
                         )
                     else:
                         obs = {"error": "unknown_tool"}

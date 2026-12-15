@@ -882,6 +882,21 @@ class StrategyEngine:
                 expl = f"欢迎{mb['name']}回家" + (f"，{'；'.join(parts)}" if parts else "")
 
         m["members"] = members
+        types = self.repo.read_types()
+        auto_notes: list[str] = []
+        for rule in self.repo.read_automations(key):
+            if not rule.get("enabled"):
+                continue
+            trig = rule.get("trigger") or {}
+            if trig.get("kind") != "member_event" or trig.get("event") != event:
+                continue
+            if not self._conditions_match(m, rule.get("conditions") or [], cur_hour):
+                continue
+            note = self._apply_rule_target(key, m, rule, types, room_filter_id=mb.get("focus_room_id") or mb.get("bedroom_id"))
+            if note:
+                auto_notes.append(note)
+        if auto_notes:
+            expl = f"{expl}；{'；'.join(auto_notes)}"
         m["last_explanation"] = expl
         self.repo.record_event(key, None, "ok", expl, source="scene")
         self.repo.write_model(key, m)
@@ -1270,7 +1285,7 @@ class StrategyEngine:
         existing = next((r for r in self.repo.read_automations(key) if r["id"] == rid), {})
         trig = body.get("trigger") if isinstance(body.get("trigger"), dict) else existing.get("trigger", {})
         t_kind = str(trig.get("kind", "metric"))
-        if t_kind not in ("metric", "time", "occupancy"):
+        if t_kind not in ("metric", "time", "occupancy", "member_event"):
             raise Problem(f"不支持的触发类型：{t_kind}")
 
         clean_trig: dict = {"kind": t_kind}
@@ -1300,6 +1315,11 @@ class StrategyEngine:
             if not (0.0 <= hr < 24.0):
                 raise Problem("定时触发小时需在 0–24 之间。")
             clean_trig["hour"] = round(hr, 2)
+        elif t_kind == "member_event":
+            ev = str(trig.get("event", "arrive"))
+            if ev not in ("arriving", "arrive", "leave", "sleep", "wake"):
+                raise Problem(f"不支持的成员事件：{ev}")
+            clean_trig["event"] = ev
         else:  # occupancy
             t_room = str(trig.get("room", "corridor"))
             t_state = str(trig.get("state", "occupied"))
@@ -1315,9 +1335,38 @@ class StrategyEngine:
             if not isinstance(c, dict):
                 continue
             ck = str(c.get("kind", ""))
-            if ck not in ("mode", "mode_not", "time_window", "someone_home", "all_away", "anyone_sleeping", "nobody_sleeping"):
+            if ck not in (
+                "mode", "mode_not", "time_window",
+                "someone_home", "all_away", "anyone_sleeping", "nobody_sleeping",
+                "metric", "room_occupancy",
+            ):
                 raise Problem(f"不支持的前提条件：{ck}")
-            conds.append({"kind": ck, "value": c.get("value")})
+            if ck == "metric":
+                cm = str(c.get("metric", "indoor"))
+                if cm not in ("pm25", "humidity", "indoor", "outdoor", "lux", "weather"):
+                    raise Problem(f"不支持的前提条件指标：{cm}")
+                cop = str(c.get("op", ">=" if cm != "weather" else "contains"))
+                if cop not in (">=", "<=", "contains"):
+                    raise Problem(f"不支持的前提条件比较符：{cop}")
+                cval = c.get("value", 28 if cm != "weather" else "雨")
+                if cm != "weather":
+                    try:
+                        cval = float(cval)
+                        if cval.is_integer():
+                            cval = int(cval)
+                    except (TypeError, ValueError):
+                        raise Problem("前提条件阈值必须为数字。")
+                else:
+                    cval = str(cval).strip() or "雨"
+                conds.append({"kind": "metric", "metric": cm, "op": cop, "value": cval})
+            elif ck == "room_occupancy":
+                crm = str(c.get("room", "corridor"))
+                cst = str(c.get("state", "occupied"))
+                if cst not in ("occupied", "vacant"):
+                    raise Problem(f"不支持的房间状态条件：{cst}")
+                conds.append({"kind": "room_occupancy", "room": crm, "state": cst})
+            else:
+                conds.append({"kind": ck, "value": c.get("value")})
 
         action_type = str(body.get("action_type", existing.get("action_type", "cluster_role")))
         if action_type not in ("cluster_role", "device", "scene"):
@@ -1403,6 +1452,21 @@ class StrategyEngine:
                 if cv == "night" and not (cur_hour >= 22.0 or cur_hour < 6.0):
                     return False
                 if cv == "day" and not (7.0 <= cur_hour < 19.0):
+                    return False
+            if ck == "metric":
+                if not StrategyEngine._matches_trigger(m.get("climate") or {}, cond):
+                    return False
+            if ck == "room_occupancy":
+                occ_map = m.get("occupancy") or {}
+                r_key = str(cond.get("room", "corridor"))
+                want_occ = cond.get("state", "occupied") == "occupied"
+                if r_key == "corridor":
+                    is_occ = any(bool(occ_map.get(rid, {}).get("occupied")) for rid in ("entry", "hall"))
+                elif r_key == "any":
+                    is_occ = any(bool(v.get("occupied")) for v in occ_map.values() if isinstance(v, dict))
+                else:
+                    is_occ = bool(occ_map.get(r_key, {}).get("occupied"))
+                if is_occ != want_occ:
                     return False
         return True
 

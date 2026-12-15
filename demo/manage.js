@@ -870,28 +870,43 @@ window.createHomeManageStudio = function createHomeManageStudio(ctx) {
     return [Math.floor(minutes / 60), minutes % 60].map(part => String(part).padStart(2, '0')).join(':');
   }
 
+  const memberEventNames = {
+    arriving: '快到家时', arrive: '回到家时', leave: '出门离家时', sleep: '准备入睡时', wake: '早上起床时'
+  };
+
   function defaultTrigger(kind) {
     if (kind === 'time') return { kind, hour: 18.5 };
     if (kind === 'occupancy') return { kind, room: 'corridor', state: 'occupied' };
+    if (kind === 'member_event') return { kind, event: 'arrive' };
     return { kind: 'metric', metric: 'pm25', op: '>=', value: 75 };
   }
 
   function describeRule(rule) {
-    const { kind = 'metric', metric, op, value, room, state: presence, hour } = rule.trigger || {};
+    const { kind = 'metric', metric, op, value, room, state: presence, hour, event: memberEv } = rule.trigger || {};
     const [label, unit] = metrics[metric] || ['环境变化', ''];
     const roomName = Object.fromEntries(occupancyRooms())[room] || '原有房间';
-    const trigger = kind === 'time' ? `每天 ${formatRuleHour(hour)}` : kind === 'occupancy'
-      ? `当 ${roomName} ${presence === 'vacant' ? '无人' : '有人'}`
+    const trigger = kind === 'time' ? `每天 ${formatRuleHour(hour)}`
+      : kind === 'occupancy' ? `当 ${roomName} ${presence === 'vacant' ? '无人' : '有人'}`
+      : kind === 'member_event' ? `当成员${memberEventNames[memberEv] || memberEv || '触发状态'}`
       : `当 ${label} ${operators[op] || ''} ${value ?? ''}${unit}`;
-    const conditions = (rule.conditions || []).flatMap(({ kind, value }) => {
-      if ((kind === 'mode' || kind === 'mode_not') && modeNames[value]) {
-        return [`仅${kind === 'mode' ? '在' : '非'}「${modeNames[value]}」模式`];
+    const conditions = (rule.conditions || []).flatMap(cond => {
+      const { kind: ck, value: cv } = cond;
+      if ((ck === 'mode' || ck === 'mode_not') && modeNames[cv]) {
+        return [`仅${ck === 'mode' ? '在' : '非'}「${modeNames[cv]}」模式`];
       }
-      if (kind === 'time_window' && timeWindows[value]) return [`仅${timeWindows[value]}`];
-      if (kind === 'someone_home') return ['仅在家中有人时'];
-      if (kind === 'all_away') return ['仅在全员都离家时'];
-      if (kind === 'anyone_sleeping') return ['仅在有人休息时'];
-      if (kind === 'nobody_sleeping') return ['仅在全员清醒时'];
+      if (ck === 'time_window' && timeWindows[cv]) return [`仅${timeWindows[cv]}`];
+      if (ck === 'someone_home') return ['仅在家中有人时'];
+      if (ck === 'all_away') return ['仅在全员都离家时'];
+      if (ck === 'anyone_sleeping') return ['仅在有人休息时'];
+      if (ck === 'nobody_sleeping') return ['仅在全员清醒时'];
+      if (ck === 'metric') {
+        const [ml, mu] = metrics[cond.metric] || [cond.metric, ''];
+        return [`且 ${ml} ${operators[cond.op] || ''} ${cond.value ?? ''}${mu}`];
+      }
+      if (ck === 'room_occupancy') {
+        const cr = Object.fromEntries(occupancyRooms())[cond.room] || cond.room;
+        return [`且 ${cr}${cond.state === 'vacant' ? '无人' : '有人'}`];
+      }
       return [];
     });
     const lead = [trigger, ...conditions].join('，');
@@ -903,6 +918,7 @@ window.createHomeManageStudio = function createHomeManageStudio(ctx) {
     const caps = Object.fromEntries((rule.actions || []).map(a => [a.capability, a.value]));
     const verb = caps.power === true ? '开启' : caps.power === false ? '关闭' : '调整';
     const details = [caps.level != null ? `亮度 ${caps.level}%` : '', caps.color_temp, caps.mode,
+      caps.target != null ? `${caps.target}°C` : '',
       caps.position != null ? `开合度 ${caps.position}%` : ''].filter(Boolean);
     return `${lead}，${verb}${target || '设备'}${details.length ? `（${details.join('、')}）` : ''}`;
   }
@@ -927,6 +943,7 @@ window.createHomeManageStudio = function createHomeManageStudio(ctx) {
     const templates = {
       power: { label: '电源', kind: 'bool' },
       level: { label: '亮度', kind: 'range', min: 1, max: 100, unit: '%', default: 65 },
+      target: { label: '目标温度', kind: 'range', min: 16, max: 30, unit: '°C', default: 25 },
       position: { label: '开合度', kind: 'range', min: 0, max: 100, unit: '%', default: 20 },
       color_temp: { label: '色温', kind: 'enum', options: ['暖白', '自然光', '冷白'] },
       mode: { label: '运行方式', kind: 'enum', options: [] }
@@ -942,7 +959,8 @@ window.createHomeManageStudio = function createHomeManageStudio(ctx) {
     }
     const caps = Object.fromEntries(rule.actions.map(a => [a.capability, a.value]));
     const defaults = rule.target_role === 'shade' ? ['position']
-      : rule.target_role === 'lighting' ? ['power', 'level', 'color_temp'] : ['power'];
+      : rule.target_role === 'lighting' ? ['power', 'level', 'color_temp']
+      : rule.target_role === 'hvac' ? ['power', 'mode', 'target'] : ['power'];
     return Object.entries(templates).filter(([key]) => defaults.includes(key) || known.has(key) || Object.hasOwn(caps, key))
       .map(([key, template]) => {
         const field = { ...template, ...known.get(key), label: template.label };
@@ -960,8 +978,8 @@ window.createHomeManageStudio = function createHomeManageStudio(ctx) {
         <div class="mg-cap-heading"><span>${field.label}</span>
           ${pill(value == null ? '保持不变' : '已设定', `class="mg-keep-pill" data-rule-range-toggle="${key}"`, value != null)}</div>
         <div class="mg-cap-range"><input type="range" min="${esc(field.min)}" max="${esc(field.max)}" step="${esc(field.step ?? 1)}"
-          value="${esc(value ?? field.default ?? field.min)}" aria-label="${field.label}" data-rule-range="${key}" ${value == null ? 'disabled' : ''}>
-          <output>${esc(value ?? field.default ?? field.min)}%</output></div></div>`;
+          value="${esc(value ?? field.default ?? field.min)}" aria-label="${field.label}" data-rule-range="${key}" data-unit="${esc(field.unit || '%')}" ${value == null ? 'disabled' : ''}>
+          <output>${esc(value ?? field.default ?? field.min)}${esc(field.unit || '%')}</output></div></div>`;
       const values = field.kind === 'bool' ? [[true, '开启'], [false, '关闭']] : field.options.map(value => [value, value]);
       return `<label class="field-box"><span>${field.label}</span><select data-rule-cap="${key}">
         ${option('', '保持不变', value == null ? '' : null)}
@@ -995,7 +1013,7 @@ window.createHomeManageStudio = function createHomeManageStudio(ctx) {
           </div>
         </article>`).join('') || '<p class="mg-empty">还没有自动化规则</p>'}</div>`;
 
-    const { kind, metric, op, value, hour, room, state: presence } = rule.trigger;
+    const { kind, metric, op, value, hour, room, state: presence, event: memberEv } = rule.trigger;
     const weather = metric === 'weather';
     const devices = controllable();
     const dev = devices.find(dev => dev.id === rule.device_id);
@@ -1029,10 +1047,11 @@ window.createHomeManageStudio = function createHomeManageStudio(ctx) {
           <section class="mg-sc-block is-when">
             <div class="mg-sc-head"><span class="mg-sc-tag">当</span><strong>触发条件</strong></div>
             <div class="mg-rule-fields">
-              ${selectRuleField('trigger_kind', '什么时候', [['metric', '环境变化时'], ['time', '每天定时'], ['occupancy', '房间有人或无人时']], kind)}
+              ${selectRuleField('trigger_kind', '什么时候', [['metric', '环境变化时'], ['time', '每天定时'], ['occupancy', '房间有人或无人时'], ['member_event', '成员在离家/作息时']], kind)}
               ${kind === 'time' ? `<label class="field-box"><span>每天几点</span><input name="ruleTime" type="time" required value="${formatRuleHour(hour)}"></label>`
                 : kind === 'occupancy' ? selectRuleField('trigger_room', '哪个房间', occupancyRooms(), room)
                   + selectRuleField('trigger_state', '房间状态', [['occupied', '有人'], ['vacant', '无人']], presence)
+                : kind === 'member_event' ? selectRuleField('trigger_event', '成员动作', Object.entries(memberEventNames), memberEv || 'arrive')
                 : `${selectRuleField('metric', '关注什么', Object.entries(metrics).map(([key, [label]]) => [key, label]), metric)}
                   ${selectRuleField('op', '满足条件', Object.entries(operators).filter(([key]) => (key === 'contains') === weather), op)}
                   <label class="field-box"><span>${weather ? '天气关键词' : `数值${metrics[metric]?.[1] ? '（' + metrics[metric][1].trim() + '）' : ''}`}</span>
@@ -1096,10 +1115,11 @@ window.createHomeManageStudio = function createHomeManageStudio(ctx) {
     const draft = state.ruleDraft;
     if (!draft) return;
     const name = draft.name.trim();
-    const { kind, metric, op, value: input, hour, room, state: presence } = draft.trigger;
+    const { kind, metric, op, value: input, hour, room, state: presence, event: memberEv } = draft.trigger;
     let trigger;
     if (kind === 'time' && Number.isFinite(hour) && hour >= 0 && hour < 24) trigger = { kind, hour };
     else if (kind === 'occupancy' && room && ['occupied', 'vacant'].includes(presence)) trigger = { kind, room, state: presence };
+    else if (kind === 'member_event' && memberEv) trigger = { kind, event: memberEv };
     else if (kind === 'metric') {
       const raw = String(input ?? '').trim();
       const value = metric === 'weather' ? raw : Number(raw);
@@ -1900,7 +1920,7 @@ window.createHomeManageStudio = function createHomeManageStudio(ctx) {
       const pv = document.getElementById('mgRulePreview'); if (pv) pv.textContent = describeRule(state.ruleDraft);
     } else if (state.ruleDraft && e.target.matches('[data-rule-range]')) {
       setRuleCap(state.ruleDraft, e.target.dataset.ruleRange, Number(e.target.value));
-      e.target.nextElementSibling.textContent = e.target.value + '%';
+      e.target.nextElementSibling.textContent = e.target.value + (e.target.dataset.unit || '%');
       const pv = document.getElementById('mgRulePreview'); if (pv) pv.textContent = describeRule(state.ruleDraft);
     } else if (e.target.matches('[data-group-position]')) {
       const group = groupForControl(e.target);
@@ -1960,6 +1980,7 @@ window.createHomeManageStudio = function createHomeManageStudio(ctx) {
       if (field === 'trigger_kind') draft.trigger = defaultTrigger(value);
       else if (field === 'trigger_room') draft.trigger.room = value;
       else if (field === 'trigger_state') draft.trigger.state = value;
+      else if (field === 'trigger_event') draft.trigger.event = value;
       else if (field === 'metric') {
         if ((draft.trigger.metric === 'weather') !== (value === 'weather')) {
           draft.trigger.op = value === 'weather' ? 'contains' : '>=';

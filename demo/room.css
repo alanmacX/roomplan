@@ -2158,21 +2158,19 @@ dialog::backdrop {
   height: min(650px, 88vh);
   margin: auto;
   overflow: hidden;
-  background: rgba(24, 32, 44, 0.78);
+  background: rgba(26, 35, 48, 0.46);
   background-clip: padding-box;
-  -webkit-backdrop-filter: blur(36px) saturate(180%);
-  backdrop-filter: blur(36px) saturate(180%);
+  -webkit-backdrop-filter: blur(28px) saturate(180%);
+  backdrop-filter: blur(28px) saturate(180%);
   border: 1px solid var(--glass-edge);
   color: var(--glass-ink);
   box-shadow: var(--shadow);
 }
 :root[data-theme="day"] .manage-modal {
-  background: rgba(244, 247, 252, 0.84);
+  background: rgba(245, 248, 253, 0.52);
 }
 .manage-modal::backdrop {
-  background: rgba(10, 18, 28, 0.28);
-  -webkit-backdrop-filter: blur(4px);
-  backdrop-filter: blur(4px);
+  background: rgba(10, 18, 28, 0.16);
 }
 
 .siri-risk-box {

@@ -2076,77 +2076,63 @@
     function animateAccGridFlip(chipsEl, mutateFn) {
       if (reduced.matches) { mutateFn(); return; }
       const box = el('deviceControls');
+      const prevRow = (box && !box.hidden) ? (box.dataset.drawerRow || '') : '';
       if (box) {
         box._bodyAnim?.cancel();
         box._bodyAnim = null;
+        box.style.transformOrigin = '';
       }
-      const firstRects = new Map();
+      const firstTops = new Map();
       chipsEl.querySelectorAll('.acc-tile[data-dev]').forEach(tile => {
         tile._flipAnim?.cancel();
         tile._flipAnim = null;
-        tile.style.transformOrigin = '';
-        firstRects.set(tile.dataset.dev, {
-          rect: tile.getBoundingClientRect(),
-          wasExpanded: tile.classList.contains('is-expanded')
-        });
+        firstTops.set(tile.dataset.dev, tile.getBoundingClientRect().top);
       });
 
       mutateFn();
 
-      const tileShots = [];
+      const nextRow = (box && !box.hidden) ? (box.dataset.drawerRow || '') : '';
+      const tileMoves = [];
       chipsEl.querySelectorAll('.acc-tile[data-dev]').forEach(tile => {
-        const f = firstRects.get(tile.dataset.dev);
-        if (f) tileShots.push({ el: tile, first: f, last: tile.getBoundingClientRect(), nowExpanded: tile.classList.contains('is-expanded') });
+        const fTop = firstTops.get(tile.dataset.dev);
+        if (fTop === undefined) return;
+        const dy = fTop - tile.getBoundingClientRect().top;
+        if (Math.abs(dy) > 0.5) tileMoves.push({ tile, dy });
       });
 
       const ease = 'cubic-bezier(0.22, 1, 0.36, 1)';
-      let expandedTileAnimated = false;
-      tileShots.forEach(({ el: tile, first, last, nowExpanded }) => {
-        const dx = first.rect.left - last.left;
-        const dy = first.rect.top - last.top;
-        if (!first.wasExpanded && nowExpanded) {
-          expandedTileAnimated = true;
-          const originX = Math.max(0, Math.min(last.width, dx + first.rect.width * 0.5));
-          tile.style.transformOrigin = `${originX.toFixed(1)}px top`;
-          const anim = tile.animate(
-            [
-              { transform: `translate3d(0, ${dy}px, 0) scale(0.96, 0.90)` },
-              { transform: 'translate3d(0, 0, 0) scale(1, 1)' }
-            ],
-            { duration: 220, easing: ease }
-          );
-          const cleanupOrigin = () => {
-            if (tile._flipAnim === anim) {
-              tile._flipAnim = null;
-              tile.style.transformOrigin = '';
-            }
-          };
-          anim.onfinish = cleanupOrigin;
-          anim.oncancel = cleanupOrigin;
-          tile._flipAnim = anim;
-          return;
-        }
-        if (Math.abs(dx) > 0.5 || Math.abs(dy) > 0.5) {
-          const anim = tile.animate(
-            [{ transform: `translate3d(${dx}px, ${dy}px, 0)` }, { transform: 'translate3d(0, 0, 0)' }],
-            { duration: 220, easing: ease }
-          );
-          anim.onfinish = () => { if (tile._flipAnim === anim) tile._flipAnim = null; };
-          anim.oncancel = () => { if (tile._flipAnim === anim) tile._flipAnim = null; };
-          tile._flipAnim = anim;
-        }
+      tileMoves.forEach(({ tile, dy }) => {
+        const anim = tile.animate(
+          [{ transform: `translate3d(0, ${dy}px, 0)` }, { transform: 'translate3d(0, 0, 0)' }],
+          { duration: 190, easing: ease }
+        );
+        anim.onfinish = () => { if (tile._flipAnim === anim) tile._flipAnim = null; };
+        anim.oncancel = () => { if (tile._flipAnim === anim) tile._flipAnim = null; };
+        tile._flipAnim = anim;
       });
 
-      if (expandedTileAnimated && box && !box.hidden) {
-        const bAnim = box.animate(
-          [
-            { opacity: 0, transform: 'translate3d(0, -5px, 0)' },
-            { opacity: 1, transform: 'translate3d(0, 0, 0)' }
-          ],
-          { duration: 185, easing: ease }
-        );
-        bAnim.onfinish = () => { if (box._bodyAnim === bAnim) box._bodyAnim = null; };
-        bAnim.oncancel = () => { if (box._bodyAnim === bAnim) box._bodyAnim = null; };
+      if (box && !box.hidden) {
+        let frames;
+        let dur = 185;
+        if (prevRow && prevRow === nextRow) {
+          frames = [{ opacity: 0.45 }, { opacity: 1 }];
+          dur = 120;
+        } else {
+          box.style.transformOrigin = 'top center';
+          frames = [
+            { opacity: 0, transform: 'translate3d(0, -8px, 0) scaleY(0.96)' },
+            { opacity: 1, transform: 'translate3d(0, 0, 0) scaleY(1)' }
+          ];
+        }
+        const bAnim = box.animate(frames, { duration: dur, easing: ease });
+        const cleanBody = () => {
+          if (box._bodyAnim === bAnim) {
+            box._bodyAnim = null;
+            box.style.transformOrigin = '';
+          }
+        };
+        bAnim.onfinish = cleanBody;
+        bAnim.oncancel = cleanBody;
         box._bodyAnim = bAnim;
       }
     }
@@ -2182,7 +2168,11 @@
         if (box && ctrlHomeParent && box.parentElement !== ctrlHomeParent) {
           ctrlHomeParent.appendChild(box);
         }
-        if (box) box.hidden = true;
+        if (box) {
+          box.hidden = true;
+          box.dataset.drawerRow = '';
+          box.classList.remove('acc-drawer', 'is-on');
+        }
       };
 
       const nextTilesKey = `${currentKey}|${selectedRoom || '*'}|` + tiles.map(x => x.id).join(',');
@@ -2230,17 +2220,23 @@
                   </div>
                   <svg class="acc-chevron" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
                 </div>
-                <div class="acc-expand-slot"></div>
               </div>`;
           }).join('');
           setTimeout(() => chipsEl.querySelectorAll('.is-entering').forEach(n => n.classList.remove('is-entering')), 340);
         }
 
         if (expandedDeviceId) {
-          const expCard = chipsEl.querySelector(`.acc-tile[data-dev="${CSS.escape(expandedDeviceId)}"]`);
-          const slot = expCard?.querySelector('.acc-expand-slot');
-          if (slot && box) {
-            if (box.parentElement !== slot) slot.appendChild(box);
+          const tileList = [...chipsEl.querySelectorAll('.acc-tile[data-dev]')];
+          const expIdx = tiles.findIndex(x => x.id === expandedDeviceId);
+          const rowEndIdx = expIdx >= 0 ? Math.min(tileList.length - 1, (expIdx % 2 === 0 ? expIdx + 1 : expIdx)) : -1;
+          const rowAnchor = rowEndIdx >= 0 ? tileList[rowEndIdx] : null;
+          if (rowAnchor && box) {
+            box.classList.add('acc-drawer');
+            box.classList.toggle('is-on', isItemOn(tiles[expIdx]));
+            box.dataset.drawerRow = String(Math.floor(expIdx / 2));
+            if (box.parentElement !== chipsEl || rowAnchor.nextElementSibling !== box) {
+              rowAnchor.after(box);
+            }
             box.hidden = false;
           } else {
             parkCtrlHost();
@@ -3138,9 +3134,11 @@
       const b = e.target.closest('[data-scene]');
       if (!b) return;
       try {
-        const res = await api.scene(currentKey, b.dataset.scene, {
+        const sid = b.dataset.scene;
+        const res = await api.scene(currentKey, sid, {
           active_room: selectedRoom || activeResidentRoom() || null,
-          actor_id: snapshot?.role !== 'guest' ? (snapshot?.active_member_id || null) : null
+          actor_id: snapshot?.role !== 'guest' ? (snapshot?.active_member_id || null) : null,
+          force_whole_home: ['normal', 'arriving', 'home', 'away', 'sleep'].includes(sid)
         });
         if (res.needs_room && res.options?.length) {
           renderOsNotif(el('takeoverBar'), {
@@ -3152,6 +3150,7 @@
           return;
         }
         applySnapshot(res, false);
+        if (res.explanation) showToast(res.explanation);
       } catch (err) { showToast(err.message, true); }
     };
 

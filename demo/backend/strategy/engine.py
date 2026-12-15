@@ -913,6 +913,15 @@ class StrategyEngine:
                 else {did: info for did, info in prev_dev_ovs.items() if info.get("kind") == "pinned"}
             )
             m.update(mode=mode, overrides=pinned_overrides, device_overrides=kept_dev_ovs, due={})
+            if mode in ("normal", "arriving", "home", "sleep"):
+                if members_list and all(mb.get("presence") == "away" for mb in members_list):
+                    for mb in members_list:
+                        mb["presence"] = "home"
+                        mb["sleeping"] = (mode == "sleep")
+                elif mode == "normal" and force_whole_home:
+                    for mb in members_list:
+                        if mb.get("sleeping"):
+                            mb["sleeping"] = False
             if mode in ("normal", "away"):
                 m["active_activities"] = {}
                 m["delayed_queue"] = []

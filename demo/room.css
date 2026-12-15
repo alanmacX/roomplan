@@ -566,6 +566,7 @@ body { transition: background 0.35s ease; }
   border-radius: 28px;
   padding: 18px;
   contain: layout style;
+  isolation: isolate;
 }
 .details > * { flex-shrink: 0; }
 .details::-webkit-scrollbar { display: none; }
@@ -1054,7 +1055,6 @@ body { transition: background 0.35s ease; }
   border: 1px solid var(--glass-border);
   box-shadow: var(--glass-inset-shadow);
   color: var(--glass-ink);
-  will-change: transform;
   contain: layout style;
   transition:
     background-color 0.14s ease,
@@ -1071,10 +1071,11 @@ body { transition: background 0.35s ease; }
   display: none;
   flex: none;
   color: var(--quiet);
-  transition: transform 0.24s var(--ease-spring);
+  transition: transform 0.20s var(--ease-spring);
 }
 .acc-tile.is-expanded .acc-chevron {
   display: block;
+  transform: rotate(180deg);
 }
 .acc-tile.is-entering {
   animation: tileCascade 0.24s var(--ease-spring) both;
@@ -1084,7 +1085,7 @@ body { transition: background 0.35s ease; }
   from { opacity: 0; transform: translate3d(0, 6px, 0) scale(0.97); }
   to { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
 }
-.acc-tile:hover:not(.is-expanded) {
+.acc-tile:hover {
   background: var(--glass-surface-hover);
 }
 .acc-tile.is-on {
@@ -1096,12 +1097,15 @@ body { transition: background 0.35s ease; }
     0 8px 22px rgba(12, 24, 38, 0.12),
     0 2px 5px rgba(12, 24, 38, 0.06);
 }
-.acc-tile.is-on:hover:not(.is-expanded) { background: rgba(255, 255, 255, 0.98); }
+.acc-tile.is-on:hover { background: rgba(255, 255, 255, 0.98); }
 .acc-tile.is-expanded:not(.is-on) {
   background: var(--glass-surface-expanded);
   border-color: var(--glass-border-strong);
   color: var(--glass-ink);
   box-shadow: var(--glass-inset-shadow);
+}
+.acc-tile.is-expanded.is-on {
+  border-color: rgba(22, 33, 42, 0.24);
 }
 .acc-tile.is-on .acc-chevron {
   color: var(--quiet);
@@ -1109,23 +1113,6 @@ body { transition: background 0.35s ease; }
 .acc-tile.is-expanded:not(.is-on) .acc-chevron {
   color: var(--glass-sub);
 }
-.acc-tile.is-expanded {
-  grid-column: 1 / -1;
-  cursor: default;
-  padding: 12px 13px 13px;
-  gap: 11px;
-}
-.acc-tile.is-expanded .acc-tile-head {
-  cursor: pointer;
-}
-.acc-tile.is-expanded .acc-chevron {
-  transform: rotate(180deg);
-}
-.acc-expand-slot {
-  width: 100%;
-  min-width: 0;
-}
-.acc-expand-slot:empty { display: none; }
 
 .acc-orb {
   flex: none;
@@ -1250,53 +1237,69 @@ body { transition: background 0.35s ease; }
 .acc-tile.is-on .acc-val { text-shadow: none; }
 .acc-tile.is-on .acc-val { color: var(--quiet); }
 
-/* Direct Tactile Control Area (Mounted Inside Expanded Card) */
+/* Direct Tactile Control Drawer (Mounted Below Clicked Row Inside .acc-grid) */
 .ctrl-area {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  padding-top: 9px;
-  border-top: 1px solid rgba(26, 36, 45, 0.08);
+  padding: 11px 12px 12px;
+  border-radius: 16px;
+  border: 1px solid var(--glass-border);
   will-change: transform, opacity;
 }
-.acc-tile.is-expanded:not(.is-on) .ctrl-area {
-  border-top-color: var(--glass-border);
+.ctrl-area.acc-drawer {
+  grid-column: 1 / -1;
 }
-.acc-tile.is-expanded:not(.is-on) .thick-slider {
+.ctrl-area.acc-drawer.is-on {
+  background: linear-gradient(155deg, rgba(255, 255, 255, 0.96) 0%, rgba(247, 250, 254, 0.90) 100%);
+  border-color: rgba(255, 255, 255, 0.72);
+  color: #111b24;
+  box-shadow:
+    inset 0 1px 0 #ffffff,
+    0 8px 22px rgba(12, 24, 38, 0.12),
+    0 2px 5px rgba(12, 24, 38, 0.06);
+}
+.ctrl-area.acc-drawer:not(.is-on) {
+  background: var(--glass-surface-expanded);
+  border-color: var(--glass-border-strong);
+  color: var(--glass-ink);
+  box-shadow: var(--glass-inset-shadow);
+}
+.ctrl-area.acc-drawer:not(.is-on) .thick-slider {
   background: var(--glass-slider-track-off);
 }
-.acc-tile.is-expanded:not(.is-on) .thick-slider-fill {
+.ctrl-area.acc-drawer:not(.is-on) .thick-slider-fill {
   background: var(--glass-slider-fill-off);
 }
-.acc-tile.is-expanded:not(.is-on) .thick-slider-overlay {
+.ctrl-area.acc-drawer:not(.is-on) .thick-slider-overlay {
   color: var(--glass-ink);
   text-shadow: var(--glass-shadow-text);
 }
-.acc-tile.is-expanded:not(.is-on) .swatch-bar,
-.acc-tile.is-expanded:not(.is-on) .seg-bar,
-.acc-tile.is-expanded:not(.is-on) .thermo-row,
-.acc-tile.is-expanded:not(.is-on) .ctrl-ov-row {
+.ctrl-area.acc-drawer:not(.is-on) .swatch-bar,
+.ctrl-area.acc-drawer:not(.is-on) .seg-bar,
+.ctrl-area.acc-drawer:not(.is-on) .thermo-row,
+.ctrl-area.acc-drawer:not(.is-on) .ctrl-ov-row {
   background: var(--glass-pill);
   border-color: var(--glass-border);
   color: var(--glass-ink);
 }
-.acc-tile.is-expanded:not(.is-on) .swatch-btn,
-.acc-tile.is-expanded:not(.is-on) .seg-bar button {
+.ctrl-area.acc-drawer:not(.is-on) .swatch-btn,
+.ctrl-area.acc-drawer:not(.is-on) .seg-bar button {
   color: var(--glass-ink);
 }
-.acc-tile.is-expanded:not(.is-on) .swatch-btn[aria-pressed="true"],
-.acc-tile.is-expanded:not(.is-on) .seg-bar button[aria-pressed="true"] {
+.ctrl-area.acc-drawer:not(.is-on) .swatch-btn[aria-pressed="true"],
+.ctrl-area.acc-drawer:not(.is-on) .seg-bar button[aria-pressed="true"] {
   color: #16212a;
 }
-.acc-tile.is-expanded:not(.is-on) .sub-pill,
-.acc-tile.is-expanded:not(.is-on) .step-btn {
+.ctrl-area.acc-drawer:not(.is-on) .sub-pill,
+.ctrl-area.acc-drawer:not(.is-on) .step-btn {
   background: var(--glass-pill);
   color: var(--glass-ink);
 }
-.acc-tile.is-expanded:not(.is-on) .sub-pill:hover {
+.ctrl-area.acc-drawer:not(.is-on) .sub-pill:hover {
   background: var(--glass-pill-hover);
 }
-.acc-tile.is-expanded:not(.is-on) .sub-pill.is-danger {
+.ctrl-area.acc-drawer:not(.is-on) .sub-pill.is-danger {
   color: var(--glass-danger-ink);
 }
 .ctrl-area:empty,

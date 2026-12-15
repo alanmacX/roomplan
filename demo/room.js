@@ -433,8 +433,11 @@
     let busyDevices = new Set();
     let camAttachment = null;
     const camLiveFeedMap = new Map();
+    const camLiveSigMap = new Map();
     let camFeedFrame = 0;
     let camFeedTimer = 0;
+    let lastAtmosKey = '';
+    let lastAtmosTextKey = '';
 
     let customTotalBounds = new T.Box3(new T.Vector3(-6, 0, -4), new T.Vector3(6, 2.55, 4));
     const customRoomBounds = new Map();
@@ -824,146 +827,155 @@
       return d.getHours() + d.getMinutes() / 60;
     }
 
-    function syncTimeOfDayAtmosphere() {
+    function syncTimeOfDayAtmosphere(sync3D = true) {
       const h = getEffectiveHour();
       const clim = snapshot?.climate || {};
       const weather = clim.weather || '多云';
-      const isRain = weather.includes('雨');
-      const rainDim = isRain ? 0.88 : (weather === '阴' || weather === '雾' ? 0.93 : 1.0);
+      const isSimPinned = localScrubHour !== null || (typeof snapshot?.climate?.sim_hour === 'number' && Number.isFinite(snapshot.climate.sim_hour));
+      const atmosKey = `${Math.round(h * 60)}|${weather}|${clim.pm25 ?? 36}`;
+      const textKey = `${atmosKey}|${clim.outdoor ?? ''}|${clim.ambient_lux ?? clim.lux ?? ''}|${isSimPinned}`;
 
-      let a = SOLAR_STOPS[0], b = SOLAR_STOPS[SOLAR_STOPS.length - 1];
-      for (let i = 0; i < SOLAR_STOPS.length - 1; i++) {
-        if (h >= SOLAR_STOPS[i].h && h <= SOLAR_STOPS[i + 1].h) {
-          a = SOLAR_STOPS[i]; b = SOLAR_STOPS[i + 1]; break;
+      if (atmosKey !== lastAtmosKey) {
+        lastAtmosKey = atmosKey;
+        const isRain = weather.includes('雨');
+        const rainDim = isRain ? 0.88 : (weather === '阴' || weather === '雾' ? 0.93 : 1.0);
+
+        let a = SOLAR_STOPS[0], b = SOLAR_STOPS[SOLAR_STOPS.length - 1];
+        for (let i = 0; i < SOLAR_STOPS.length - 1; i++) {
+          if (h >= SOLAR_STOPS[i].h && h <= SOLAR_STOPS[i + 1].h) {
+            a = SOLAR_STOPS[i]; b = SOLAR_STOPS[i + 1]; break;
+          }
+        }
+        const f = b.h === a.h ? 0 : (h - a.h) / (b.h - a.h);
+        const e = 0.5 - 0.5 * Math.cos(f * Math.PI);
+        const lerp = (x, y) => x + (y - x) * e;
+        const cSky = new T.Color(a.sky).lerp(new T.Color(b.sky), e);
+        const cGnd = new T.Color(a.gnd).lerp(new T.Color(b.gnd), e);
+        const cSun = new T.Color(a.sun).lerp(new T.Color(b.sun), e);
+        const cFill = new T.Color(a.fill).lerp(new T.Color(b.fill), e);
+        const cAmb = new T.Color(a.amb).lerp(new T.Color(b.amb), e);
+        const cBgA = new T.Color(a.bgA).lerp(new T.Color(b.bgA), e);
+        const cBgB = new T.Color(a.bgB).lerp(new T.Color(b.bgB), e);
+
+        if (isRain) {
+          const mist = new T.Color('#8da2b8');
+          cSky.lerp(mist, 0.16);
+          cBgA.lerp(mist, 0.14);
+          cBgB.lerp(new T.Color('#64768a'), 0.12);
+        }
+
+        currentAtmosphere = {
+          skyMul: lerp(a.skyMul, b.skyMul) * rainDim,
+          sunMul: lerp(a.sunMul, b.sunMul) * rainDim,
+          fillMul: lerp(a.fillMul, b.fillMul),
+          ambMul: lerp(a.ambMul, b.ambMul),
+          shadowMul: lerp(a.shadowMul, b.shadowMul) * rainDim,
+          lampBoost: lerp(a.lampBoost, b.lampBoost) / Math.max(0.84, rainDim),
+          exposure: lerp(a.exposure, b.exposure)
+        };
+
+        sky.color.copy(cSky);
+        sky.groundColor.copy(cGnd);
+        sun.color.copy(cSun);
+        fillLight.color.copy(cFill);
+        ambientFloor.color.copy(cAmb);
+
+        // Smooth solar-to-lunar key position transition without sudden night snapping
+        const smoothstep = (e0, e1, x) => {
+          const t = Math.max(0, Math.min(1, (x - e0) / (e1 - e0)));
+          return t * t * (3 - 2 * t);
+        };
+        const dayBlend = smoothstep(5.0, 6.5, h) * (1 - smoothstep(18.6, 20.2, h));
+        const sunAngle = ((Math.max(5.5, Math.min(19.5, h)) - 6) / 12) * Math.PI;
+        const dayX = Math.cos(sunAngle) * 13;
+        const dayY = 5.5 + Math.sin(Math.max(0, Math.min(Math.PI, sunAngle))) * 13.5;
+        const dayZ = 6 + Math.sin(sunAngle) * 3.5;
+        const moonX = -5.5, moonY = 16.5, moonZ = 9.5;
+        sun.position.set(
+          moonX + (dayX - moonX) * dayBlend,
+          moonY + (dayY - moonY) * dayBlend,
+          moonZ + (dayZ - moonZ) * dayBlend
+        );
+        markShadowDirty();
+        if (sync3D && localPlan) sync3DStatesFromPlan();
+
+        const isOvercast = weather === '阴';
+        const isCloudy = weather.includes('多云');
+        const isHaze = weather.includes('雾') || Number(clim.pm25 || 0) >= 75;
+        const isClear = !isRain && !isOvercast && !isCloudy && !isHaze;
+
+        if (isRain) {
+          cBgA.lerp(new T.Color('#5a7088'), 0.48);
+          cBgB.lerp(new T.Color('#273649'), 0.52);
+        } else if (isOvercast) {
+          cBgA.lerp(new T.Color('#97a7b8'), 0.42);
+          cBgB.lerp(new T.Color('#5c6c7d'), 0.36);
+        } else if (isHaze) {
+          cBgA.lerp(new T.Color('#aba393'), 0.46);
+          cBgB.lerp(new T.Color('#6f7479'), 0.42);
+        } else if (isCloudy) {
+          cBgA.lerp(new T.Color('#bccad8'), 0.24);
+          cBgB.lerp(new T.Color('#7f94ab'), 0.18);
+        } else if (isClear && dayBlend > 0.35) {
+          cBgA.lerp(new T.Color('#dff0ff'), 0.28);
+          cBgB.lerp(new T.Color('#9fc4e8'), 0.24);
+        }
+
+        const skyBd = el('skyBackdrop');
+        if (skyBd) {
+          const sunFrac = Math.max(0, Math.min(1, (h - 5.5) / 14.0));
+          const celX = dayBlend > 0.18 ? (14 + sunFrac * 68) : 24;
+          const celY = dayBlend > 0.18 ? (62 - Math.sin(sunFrac * Math.PI) * 44) : 18;
+          const celColor = dayBlend > 0.18
+            ? (dayBlend < 0.75 ? 'rgba(255, 198, 130, 0.85)' : 'rgba(255, 249, 224, 0.80)')
+            : 'rgba(205, 226, 255, 0.72)';
+          const weatherVis = isRain ? 0.14 : isOvercast ? 0.24 : isHaze ? 0.32 : isCloudy ? 0.64 : 0.95;
+          const celOp = (dayBlend > 0.18 ? dayBlend : (1 - dayBlend) * 0.76) * weatherVis;
+          const starsOp = Math.max(0, 1 - dayBlend) * (isRain || isOvercast ? 0.06 : isHaze ? 0.18 : isCloudy ? 0.44 : 0.90);
+          const cloudsOp = isRain ? 0.82 : isOvercast ? 0.86 : isCloudy ? 0.64 : isHaze ? 0.44 : 0.16;
+          const rainOp = isRain ? (weather.includes('暴') ? 0.68 : 0.46) : 0;
+          const hazeOp = isHaze ? 0.62 : isOvercast ? 0.26 : isRain ? 0.20 : 0;
+
+          skyBd.style.setProperty('--cel-x', `${celX.toFixed(1)}%`);
+          skyBd.style.setProperty('--cel-y', `${celY.toFixed(1)}%`);
+          skyBd.style.setProperty('--cel-color', celColor);
+          skyBd.style.setProperty('--cel-op', celOp.toFixed(2));
+          skyBd.style.setProperty('--stars-op', starsOp.toFixed(2));
+          skyBd.style.setProperty('--clouds-op', cloudsOp.toFixed(2));
+          skyBd.style.setProperty('--rain-op', rainOp.toFixed(2));
+          skyBd.style.setProperty('--haze-op', hazeOp.toFixed(2));
+          skyBd.classList.toggle('is-raining', isRain);
+        }
+
+        document.body.style.background = `radial-gradient(circle at 22% 16%, #${cBgA.getHexString()} 0%, #${cBgB.getHexString()} 100%)`;
+
+        const bgLum = (
+          (cBgA.r * 0.299 + cBgA.g * 0.587 + cBgA.b * 0.114) +
+          (cBgB.r * 0.299 + cBgB.g * 0.587 + cBgB.b * 0.114)
+        ) * 0.5;
+        const themeMode = (dayBlend >= 0.38 && bgLum >= 0.44) ? 'day' : 'night';
+        if (document.documentElement.dataset.theme !== themeMode) {
+          document.documentElement.dataset.theme = themeMode;
         }
       }
-      const f = b.h === a.h ? 0 : (h - a.h) / (b.h - a.h);
-      const e = 0.5 - 0.5 * Math.cos(f * Math.PI);
-      const lerp = (x, y) => x + (y - x) * e;
-      const cSky = new T.Color(a.sky).lerp(new T.Color(b.sky), e);
-      const cGnd = new T.Color(a.gnd).lerp(new T.Color(b.gnd), e);
-      const cSun = new T.Color(a.sun).lerp(new T.Color(b.sun), e);
-      const cFill = new T.Color(a.fill).lerp(new T.Color(b.fill), e);
-      const cAmb = new T.Color(a.amb).lerp(new T.Color(b.amb), e);
-      const cBgA = new T.Color(a.bgA).lerp(new T.Color(b.bgA), e);
-      const cBgB = new T.Color(a.bgB).lerp(new T.Color(b.bgB), e);
 
-      if (isRain) {
-        const mist = new T.Color('#8da2b8');
-        cSky.lerp(mist, 0.16);
-        cBgA.lerp(mist, 0.14);
-        cBgB.lerp(new T.Color('#64768a'), 0.12);
+      if (textKey !== lastAtmosTextKey) {
+        lastAtmosTextKey = textKey;
+        const clk = fmtHourClock(h);
+        if (el('clockText')) el('clockText').textContent = isSimPinned ? `模拟 ${clk}` : clk;
+        if (el('twClockBig')) el('twClockBig').textContent = clk;
+        const outT = clim.outdoor !== undefined ? `${Math.round(Number(clim.outdoor))}°` : '24°';
+        if (el('weatherText')) el('weatherText').textContent = `${weather} ${outT}`;
+        if (el('twMeta')) el('twMeta').textContent = `自然光 ${Math.round(Number(clim.ambient_lux ?? clim.lux ?? 110))} lx · PM2.5 ${clim.pm25 ?? 36}`;
+        const rng = el('twHourRange');
+        if (rng && localScrubHour === null && document.activeElement !== rng) rng.value = String(h.toFixed(1));
+        el('twWeatherBtns')?.querySelectorAll('[data-w]').forEach(btn => {
+          const wKey = btn.dataset.w;
+          const match = wKey === '雾霾' ? (Number(clim.pm25 || 0) >= 75) : (weather.includes(wKey) && Number(clim.pm25 || 0) < 75);
+          btn.setAttribute('aria-pressed', String(match));
+        });
+        syncButlerPlaceholder();
       }
-
-      currentAtmosphere = {
-        skyMul: lerp(a.skyMul, b.skyMul) * rainDim,
-        sunMul: lerp(a.sunMul, b.sunMul) * rainDim,
-        fillMul: lerp(a.fillMul, b.fillMul),
-        ambMul: lerp(a.ambMul, b.ambMul),
-        shadowMul: lerp(a.shadowMul, b.shadowMul) * rainDim,
-        lampBoost: lerp(a.lampBoost, b.lampBoost) / Math.max(0.84, rainDim),
-        exposure: lerp(a.exposure, b.exposure)
-      };
-
-      sky.color.copy(cSky);
-      sky.groundColor.copy(cGnd);
-      sun.color.copy(cSun);
-      fillLight.color.copy(cFill);
-      ambientFloor.color.copy(cAmb);
-
-      // Smooth solar-to-lunar key position transition without sudden night snapping
-      const smoothstep = (e0, e1, x) => {
-        const t = Math.max(0, Math.min(1, (x - e0) / (e1 - e0)));
-        return t * t * (3 - 2 * t);
-      };
-      const dayBlend = smoothstep(5.0, 6.5, h) * (1 - smoothstep(18.6, 20.2, h));
-      const sunAngle = ((Math.max(5.5, Math.min(19.5, h)) - 6) / 12) * Math.PI;
-      const dayX = Math.cos(sunAngle) * 13;
-      const dayY = 5.5 + Math.sin(Math.max(0, Math.min(Math.PI, sunAngle))) * 13.5;
-      const dayZ = 6 + Math.sin(sunAngle) * 3.5;
-      const moonX = -5.5, moonY = 16.5, moonZ = 9.5;
-      sun.position.set(
-        moonX + (dayX - moonX) * dayBlend,
-        moonY + (dayY - moonY) * dayBlend,
-        moonZ + (dayZ - moonZ) * dayBlend
-      );
-      markShadowDirty();
-      if (localPlan) sync3DStatesFromPlan();
-
-      const isOvercast = weather === '阴';
-      const isCloudy = weather.includes('多云');
-      const isHaze = weather.includes('雾') || Number(clim.pm25 || 0) >= 75;
-      const isClear = !isRain && !isOvercast && !isCloudy && !isHaze;
-
-      if (isRain) {
-        cBgA.lerp(new T.Color('#5a7088'), 0.48);
-        cBgB.lerp(new T.Color('#273649'), 0.52);
-      } else if (isOvercast) {
-        cBgA.lerp(new T.Color('#97a7b8'), 0.42);
-        cBgB.lerp(new T.Color('#5c6c7d'), 0.36);
-      } else if (isHaze) {
-        cBgA.lerp(new T.Color('#aba393'), 0.46);
-        cBgB.lerp(new T.Color('#6f7479'), 0.42);
-      } else if (isCloudy) {
-        cBgA.lerp(new T.Color('#bccad8'), 0.24);
-        cBgB.lerp(new T.Color('#7f94ab'), 0.18);
-      } else if (isClear && dayBlend > 0.35) {
-        cBgA.lerp(new T.Color('#dff0ff'), 0.28);
-        cBgB.lerp(new T.Color('#9fc4e8'), 0.24);
-      }
-
-      const skyBd = el('skyBackdrop');
-      if (skyBd) {
-        const sunFrac = Math.max(0, Math.min(1, (h - 5.5) / 14.0));
-        const celX = dayBlend > 0.18 ? (14 + sunFrac * 68) : 24;
-        const celY = dayBlend > 0.18 ? (62 - Math.sin(sunFrac * Math.PI) * 44) : 18;
-        const celColor = dayBlend > 0.18
-          ? (dayBlend < 0.75 ? 'rgba(255, 198, 130, 0.85)' : 'rgba(255, 249, 224, 0.80)')
-          : 'rgba(205, 226, 255, 0.72)';
-        const weatherVis = isRain ? 0.14 : isOvercast ? 0.24 : isHaze ? 0.32 : isCloudy ? 0.64 : 0.95;
-        const celOp = (dayBlend > 0.18 ? dayBlend : (1 - dayBlend) * 0.76) * weatherVis;
-        const starsOp = Math.max(0, 1 - dayBlend) * (isRain || isOvercast ? 0.06 : isHaze ? 0.18 : isCloudy ? 0.44 : 0.90);
-        const cloudsOp = isRain ? 0.82 : isOvercast ? 0.86 : isCloudy ? 0.64 : isHaze ? 0.44 : 0.16;
-        const rainOp = isRain ? (weather.includes('暴') ? 0.68 : 0.46) : 0;
-        const hazeOp = isHaze ? 0.62 : isOvercast ? 0.26 : isRain ? 0.20 : 0;
-
-        skyBd.style.setProperty('--cel-x', `${celX.toFixed(1)}%`);
-        skyBd.style.setProperty('--cel-y', `${celY.toFixed(1)}%`);
-        skyBd.style.setProperty('--cel-color', celColor);
-        skyBd.style.setProperty('--cel-op', celOp.toFixed(2));
-        skyBd.style.setProperty('--stars-op', starsOp.toFixed(2));
-        skyBd.style.setProperty('--clouds-op', cloudsOp.toFixed(2));
-        skyBd.style.setProperty('--rain-op', rainOp.toFixed(2));
-        skyBd.style.setProperty('--haze-op', hazeOp.toFixed(2));
-        skyBd.classList.toggle('is-raining', isRain);
-      }
-
-      document.body.style.background = `radial-gradient(circle at 22% 16%, #${cBgA.getHexString()} 0%, #${cBgB.getHexString()} 100%)`;
-
-      const bgLum = (
-        (cBgA.r * 0.299 + cBgA.g * 0.587 + cBgA.b * 0.114) +
-        (cBgB.r * 0.299 + cBgB.g * 0.587 + cBgB.b * 0.114)
-      ) * 0.5;
-      const themeMode = (dayBlend >= 0.38 && bgLum >= 0.44) ? 'day' : 'night';
-      if (document.documentElement.dataset.theme !== themeMode) {
-        document.documentElement.dataset.theme = themeMode;
-      }
-
-      const clk = fmtHourClock(h);
-      const isSimPinned = localScrubHour !== null || (typeof snapshot?.climate?.sim_hour === 'number' && Number.isFinite(snapshot.climate.sim_hour));
-      if (el('clockText')) el('clockText').textContent = isSimPinned ? `模拟 ${clk}` : clk;
-      if (el('twClockBig')) el('twClockBig').textContent = clk;
-      const outT = clim.outdoor !== undefined ? `${Math.round(Number(clim.outdoor))}°` : '24°';
-      if (el('weatherText')) el('weatherText').textContent = `${weather} ${outT}`;
-      if (el('twMeta')) el('twMeta').textContent = `自然光 ${Math.round(Number(clim.ambient_lux ?? clim.lux ?? 110))} lx · PM2.5 ${clim.pm25 ?? 36}`;
-      const rng = el('twHourRange');
-      if (rng && localScrubHour === null && document.activeElement !== rng) rng.value = String(h.toFixed(1));
-      el('twWeatherBtns')?.querySelectorAll('[data-w]').forEach(btn => {
-        const wKey = btn.dataset.w;
-        const match = wKey === '雾霾' ? (Number(clim.pm25 || 0) >= 75) : (weather.includes(wKey) && Number(clim.pm25 || 0) < 75);
-        btn.setAttribute('aria-pressed', String(match));
-      });
-      syncButlerPlaceholder();
     }
 
     function syncButlerPlaceholder(activeMember = null) {
@@ -1676,7 +1688,6 @@
       canvas.classList.add('is-installing');
       el('bulbNotice').textContent = '点击客厅地面安装吸顶灯（按 Esc 取消）';
       selectedRoom = 'living'; zoom = 1; passage.visible = false;
-      syncTimeOfDayAtmosphere();
       syncUI();
       move({ speed: 12 });
       showToast('点击客厅位置安装吸顶灯');
@@ -1704,7 +1715,6 @@
         if (rmDev) activeDeviceId = rmDev.id;
       }
       updateSelectionRing();
-      syncTimeOfDayAtmosphere();
       syncUI();
       updateURL();
       move({ speed: door ? 8.4 : 10.4 });
@@ -1714,7 +1724,6 @@
       if (plan2D === to2D && !focusPoint) return;
       unfocusBulb();
       plan2D = to2D;
-      syncTimeOfDayAtmosphere();
       syncUI();
       updateURL();
       move({ speed: 11.5 });
@@ -2669,7 +2678,7 @@
     function applySnapshot(next, resetView = false) {
       snapshot = next;
       localPlan = clone(next.plan);
-      syncTimeOfDayAtmosphere();
+      syncTimeOfDayAtmosphere(false);
       if (resetView || planTopologySig(localPlan) !== lastTopologySig) {
         rebuild3DFromPlan();
       } else {
@@ -2680,8 +2689,15 @@
         selectedRoom = null; zoom = 1; focusPoint = null; closeupBulbId = null;
         move({ speed: 11.5 });
       }
-      const curCam = localPlan?.items.find(x => x.id === activeDeviceId && x.type === 'camera' && x.power && x.mode !== '隐私遮蔽');
-      if (curCam) scheduleCamFeedRefresh(curCam);
+      const curCam = expandedDeviceId
+        ? localPlan?.items.find(x => x.id === expandedDeviceId && x.type === 'camera' && x.power && x.mode !== '隐私遮蔽')
+        : null;
+      if (curCam) {
+        const camSig = `${curCam.power}|${curCam.mode}|${curCam.pan ?? 0}`;
+        if (!camLiveFeedMap.has(curCam.id) || camLiveSigMap.get(curCam.id) !== camSig) {
+          scheduleCamFeedRefresh(curCam);
+        }
+      }
     }
 
     async function sendCmd(deviceId, capability, value) {
@@ -2941,7 +2957,6 @@
         zoom = 1;
         yaw3 = YAW;
         tilt3 = ANGLE;
-        syncTimeOfDayAtmosphere();
         syncUI();
         move({ speed: 11 });
         return;
@@ -3133,14 +3148,24 @@
     el('sceneStrip').onclick = async e => {
       const b = e.target.closest('[data-scene]');
       if (!b) return;
+      const sid = b.dataset.scene;
+      const prevMode = snapshot?.mode || 'normal';
+      const strip = el('sceneStrip');
+      strip.querySelectorAll('button[data-scene]').forEach(btn => {
+        btn.setAttribute('aria-pressed', String(btn.dataset.scene === sid));
+      });
+      syncSlidingPills(strip);
       try {
-        const sid = b.dataset.scene;
         const res = await api.scene(currentKey, sid, {
           active_room: selectedRoom || activeResidentRoom() || null,
           actor_id: snapshot?.role !== 'guest' ? (snapshot?.active_member_id || null) : null,
           force_whole_home: ['normal', 'arriving', 'home', 'away', 'sleep'].includes(sid)
         });
         if (res.needs_room && res.options?.length) {
+          strip.querySelectorAll('button[data-scene]').forEach(btn => {
+            btn.setAttribute('aria-pressed', String(btn.dataset.scene === prevMode));
+          });
+          syncSlidingPills(strip);
           renderOsNotif(el('takeoverBar'), {
             tone: 'blue',
             title: `开启「${res.scene_name}」`,
@@ -3151,7 +3176,13 @@
         }
         applySnapshot(res, false);
         if (res.explanation) showToast(res.explanation);
-      } catch (err) { showToast(err.message, true); }
+      } catch (err) {
+        strip.querySelectorAll('button[data-scene]').forEach(btn => {
+          btn.setAttribute('aria-pressed', String(btn.dataset.scene === prevMode));
+        });
+        syncSlidingPills(strip);
+        showToast(err.message, true);
+      }
     };
 
     function memberInitial(mb) {
@@ -3610,6 +3641,7 @@
       const out = { dataUrl, room: rid, label: camItem?.name || `${rLabel}镜头`, deviceId: camItem?.id || null, isUpload: false };
       if (camItem) {
         camLiveFeedMap.set(camItem.id, dataUrl);
+        camLiveSigMap.set(camItem.id, `${camItem.power}|${camItem.mode}|${panOverride ?? camItem.pan ?? 0}`);
         const imgEl = el('camDevFeedImg');
         if (imgEl && activeDeviceId === camItem.id) imgEl.src = dataUrl;
       }

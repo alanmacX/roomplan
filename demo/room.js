@@ -233,29 +233,85 @@
     });
     const sharedBulbMetal = makeBulbMetalMat();
 
-    function makeBadgeTex(symbol, bgHex, ringHex) {
-      const c = document.createElement('canvas');
-      c.width = c.height = 96;
-      const ctx = c.getContext('2d');
-      ctx.beginPath(); ctx.arc(48, 48, 40, 0, Math.PI * 2);
-      ctx.fillStyle = bgHex; ctx.fill();
-      ctx.strokeStyle = '#fff'; ctx.lineWidth = 3; ctx.stroke();
-      ctx.beginPath(); ctx.arc(48, 48, 32, 0, Math.PI * 2);
-      ctx.strokeStyle = ringHex; ctx.lineWidth = 5.5; ctx.stroke();
-      if (symbol) {
-        ctx.fillStyle = ringHex;
-        ctx.font = 'bold 28px -apple-system, sans-serif';
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(symbol, 48, 50);
+    const badgeCache = new Map();
+    function resolveBadgeStyle(it) {
+      const type = it?.type || '';
+      const mode = it?.mode || '';
+      const isCam = type === 'camera' || type === 'cam';
+      const isOn = isCam ? Boolean(it?.power && mode !== '隐私遮蔽') : Boolean(it?.power);
+      let iconKey = 'power';
+      let accent = '#38bdf8';
+      if (type === 'lamp' || type === 'switch') {
+        iconKey = 'bulb'; accent = '#f59e0b';
+      } else if (type === 'ac') {
+        if (mode === '制热') { iconKey = 'flame'; accent = '#f97316'; }
+        else if (mode === '除湿') { iconKey = 'droplet'; accent = '#14b8a6'; }
+        else if (mode === '送风') { iconKey = 'wind'; accent = '#10b981'; }
+        else { iconKey = 'snow'; accent = '#0ea5e9'; }
+      } else if (type === 'curtain') {
+        iconKey = 'curtain'; accent = '#14b8a6';
+      } else if (isCam) {
+        iconKey = 'camera'; accent = '#10b981';
+      } else if (type === 'speaker') {
+        iconKey = 'speaker'; accent = '#8b5cf6';
+      } else if (type === 'purifier') {
+        iconKey = 'wind'; accent = '#3b82f6';
+      } else if (type === 'fan') {
+        iconKey = 'fan'; accent = '#3b82f6';
+      } else if (type === 'humidifier' || type === 'dehumidifier') {
+        iconKey = 'droplet'; accent = '#06b6d4';
+      } else if (type === 'lock') {
+        iconKey = 'lock'; accent = '#6366f1';
+      } else if (type === 'outlet') {
+        iconKey = 'outlet'; accent = '#f59e0b';
       }
+      return { iconKey, isOn, accent };
+    }
+
+    function getBadgeTexture(it) {
+      const { iconKey, isOn, accent } = resolveBadgeStyle(it);
+      const cacheKey = `${iconKey}|${isOn ? accent : 'off'}`;
+      if (badgeCache.has(cacheKey)) return badgeCache.get(cacheKey);
+
+      const c = document.createElement('canvas');
+      c.width = c.height = 192;
+      const ctx = c.getContext('2d');
+
+      ctx.save();
+      ctx.shadowColor = 'rgba(15, 23, 42, 0.34)';
+      ctx.shadowBlur = 14;
+      ctx.shadowOffsetY = 4;
+      ctx.beginPath();
+      ctx.arc(96, 96, 74, 0, Math.PI * 2);
+      ctx.fillStyle = isOn ? accent : 'rgba(44, 54, 68, 0.86)';
+      ctx.fill();
+      ctx.restore();
+
+      ctx.beginPath();
+      ctx.arc(96, 96, 74, 0, Math.PI * 2);
+      ctx.strokeStyle = isOn ? '#ffffff' : 'rgba(255, 255, 255, 0.9)';
+      ctx.lineWidth = 7;
+      ctx.stroke();
+
       const tex = new T.CanvasTexture(c);
       tex.colorSpace = T.SRGBColorSpace;
+      badgeCache.set(cacheKey, tex);
+
+      const rawSvg = ICONS[iconKey] || ICONS.power;
+      const iconColor = isOn ? '#ffffff' : '#e2e8f0';
+      const sizedSvg = rawSvg
+        .replace(/^<svg\s+width="\d+"\s+height="\d+"/, '<svg xmlns="http://www.w3.org/2000/svg" width="84" height="84"')
+        .replace(/currentColor/g, iconColor);
+      const img = new Image();
+      img.onload = () => {
+        ctx.drawImage(img, 54, 54, 84, 84);
+        tex.needsUpdate = true;
+        repaint();
+      };
+      img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(sizedSvg);
       return tex;
     }
-    const badgeLampOff = makeBadgeTex('', '#fffdf4', '#244c43');
-    const badgeLampOn = makeBadgeTex('', '#ffd275', '#8a5514');
-    const badgeAc = makeBadgeTex('AC', '#eaf4fb', '#245f78');
+
     const acLedColorHex = it => {
       if (!it.power) return '#94a3b8';
       if (it.mode === '制热') return '#fb923c';
@@ -263,10 +319,6 @@
       if (it.mode === '送风') return '#34d399';
       return '#38bdf8';
     };
-    const badgeCurtain = makeBadgeTex('▥', '#e6f4f1', '#1f6357');
-    const badgeCam = makeBadgeTex('◎', '#e8f5ee', '#1f6a4a');
-    const badgeCamOff = makeBadgeTex('◎', '#eef2f5', '#64748b');
-    const badgeGeneric = makeBadgeTex('◈', '#f1f5f9', '#365665');
 
     // Apple 11-Room Scan Geometry
     const mat = (color, rough = 0.86, opacity = 1) => new T.MeshStandardMaterial({
@@ -607,12 +659,12 @@
 
     function updateDeviceMarkers(metersPerPixel, polar, detail) {
       const overheadFactor = (1 - T.MathUtils.smoothstep(polar, 0.12, 0.44)) * (1 - T.MathUtils.smoothstep(detail, 0.04, 0.35));
-      const mScale = metersPerPixel * 23;
+      const mScale = metersPerPixel * 34;
       for (const [id, vis] of deviceVisuals) {
         if (!vis.marker) continue;
         vis.marker.visible = overheadFactor > 0.015;
         vis.marker.material.opacity = overheadFactor;
-        vis.marker.scale.setScalar(id === activeDeviceId ? mScale * 1.18 : mScale);
+        vis.marker.scale.setScalar(id === activeDeviceId ? mScale * 1.22 : mScale);
       }
       const ringAdj = T.MathUtils.clamp(metersPerPixel * 70, 0.85, 2.0);
       floorRing.scale.setScalar(ringAdj);
@@ -1131,7 +1183,7 @@
       node.add(hit);
 
       const marker = new T.Sprite(new T.SpriteMaterial({
-        map: on ? badgeLampOn : badgeLampOff,
+        map: getBadgeTexture(item),
         transparent: true, depthTest: false, depthWrite: false, toneMapped: false
       }));
       marker.position.y = 0.02;
@@ -1300,7 +1352,7 @@
           node.add(camHit);
 
           const marker = new T.Sprite(new T.SpriteMaterial({
-            map: masked ? badgeCamOff : badgeCam,
+            map: getBadgeTexture(it),
             transparent: true, depthTest: false, depthWrite: false, toneMapped: false
           }));
           marker.position.y = 0.22;
@@ -1362,7 +1414,7 @@
           node.add(acLed);
 
           const marker = new T.Sprite(new T.SpriteMaterial({
-            map: badgeAc, transparent: true, depthTest: false, depthWrite: false, toneMapped: false
+            map: getBadgeTexture(it), transparent: true, depthTest: false, depthWrite: false, toneMapped: false
           }));
           marker.position.y = h3d / 2 + 0.14;
           marker.renderOrder = 6;
@@ -1401,9 +1453,8 @@
 
           let marker = null;
           if (hasCaps) {
-            const bTex = it.type === 'ac' ? badgeAc : it.type === 'curtain' ? badgeCurtain : badgeGeneric;
             marker = new T.Sprite(new T.SpriteMaterial({
-              map: bTex, transparent: true, depthTest: false, depthWrite: false, toneMapped: false
+              map: getBadgeTexture(it), transparent: true, depthTest: false, depthWrite: false, toneMapped: false
             }));
             marker.position.y = h3d / 2 + 0.15;
             marker.renderOrder = 6;
@@ -1434,6 +1485,7 @@
       for (const it of (localPlan.items || [])) {
         const vis = deviceVisuals.get(it.id);
         if (!vis) continue;
+        if (vis.marker) vis.marker.material.map = getBadgeTexture(it);
         if (it.type === 'lamp' || it.type === 'switch') {
           const on = Boolean(it.power);
           const lvl = on ? (Number(it.level ?? 65) / 100) : 0;
@@ -1442,7 +1494,6 @@
           vis.tgtIntensity = lvl * (vis.maxIntensity || 7.8) * todBoost;
           vis.tgtEmissive = lvl * (todBoost > 1.8 ? 1.85 : 1.35);
           vis.tgtColor.set(hex);
-          if (vis.marker) vis.marker.material.map = on ? badgeLampOn : badgeLampOff;
           if (reduced.matches) {
             vis.light.intensity = vis.tgtIntensity;
             vis.diffuser.emissiveIntensity = vis.tgtEmissive;
@@ -1458,7 +1509,6 @@
             vis.coneMesh.material.opacity = (it.id === activeDeviceId) ? 0.22 : 0.11;
           }
           if (vis.lensLed) vis.lensLed.material.color.set(!it.power ? '#64748b' : masked ? '#f59e0b' : '#22c55e');
-          if (vis.marker) vis.marker.material.map = masked ? badgeCamOff : badgeCam;
         } else if (vis.acLouver) {
           vis.tgtAcLouver = it.power ? 0.82 : 0;
           if (vis.acLed) vis.acLed.material.color.set(acLedColorHex(it));

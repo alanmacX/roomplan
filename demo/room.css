@@ -127,11 +127,11 @@ h2, p { margin: 0; }
 
 .glass {
   background: var(--glass);
+  background-clip: padding-box;
   border: 1px solid var(--glass-edge);
   box-shadow: var(--shadow);
   -webkit-backdrop-filter: var(--glass-blur);
   backdrop-filter: var(--glass-blur);
-  transform: translateZ(0);
 }
 
 /* ==========================================================================
@@ -627,8 +627,6 @@ body { transition: background 0.35s ease; }
   scrollbar-width: none;
   border-radius: 28px;
   padding: 18px;
-  contain: layout style;
-  isolation: isolate;
 }
 .details > * { flex-shrink: 0; }
 .details::-webkit-scrollbar { display: none; }

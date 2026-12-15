@@ -337,26 +337,31 @@
       c.width = 256;
       c.height = 80;
       const ctx = c.getContext('2d');
+      ctx.font = '700 28px -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", sans-serif';
+      const textW = ctx.measureText(text).width;
+      const w = Math.min(232, Math.max(96, textW + 44));
+      const h = 48;
       const r = 24;
-      const x = 14, y = 12, w = 228, h = 56;
+      const x = (256 - w) / 2;
+      const y = (80 - h) / 2;
       ctx.save();
-      ctx.shadowColor = 'rgba(15, 23, 42, 0.16)';
+      ctx.shadowColor = 'rgba(15, 23, 42, 0.22)';
       ctx.shadowBlur = 10;
       ctx.shadowOffsetY = 3;
       ctx.beginPath();
       ctx.roundRect(x, y, w, h, r);
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.72)';
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.90)';
       ctx.fill();
       ctx.restore();
 
       ctx.beginPath();
       ctx.roundRect(x, y, w, h, r);
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.85)';
-      ctx.lineWidth = 2.5;
+      ctx.strokeStyle = 'rgba(15, 23, 42, 0.12)';
+      ctx.lineWidth = 2;
       ctx.stroke();
 
-      ctx.fillStyle = '#1e293b';
-      ctx.font = '650 30px -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", sans-serif';
+      ctx.fillStyle = '#0f172a';
+      ctx.font = '700 28px -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", sans-serif';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillText(text, 128, 41);
@@ -368,6 +373,59 @@
     const roomLabelsGroup = new T.Group();
     scene.add(roomLabelsGroup);
     const roomLabelSprites = [];
+
+    function pointInXZPoly(x, z, poly) {
+      if (!poly || poly.length < 3) return true;
+      let inside = false;
+      for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+        const [xi, zi] = poly[i], [xj, zj] = poly[j];
+        if (((zi > z) !== (zj > z)) && (x < ((xj - xi) * (z - zi)) / (zj - zi) + xi)) {
+          inside = !inside;
+        }
+      }
+      return inside;
+    }
+
+    function layoutRoomLabels() {
+      const markerPts = [];
+      for (const vis of deviceVisuals.values()) {
+        if (!vis.marker) continue;
+        markerPts.push([vis.worldPos.x, vis.worldPos.z]);
+      }
+      const steps = [0.18, 0.34, 0.5, 0.66, 0.82];
+      for (const entry of roomLabelSprites) {
+        const { sprite, floorBounds, outline } = entry;
+        const center = floorBounds.getCenter(new T.Vector3());
+        const minX = floorBounds.min.x, maxX = floorBounds.max.x;
+        const minZ = floorBounds.min.z, maxZ = floorBounds.max.z;
+        const w = maxX - minX, d = maxZ - minZ;
+        let bestX = center.x, bestZ = center.z;
+        if (markerPts.length && w > 0.05 && d > 0.05) {
+          let bestScore = -Infinity;
+          for (const u of steps) {
+            for (const v of steps) {
+              const cx = minX + w * u;
+              const cz = minZ + d * v;
+              if (!pointInXZPoly(cx, cz, outline)) continue;
+              let minDist = Infinity;
+              for (const [mx, mz] of markerPts) {
+                const dist = Math.hypot(cx - mx, cz - mz);
+                if (dist < minDist) minDist = dist;
+              }
+              const clampedDist = Math.min(1.8, minDist);
+              const distToCenter = Math.hypot(cx - center.x, cz - center.z);
+              const score = clampedDist - 0.15 * distToCenter;
+              if (score > bestScore) {
+                bestScore = score;
+                bestX = cx;
+                bestZ = cz;
+              }
+            }
+          }
+        }
+        sprite.position.set(bestX, 0.12, bestZ);
+      }
+    }
 
     const scanRooms = new Map();
     const scanFurnMats = new Map();
@@ -409,10 +467,10 @@
         map: makeRoomLabelTex(labelText),
         transparent: true, depthTest: false, depthWrite: false, toneMapped: false
       }));
-      lblSprite.position.set(lblCenter.x, 0.08, lblCenter.z);
-      lblSprite.renderOrder = 4;
+      lblSprite.position.set(lblCenter.x, 0.12, lblCenter.z);
+      lblSprite.renderOrder = 7;
       roomLabelsGroup.add(lblSprite);
-      roomLabelSprites.push(lblSprite);
+      roomLabelSprites.push({ roomId: entry.id, sprite: lblSprite, floorBounds, outline: entry.outline });
     }
 
     const passage = new T.Mesh(
@@ -706,11 +764,11 @@
 
     function updateDeviceMarkers(metersPerPixel, polar, detail) {
       const overheadFactor = (1 - T.MathUtils.smoothstep(polar, 0.12, 0.44)) * (1 - T.MathUtils.smoothstep(detail, 0.04, 0.35));
-      const lblW = metersPerPixel * 64;
-      for (const lbl of roomLabelSprites) {
-        lbl.visible = overheadFactor > 0.05;
-        lbl.material.opacity = overheadFactor * 0.92;
-        lbl.scale.set(lblW, lblW * (80 / 256), 1);
+      const lblW = metersPerPixel * 58;
+      for (const { sprite } of roomLabelSprites) {
+        sprite.visible = overheadFactor > 0.05;
+        sprite.material.opacity = overheadFactor * 0.96;
+        sprite.scale.set(lblW, lblW * (80 / 256), 1);
       }
       const mScale = metersPerPixel * 34;
       for (const [id, vis] of deviceVisuals) {
@@ -1527,6 +1585,7 @@
       }
 
       rebuildPrivacyVeils();
+      layoutRoomLabels();
       lastTopologySig = planTopologySig(localPlan);
       updateSelectionRing(true);
       markShadowDirty();

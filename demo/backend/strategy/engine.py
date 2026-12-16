@@ -82,6 +82,9 @@ class StrategyEngine:
             }
             if clean_when is not None:
                 item_ga["when"] = clean_when
+                g_else_caps = ga.get("else_caps")
+                if isinstance(g_else_caps, dict) and g_else_caps:
+                    item_ga["else_caps"] = g_else_caps
             group_actions.append(item_ga)
 
         spec = {
@@ -244,11 +247,14 @@ class StrategyEngine:
         """Expand dynamic Matter group_actions across live items while letting per-device explicit actions take precedence."""
         expanded: dict[str, list[dict]] = {}
         for ga in scene_cfg.get("group_actions") or []:
-            if not self._group_when_matches(m, ga.get("when")):
+            if self._group_when_matches(m, ga.get("when")):
+                g_caps = ga.get("caps") or {}
+            elif isinstance(ga.get("else_caps"), dict) and ga["else_caps"]:
+                g_caps = ga["else_caps"]
+            else:
                 continue
             g_scope = str(ga.get("scope", "whole_home"))
             g_role = str(ga.get("role", "all"))
-            g_caps = ga.get("caps") or {}
             g_delay = max(0, int(ga.get("delay_sec", 0) or 0))
             if not g_caps:
                 continue
@@ -890,9 +896,16 @@ class StrategyEngine:
             trig = rule.get("trigger") or {}
             if trig.get("kind") != "member_event" or trig.get("event") != event:
                 continue
-            if not self._conditions_match(m, rule.get("conditions") or [], cur_hour):
-                continue
-            note = self._apply_rule_target(key, m, rule, types, room_filter_id=mb.get("focus_room_id") or mb.get("bedroom_id"))
+            cond_ok = self._conditions_match(m, rule.get("conditions") or [], cur_hour, rule.get("condition_logic", "all"))
+            if cond_ok:
+                note = self._apply_rule_target(key, m, rule, types, room_filter_id=mb.get("focus_room_id") or mb.get("bedroom_id"))
+            elif rule.get("else_actions"):
+                note = self._apply_rule_target(
+                    key, m, {**rule, "actions": rule["else_actions"]}, types,
+                    room_filter_id=mb.get("focus_room_id") or mb.get("bedroom_id"),
+                )
+            else:
+                note = None
             if note:
                 auto_notes.append(note)
         if auto_notes:
@@ -1368,6 +1381,10 @@ class StrategyEngine:
             else:
                 conds.append({"kind": ck, "value": c.get("value")})
 
+        cond_logic = str(body.get("condition_logic", existing.get("condition_logic", "all")))
+        if cond_logic not in ("all", "any"):
+            raise Problem(f"不支持的条件组合逻辑：{cond_logic}")
+
         action_type = str(body.get("action_type", existing.get("action_type", "cluster_role")))
         if action_type not in ("cluster_role", "device", "scene"):
             raise Problem(f"不支持的动作类型：{action_type}")
@@ -1376,6 +1393,11 @@ class StrategyEngine:
         actions = body.get("actions", existing.get("actions", []))
         if not isinstance(actions, list) or len(actions) > 20:
             raise Problem("自动化动作项数量不合法。")
+        else_actions = body.get("else_actions", existing.get("else_actions", []))
+        if else_actions is None:
+            else_actions = []
+        if not isinstance(else_actions, list) or len(else_actions) > 20:
+            raise Problem("自动化 ELSE 动作项数量不合法。")
 
         spec = {
             "id": rid,
@@ -1383,6 +1405,7 @@ class StrategyEngine:
             "builtin": bool(existing.get("builtin", False)),
             "enabled": bool(body.get("enabled", existing.get("enabled", True))),
             "trigger": clean_trig,
+            "condition_logic": cond_logic,
             "conditions": conds,
             "action_type": action_type,
             "target_role": body.get("target_role", existing.get("target_role")),
@@ -1390,6 +1413,7 @@ class StrategyEngine:
             "device_id": body.get("device_id", existing.get("device_id")),
             "scene_id": body.get("scene_id", existing.get("scene_id")),
             "actions": actions,
+            "else_actions": else_actions,
         }
         self.repo.save_automation(key, rid, spec)
         self.repo.record_event(key, None, "ok", f"已保存自动化规则「{spec['name']}」", source="strategy")
@@ -1428,35 +1452,39 @@ class StrategyEngine:
         return False
 
     @staticmethod
-    def _conditions_match(m: dict, conditions: list[dict], cur_hour: float) -> bool:
+    def _conditions_match(m: dict, conditions: list[dict], cur_hour: float,
+                          condition_logic: str = "all") -> bool:
+        if not conditions:
+            return True
         cur_mode = m.get("mode", "normal")
         members = m.get("members") or []
         anyone_home = any(mb.get("presence") == "home" for mb in members) if members else (cur_mode != "away")
         anyone_sleeping = any(mb.get("presence") == "home" and mb.get("sleeping") for mb in members)
-        for cond in conditions or []:
+        results: list[bool] = []
+        for cond in conditions:
             ck = cond.get("kind")
             cv = cond.get("value")
-            if ck == "mode" and cur_mode != cv:
-                return False
-            if ck == "mode_not" and cur_mode == cv:
-                return False
-            if ck == "someone_home" and (cur_mode == "away" or (members and not anyone_home)):
-                return False
-            if ck == "all_away" and (cur_mode != "away" and anyone_home):
-                return False
-            if ck == "anyone_sleeping" and (cur_mode != "sleep" and not anyone_sleeping):
-                return False
-            if ck == "nobody_sleeping" and (cur_mode == "sleep" or anyone_sleeping):
-                return False
-            if ck == "time_window":
-                if cv == "night" and not (cur_hour >= 22.0 or cur_hour < 6.0):
-                    return False
-                if cv == "day" and not (7.0 <= cur_hour < 19.0):
-                    return False
-            if ck == "metric":
-                if not StrategyEngine._matches_trigger(m.get("climate") or {}, cond):
-                    return False
-            if ck == "room_occupancy":
+            ok = True
+            if ck == "mode":
+                ok = cur_mode == cv
+            elif ck == "mode_not":
+                ok = cur_mode != cv
+            elif ck == "someone_home":
+                ok = not (cur_mode == "away" or (members and not anyone_home))
+            elif ck == "all_away":
+                ok = not (cur_mode != "away" and anyone_home)
+            elif ck == "anyone_sleeping":
+                ok = not (cur_mode != "sleep" and not anyone_sleeping)
+            elif ck == "nobody_sleeping":
+                ok = not (cur_mode == "sleep" or anyone_sleeping)
+            elif ck == "time_window":
+                if cv == "night":
+                    ok = cur_hour >= 22.0 or cur_hour < 6.0
+                elif cv == "day":
+                    ok = 7.0 <= cur_hour < 19.0
+            elif ck == "metric":
+                ok = StrategyEngine._matches_trigger(m.get("climate") or {}, cond)
+            elif ck == "room_occupancy":
                 occ_map = m.get("occupancy") or {}
                 r_key = str(cond.get("room", "corridor"))
                 want_occ = cond.get("state", "occupied") == "occupied"
@@ -1466,9 +1494,11 @@ class StrategyEngine:
                     is_occ = any(bool(v.get("occupied")) for v in occ_map.values() if isinstance(v, dict))
                 else:
                     is_occ = bool(occ_map.get(r_key, {}).get("occupied"))
-                if is_occ != want_occ:
-                    return False
-        return True
+                ok = is_occ == want_occ
+            results.append(ok)
+        if condition_logic == "any":
+            return any(results)
+        return all(results)
 
     def _apply_rule_target(self, key: str, m: dict, rule: dict, types: dict,
                            room_filter_id: str | None = None) -> str | None:
@@ -1567,7 +1597,12 @@ class StrategyEngine:
                 if fired_hours.get(rid) or not crossed:
                     continue
                 fired_hours[rid] = True
-                if not self._conditions_match(m, rule.get("conditions") or [], cur_hour):
+                cond_ok = self._conditions_match(m, rule.get("conditions") or [], cur_hour, rule.get("condition_logic", "all"))
+                if not cond_ok:
+                    if rule.get("else_actions"):
+                        msg = self._apply_rule_target(key, m, {**rule, "actions": rule["else_actions"]}, types)
+                        if msg:
+                            notes.append(msg)
                     continue
             else:
                 if is_stale and trig.get("metric") != "weather":
@@ -1579,7 +1614,12 @@ class StrategyEngine:
                     continue
                 if rule.get("action_type") == "scene" and prev_edge:
                     continue
-                if not self._conditions_match(m, rule.get("conditions") or [], cur_hour):
+                cond_ok = self._conditions_match(m, rule.get("conditions") or [], cur_hour, rule.get("condition_logic", "all"))
+                if not cond_ok:
+                    if rule.get("else_actions"):
+                        msg = self._apply_rule_target(key, m, {**rule, "actions": rule["else_actions"]}, types)
+                        if msg:
+                            notes.append(msg)
                     continue
 
             msg = self._apply_rule_target(key, m, rule, types)
@@ -2011,8 +2051,13 @@ class StrategyEngine:
                 matched = room_match and (occ == (trig.get("state") == "occupied"))
                 prev_e = bool(edges.get(ek, False))
                 edges[ek] = matched
-                if matched and not prev_e and self._conditions_match(m, orule.get("conditions") or [], cur_hour):
-                    msg = self._apply_rule_target(key, m, orule, types, room_filter_id=rid)
+                if matched and not prev_e:
+                    if self._conditions_match(m, orule.get("conditions") or [], cur_hour, orule.get("condition_logic", "all")):
+                        msg = self._apply_rule_target(key, m, orule, types, room_filter_id=rid)
+                    elif orule.get("else_actions"):
+                        msg = self._apply_rule_target(key, m, {**orule, "actions": orule["else_actions"]}, types, room_filter_id=rid)
+                    else:
+                        msg = None
                     if msg:
                         note = msg
 

@@ -64,7 +64,7 @@ def needs_agent_harness(text: str) -> bool:
         return False
     if any(cue in t for cue in HARNESS_TRIGGER_CUES):
         return True
-    if re.search(r"(?:创建|新建|做|设计|编排|写).{0,12}(?:场景|自动化|规则)", t):
+    if re.search(r"(?:创建|新建|做|设计|编排|写|修改|改|编辑|删除|删掉|移除|停用|禁用|关闭|启用).{0,14}(?:场景|自动化|规则)", t):
         return True
     if re.search(r"(?:如果|当|只要).*(?:就自动|自动打开|自动开启|自动关闭|自动执行|触发场景)", t):
         return True
@@ -487,15 +487,17 @@ class HomeToolset:
         trigger: dict,
         action_type: str = "cluster_role",
         conditions: list[dict] | None = None,
+        condition_logic: str = "all",
         scope: str = "whole_home",
         target_role: str | None = None,
         device_id: str | None = None,
         scene_id: str | None = None,
         actions: list[dict] | None = None,
+        else_actions: list[dict] | None = None,
         enabled: bool = True,
         rule_id: str | None = None,
     ) -> dict:
-        """Create or update a persisted Automation Rule using trigger, optional conditions, and actions."""
+        """Create or update a persisted Automation Rule using trigger, optional conditions (AND/OR), and IF/ELSE actions."""
         import time as _t
         rid = (rule_id or f"auto_ai_{int(_t.time() * 1000) % 100000}").strip()
         body = {
@@ -503,6 +505,7 @@ class HomeToolset:
             "name": str(name).strip()[:32],
             "enabled": bool(enabled),
             "trigger": dict(trigger or {}),
+            "condition_logic": condition_logic if condition_logic in ("all", "any") else "all",
             "conditions": list(conditions or []),
             "action_type": action_type,
             "scope": scope or "whole_home",
@@ -510,14 +513,57 @@ class HomeToolset:
             "device_id": device_id,
             "scene_id": scene_id,
             "actions": list(actions or []),
+            "else_actions": list(else_actions or []),
         }
         spec = self.strategy.upsert_automation(self.key, body, role=self.role)
         self.add_trace(
             "act",
-            f"创建自动化「{spec['name']}」",
+            f"保存自动化「{spec['name']}」",
             f"触发={spec['trigger'].get('kind')} · 动作={spec['action_type']}",
         )
         return {"ok": True, "rule_id": spec["id"], "name": spec["name"], "spec": spec}
+
+    def toggle_automation(self, rule_id: str, enabled: bool) -> dict:
+        """Enable or disable an existing automation rule without deleting it."""
+        rules = self.strategy.repo.read_automations(self.key)
+        existing = next((r for r in rules if r["id"] == rule_id), None)
+        if not existing:
+            return {"ok": False, "error": f"找不到自动化规则 {rule_id}"}
+        try:
+            spec = self.strategy.upsert_automation(
+                self.key, {**existing, "enabled": bool(enabled)}, role=self.role
+            )
+        except Problem as exc:
+            return {"ok": False, "error": str(exc)}
+        state_lbl = "启用" if spec["enabled"] else "停用"
+        self.add_trace("act", f"{state_lbl}自动化「{spec['name']}」", f"enabled={spec['enabled']}")
+        return {"ok": True, "rule_id": spec["id"], "name": spec["name"], "enabled": spec["enabled"]}
+
+    def delete_automation(self, rule_id: str) -> dict:
+        """Delete a user-created automation rule (builtins are protected)."""
+        rules = self.strategy.repo.read_automations(self.key)
+        existing = next((r for r in rules if r["id"] == rule_id), None)
+        if not existing:
+            return {"ok": False, "error": f"找不到自动化规则 {rule_id}"}
+        try:
+            self.strategy.delete_automation(self.key, rule_id, role=self.role)
+        except Problem as exc:
+            return {"ok": False, "error": str(exc)}
+        self.add_trace("act", f"删除自动化「{existing['name']}」", f"rule_id={rule_id}")
+        return {"ok": True, "rule_id": rule_id, "name": existing["name"]}
+
+    def delete_scene(self, scene_id: str) -> dict:
+        """Delete a user-created scene (builtins are protected)."""
+        scenes = self.strategy.repo.read_scenes(self.key)
+        existing = scenes.get(scene_id)
+        if not existing:
+            return {"ok": False, "error": f"找不到场景 {scene_id}"}
+        try:
+            self.strategy.delete_scene(self.key, scene_id, role=self.role)
+        except Problem as exc:
+            return {"ok": False, "error": str(exc)}
+        self.add_trace("act", f"删除场景「{existing['name']}」", f"scene_id={scene_id}")
+        return {"ok": True, "scene_id": scene_id, "name": existing["name"]}
 
     def add_trace(self, kind: str, title: str, detail: str,
                   room_id: str | None = None, device_id: str | None = None) -> None:
@@ -1190,6 +1236,7 @@ class HomeAgentHarness:
                     "parameters": {
                         "type": "object",
                         "properties": {
+                            "scene_id": {"type": "string", "description": "传入已有场景ID即可直接修改更新"},
                             "name": {"type": "string", "description": "简短场景名称，如 观影模式、周末阅读"},
                             "description": {"type": "string"},
                             "kind": {"type": "string", "enum": ["stage", "activity"]},
@@ -1204,6 +1251,7 @@ class HomeAgentHarness:
                                         "scope": {"type": "string", "description": "whole_home | public | private | room:<room_id>"},
                                         "role": {"type": "string", "description": "all | lighting | hvac | shade | air_purifier | dehumidifier | humidifier | floor_heat"},
                                         "caps": {"type": "object"},
+                                        "else_caps": {"type": "object", "description": "可选 ELSE 分支：当 when 不满足时改用这组动作"},
                                         "delay_sec": {"type": "number"},
                                         "when": {"type": "object"},
                                     },
@@ -1244,8 +1292,10 @@ class HomeAgentHarness:
                     "parameters": {
                         "type": "object",
                         "properties": {
+                            "rule_id": {"type": "string", "description": "传入已有规则ID即可直接修改更新"},
                             "name": {"type": "string"},
                             "trigger": {"type": "object"},
+                            "condition_logic": {"type": "string", "enum": ["all", "any"], "description": "all=所有前提均满足(AND)，any=任一满足(OR)"},
                             "conditions": {"type": "array", "items": {"type": "object"}},
                             "action_type": {"type": "string", "enum": ["cluster_role", "device", "scene"]},
                             "scope": {"type": "string"},
@@ -1263,8 +1313,59 @@ class HomeAgentHarness:
                                     "required": ["capability", "value"],
                                 },
                             },
+                            "else_actions": {
+                                "type": "array",
+                                "description": "可选 ELSE 分支动作：当触发器命中但前提条件不满足时执行",
+                                "items": {
+                                    "type": "object",
+                                    "properties": {
+                                        "capability": {"type": "string"},
+                                        "value": {},
+                                    },
+                                    "required": ["capability", "value"],
+                                },
+                            },
                         },
                         "required": ["name", "trigger", "action_type"],
+                    },
+                },
+            },
+            {
+                "type": "function",
+                "function": {
+                    "name": "toggle_automation",
+                    "description": "启用或停用一条已有自动化规则（含系统默认规则，通过 rule_id 操作）",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "rule_id": {"type": "string"},
+                            "enabled": {"type": "boolean"},
+                        },
+                        "required": ["rule_id", "enabled"],
+                    },
+                },
+            },
+            {
+                "type": "function",
+                "function": {
+                    "name": "delete_automation",
+                    "description": "删除用户创建的自定义自动化规则（内置默认规则受保护，应改用 toggle_automation 停用）",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {"rule_id": {"type": "string"}},
+                        "required": ["rule_id"],
+                    },
+                },
+            },
+            {
+                "type": "function",
+                "function": {
+                    "name": "delete_scene",
+                    "description": "删除用户创建的自定义场景（内置默认场景受保护，如需微调请用 compose_scene 传入 scene_id）",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {"scene_id": {"type": "string"}},
+                        "required": ["scene_id"],
                     },
                 },
             },
@@ -1319,7 +1420,7 @@ class HomeAgentHarness:
                     "2) **正文极度精简**：最终 text 回复限 **1 句、40 字以内**，绝不写流水账；可用 `**加粗**` 突出关键结果。\n"
                     "3) **结构化优先 UI 卡片**：查日志用 `present_ui_card(kind='timeline')`，对比/统计用 `kind='metrics'`，追问建议用 `kind='actions'`。\n"
                     "4) **安全与手动优先**：门锁/摄像头/全屋离家自动进二次确认，非明确要求勿覆盖 `manual_override` 设备；可同轮并行多 tool_calls。\n"
-                    "5) **场景与自动化编排**：当用户要求设计、新建或编排场景/自动化规则时，先必要时查询设备与现有场景，再调用 `compose_scene` 或 `compose_automation` 将积木保存生效，并可用 `present_ui_card(kind='actions')` 给出“立即运行/测试”快捷按钮。"
+                    "5) **场景与自动化编排/修改/删停**：新建场景用 `compose_scene`，新建规则用 `compose_automation`（支持 AND/OR 与 IF/ELSE）；修改已有项目先调 `list_scenes_and_automations` 查 ID 后传 `scene_id`/`rule_id`；启用/停用用 `toggle_automation`；删除自定义项用 `delete_scene`/`delete_automation`。"
                 ),
             },
         ]
@@ -1440,12 +1541,24 @@ class HomeAgentHarness:
                             trigger=args.get("trigger") if isinstance(args.get("trigger"), dict) else {},
                             action_type=str(args.get("action_type", "cluster_role")),
                             conditions=args.get("conditions"),
+                            condition_logic=str(args.get("condition_logic", "all")),
                             scope=str(args.get("scope", "whole_home")),
                             target_role=args.get("target_role"),
                             device_id=args.get("device_id"),
                             scene_id=args.get("scene_id"),
                             actions=args.get("actions"),
+                            else_actions=args.get("else_actions"),
+                            rule_id=args.get("rule_id"),
                         )
+                    elif fn == "toggle_automation":
+                        obs = tools.toggle_automation(
+                            rule_id=str(args.get("rule_id", "")),
+                            enabled=bool(args.get("enabled", True)),
+                        )
+                    elif fn == "delete_automation":
+                        obs = tools.delete_automation(rule_id=str(args.get("rule_id", "")))
+                    elif fn == "delete_scene":
+                        obs = tools.delete_scene(scene_id=str(args.get("scene_id", "")))
                     else:
                         obs = {"error": "unknown_tool"}
                     messages.append({"role": "tool", "tool_call_id": tc["id"], "content": json.dumps(obs, ensure_ascii=False)})

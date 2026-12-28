@@ -1,0 +1,223 @@
+import {
+  type Row,
+  type Home,
+  Problem,
+  room_for_item,
+  isRow,
+  hasValue,
+  contains,
+  take,
+  sequence,
+  entries,
+  numeric,
+  integer,
+  round,
+} from '../domain.ts';
+import { get_types } from '../device/registry.ts';
+const ROLE_POLICIES: Row = {
+  admin: {
+    label: '家庭成员',
+    can_edit_layout: true,
+    can_manage_types: true,
+    can_import_export: true,
+    allowed_zones: new Set<any>(['public', 'rest', 'work', 'guest']),
+    hide_private_occupancy: false,
+  },
+  member: {
+    label: '家庭成员',
+    can_edit_layout: true,
+    can_manage_types: true,
+    can_import_export: true,
+    allowed_zones: new Set<any>(['public', 'rest', 'work', 'guest']),
+    hide_private_occupancy: false,
+  },
+  guest: {
+    label: '访客模式',
+    can_edit_layout: false,
+    can_manage_types: false,
+    can_import_export: false,
+    allowed_zones: new Set<any>(['public', 'guest']),
+    hide_private_occupancy: true,
+  },
+};
+export function check_edit_permission(home: Home, role: string): void {
+  if (!hasValue((ROLE_POLICIES[role] ?? ROLE_POLICIES.guest).can_edit_layout)) {
+    throw new Problem('访客模式无权修改，请先切回家庭成员。', 403);
+  }
+}
+
+export function is_room_private(room: Row | null | undefined): boolean {
+  if (typeof room?.private === 'boolean') return room.private;
+  return ['rest', 'work'].includes(room?.zone ?? 'public');
+}
+
+export function check_room_access(home: Home, role: string, plan: Row, item: Row): Row | null {
+  const room = room_for_item(plan, item);
+  const policy = ROLE_POLICIES[role] ?? ROLE_POLICIES.guest;
+  const zone = (room || {}).zone ?? 'public';
+  if (role === 'guest' && is_room_private(room)) {
+    throw new Problem(`「${room ? room.name : zone}」已开启隐私保护，访客无权操作。`, 403);
+  }
+  if (!contains(policy.allowed_zones, zone) && !(role === 'guest' && room && !is_room_private(room))) {
+    throw new Problem(`访客模式下不能操作「${room ? room.name : zone}」。`, 403);
+  }
+  return room;
+}
+
+export function guest_events(events: any, visible: any): any {
+  return events
+    .filter(
+      (ev) => contains(visible, ev.device) && !contains(ev.message, '主卧') && !contains(ev.message, '长辈'),
+    )
+    .map((ev) => ({
+      ...ev,
+      actor: null,
+      actor_redacted: true,
+      actor_remaining_sec: 0,
+      message: ev.message.replace(`${ev.actor} · `, ''),
+    }));
+}
+
+export function project_snapshot(
+  home: Home,
+  key: string,
+  role: string = 'admin',
+  model_override: Row | null = null,
+): Row {
+  const m = model_override != null ? model_override : home.repo.read_model(key);
+  const policy = ROLE_POLICIES[role] ?? ROLE_POLICIES.guest;
+  const types = get_types(home);
+  const scenes = role === 'guest' ? {} : home.repo.read_scenes(key);
+  const automations = role === 'guest' ? [] : home.repo.read_automations(key);
+  let events: any = home.repo.query_events(key, undefined, 18);
+  let now: any = Date.now() / 1000;
+  const clim = m.climate ?? {};
+  const is_stale =
+    hasValue(clim.stale_sim) || now - numeric(clim.updated_ts ?? now) > numeric(clim.ttl ?? 300);
+  const total_lux = numeric(clim.lux ?? 110);
+  let lamp_gain: any = 0.0;
+
+  for (let it of m.plan.items) {
+    const tspec = types[it.type] ?? {};
+    if (hasValue(it.power) && (tspec.lumens_gain ?? 0) > 0) {
+      const lvl = numeric(it.level ?? 100) / 100.0;
+      lamp_gain += tspec.lumens_gain * lvl;
+    }
+  }
+  const ambient_lux = round(Math.max(0.0, total_lux - lamp_gain * 0.45), 1);
+  const plan_out = JSON.parse(JSON.stringify(m.plan));
+  for (let r of plan_out.rooms ?? []) {
+    r.private = is_room_private(r);
+  }
+  const occupied_out = { ...(m.occupied ?? {}) };
+  now = Date.now() / 1000;
+  let g_pass: any = m.guest_pass;
+  if (isRow(g_pass) && hasValue(g_pass.active) && numeric(g_pass.expires_at ?? 0) <= now) {
+    g_pass = null;
+  }
+  let g_reqs: any = (m.guest_requests || []).filter((r) => now - numeric(r.created_at ?? 0) < 3600 * 6);
+  let hidden_room_ids: any = new Set<any>();
+
+  let rid: any;
+  if (hasValue(policy.hide_private_occupancy)) {
+    const private_rids = plan_out.rooms.filter((r) => is_room_private(r)).map((r) => r.id);
+    if (isRow(g_pass) && hasValue(g_pass.active) && hasValue(g_pass.allowed_rooms)) {
+      const allowed_rids = new Set<any>(g_pass.allowed_rooms);
+      hidden_room_ids = new Set<any>([
+        ...private_rids,
+        ...plan_out.rooms.filter((r) => !contains(allowed_rids, r.id)).map((r) => r.id),
+      ]);
+    } else {
+      hidden_room_ids = new Set<any>(private_rids);
+    }
+    for (let r of plan_out.rooms) {
+      if (contains(hidden_room_ids, r.id)) {
+        r.restricted = true;
+      }
+    }
+    plan_out.items = plan_out.items.filter(
+      (it) => it.type !== 'camera' && !contains(hidden_room_ids, (room_for_item(plan_out, it) || {}).id),
+    );
+    for (let rid of hidden_room_ids) {
+      take(occupied_out, rid);
+    }
+    g_reqs = [];
+    if (hasValue(g_pass)) {
+      g_pass = Object.fromEntries(
+        ['active', 'expires_at', 'wifi_note', 'temp_bounds', 'allow_voice']
+          .filter((k) => contains(g_pass, k))
+          .map((k) => [k, g_pass[k]]),
+      );
+    }
+    const visible = new Set<any>(plan_out.items.map((it) => it.id));
+    events = guest_events(events, visible);
+  }
+  const dev_ovs_raw = m.device_overrides ?? {};
+  const visible_item_ids = new Set<any>(plan_out.items.map((it) => it.id));
+  const device_overrides_out: any = Object.fromEntries(
+    entries(dev_ovs_raw)
+      .filter(([did, info]) => contains(visible_item_ids, did) && isRow(info))
+      .map(([did, info]) => [
+        did,
+        role === 'guest'
+          ? Object.fromEntries(entries(info).filter(([k, v]) => !['actor_id', 'actor_name'].includes(k)))
+          : info,
+      ]),
+  );
+  const PINNED_THRESHOLD = now + 7200;
+  const active_overrides: any = Object.fromEntries(
+    entries(m.overrides ?? {})
+      .filter(([rid, exp]) => exp > now && !contains(hidden_room_ids, rid))
+      .map(([rid, exp]) => [rid, exp >= PINNED_THRESHOLD ? -1 : Math.max(1, integer(round(exp - now)))]),
+  );
+
+  for (let [did, info] of entries(device_overrides_out)) {
+    rid = info.room_id;
+    if (hasValue(rid) && !contains(active_overrides, rid)) {
+      active_overrides[rid] = info.kind === 'pinned' ? -1 : 1;
+    }
+  }
+  const active_due: Row = {};
+  return {
+    plan: plan_out,
+    rev: m.rev,
+    seq: m.seq,
+    mode: m.mode,
+    security: m.security ?? 'disarmed',
+    members: role === 'guest' ? [] : sequence(m.members || []),
+    active_member_id: role === 'guest' ? null : m.active_member_id,
+    conflict_notice: role === 'guest' ? null : m.conflict_notice,
+    active_activities:
+      role === 'guest'
+        ? {}
+        : Object.fromEntries(
+            entries(m.active_activities || {}).map(([sid, info]) => [
+              sid,
+              { id: sid, name: info.name ?? sid, rooms: info.rooms ?? [] },
+            ]),
+          ),
+    guest_pass: isRow(g_pass) && hasValue(g_pass.active) ? g_pass : null,
+    guest_requests: g_reqs,
+    inspection_alert: role === 'guest' ? null : m.inspection_alert,
+    undo_stack: role === 'guest' ? [] : (m.undo_stack || []).slice(0, 6),
+    occupied: occupied_out,
+    overrides: active_overrides,
+    device_overrides: device_overrides_out,
+    due: active_due,
+    climate: { ...clim, is_stale: is_stale, ambient_lux: ambient_lux },
+    delay: m.delay ?? 6,
+    last_explanation: role === 'guest' ? '' : (m.last_explanation ?? ''),
+    scenes: scenes,
+    automations: automations,
+    events: events,
+    mountOrigin: home.mount_origin,
+    role: role,
+    roleLabel: policy.label,
+    permissions: {
+      canEditLayout: policy.can_edit_layout,
+      canManageTypes: policy.can_manage_types,
+      canImportExport: policy.can_import_export,
+      allowedZones: Array.from(policy.allowed_zones).sort(),
+    },
+  };
+}

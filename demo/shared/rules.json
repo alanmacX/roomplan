@@ -1,0 +1,75 @@
+{
+  "triggers": [
+    "metric",
+    "time",
+    "occupancy",
+    "member_event"
+  ],
+  "metrics": [
+    "pm25",
+    "humidity",
+    "indoor",
+    "outdoor",
+    "lux",
+    "weather"
+  ],
+  "presence": [
+    "occupied",
+    "vacant"
+  ],
+  "events": [
+    "arriving",
+    "arrive",
+    "leave",
+    "sleep",
+    "wake"
+  ],
+  "conditions": [
+    "mode",
+    "mode_not",
+    "time_window",
+    "someone_home",
+    "all_away",
+    "anyone_sleeping",
+    "nobody_sleeping",
+    "metric",
+    "room_occupancy"
+  ],
+  "modes": [
+    "normal",
+    "home",
+    "arriving",
+    "sleep",
+    "away"
+  ],
+  "windows": [
+    "night",
+    "day"
+  ],
+  "targets": [
+    "scene",
+    "device",
+    "cluster_role"
+  ],
+  "scopes": [
+    "whole_home",
+    "public",
+    "public_main",
+    "rest",
+    "work",
+    "corridor"
+  ],
+  "logic": [
+    "all",
+    "any"
+  ],
+  "max_conditions": 5,
+  "max_actions": 20,
+  "numeric_ops": [
+    ">=",
+    "<="
+  ],
+  "weather_ops": [
+    "contains"
+  ]
+}

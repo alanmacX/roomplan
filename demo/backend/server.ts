@@ -1,0 +1,256 @@
+import { studio, studioTick, readAlerts } from './studio/service.ts';
+import Fastify from 'fastify';
+import cookie from '@fastify/cookie';
+import assets from '@fastify/static';
+import QRCode from 'qrcode';
+import { mkdirSync, existsSync } from 'node:fs';
+import { resolve, dirname } from 'node:path';
+import { parseArgs } from 'node:util';
+import { Repository } from './data/repository.ts';
+import pairing from './data/pairing.json' with { type: 'json' };
+import schema from '../shared/rules.json' with { type: 'json' };
+import { type Row, type Home, Problem, token, randomInt } from './domain.ts';
+import { get_types, register_type } from './device/registry.ts';
+import { project_snapshot, check_edit_permission } from './control/projection.ts';
+import { export_items_csv } from './control/assets.ts';
+import { tick_plan } from './strategy/scheduler.ts';
+import { fetchWeather } from './strategy/weather.ts';
+import { planAction } from './api/plans.ts';
+import { Inference } from './api/inference.ts';
+import { setTimeout as delay } from 'node:timers/promises';
+
+export async function createApp(path: string, timers = false) {
+  mkdirSync(dirname(path), { recursive: true });
+  const repo = new Repository(path);
+  const home: Home = {
+    repo,
+    _catalog: null,
+    pending_confirms: Object.create(null),
+    mount_origin: repo.mount_origin,
+  };
+  const app = Fastify({ bodyLimit: 16 * 1024 * 1024 });
+  const ai = new Inference();
+  const sessions = new Map<string, Row>();
+  const pairs: Row = structuredClone(pairing);
+  let latest = '';
+  const now = () => Date.now() / 1000;
+  await app.register(cookie);
+  app.setErrorHandler((e: any, req, res) => {
+    if (!e.status && !e.statusCode) console.error(e);
+    res.code(e.status ?? e.statusCode ?? 500).send({ error: e.message });
+  });
+  app.addHook('onRequest', async (req, res) => {
+    res.header('cache-control', 'no-store');
+    const origin = req.headers.origin;
+    if (req.method !== 'GET' && origin && new URL(origin).host !== req.headers.host)
+      throw new Problem('无效的跨站请求来源。', 403);
+  });
+  app.all('/api/*', async (req, res) => {
+    const method = req.method,
+      path = (req.params as any)['*'],
+      post = method === 'POST';
+    const query = req.query as Row,
+      body = (req.body ?? {}) as Row;
+    const id = req.cookies.home_demo ?? '';
+    const session = sessions.get(id);
+    const signed = session && session.exp > now();
+    if (path === 'status') {
+      const status = await ai
+        .run({ status: true })
+        .catch(() => ({ jev_online: false, stage: 'next_stage_reserved' }));
+      return {
+        service: 'smart-home-demo',
+        architecture: '5-layer',
+        signedIn: !!signed,
+        role: signed ? session.role : null,
+        router_status: status,
+      };
+    }
+    if (path === 'pairing/devices' && post) {
+      const name = String(body.name ?? '').trim();
+      if (!name) throw new Problem('请填写设备名称。');
+      latest = String(randomInt(10000000, 100000000));
+      return (pairs[latest] = {
+        setup_code: latest.slice(0, 4) + '-' + latest.slice(4),
+        name,
+        code: body.code || 'dev_' + token(2),
+        category: body.category ?? 'appliance',
+        w: body.w ?? 44,
+        h: body.h ?? 38,
+        capabilities: body.capabilities ?? null,
+        cap: body.cap ?? null,
+        ts: now(),
+      });
+    }
+    if (path === 'pairing/qr')
+      return res.type('image/svg+xml').send(
+        await QRCode.toString('http://' + req.headers.host + '/?pair=' + (query.code || '6219-8340'), {
+          type: 'svg',
+          margin: 2,
+        }),
+      );
+    if (path === 'pairing/lookup') {
+      const hit =
+        pairs[
+          latest && ['true', '1'].includes(query.latest)
+            ? latest
+            : String(query.code ?? '').replace(/\D/g, '')
+        ];
+      if (!hit) throw new Problem('未找到该配对码对应的设备，请先在设备配对页生成配对码。', 404);
+      return hit;
+    }
+    if (['login', 'auth/login'].includes(path) && post) {
+      const pin = String(body.pin ?? body.passcode ?? '').trim();
+      let role =
+        (!pin && ['member', 'admin'].includes(body.role)) || pin === (process.env.HOME_DEMO_PIN || '2468')
+          ? 'admin'
+          : pin === '1357'
+            ? 'member'
+            : pin === '0000'
+              ? 'guest'
+              : '';
+      const grant: Row = {};
+      if (!role)
+        for (const key of repo.list_plan_keys()) {
+          const gp = repo.read_model(key).guest_pass;
+          if (gp?.active && gp.expires_at > now() && pin === gp.pin) {
+            role = 'guest';
+            grant.plan = key;
+            grant.pass = gp.pass_id;
+            break;
+          }
+        }
+      if (!role) throw new Problem('访客口令不正确或已过期（默认演示口令: 0000）。', 401);
+      const sid = token(24);
+      for (const [key, s] of sessions) if (s.exp <= now()) sessions.delete(key);
+      sessions.set(sid, { role, exp: now() + 43200, actors: {}, version: token(6), ...grant });
+      res.setCookie('home_demo', sid, { path: '/', sameSite: 'strict', httpOnly: true, maxAge: 43200 });
+      return { signedIn: true, role };
+    }
+    if (path === 'logout' && post) {
+      sessions.delete(id);
+      res.clearCookie('home_demo', { path: '/' });
+      return { signedIn: false };
+    }
+    if (!signed) throw new Problem('请先输入家庭角色口令登录系统。', 401);
+    const { role } = session;
+    if (path === 'types') {
+      if (!post) return get_types(home);
+      check_edit_permission(home, role);
+      return { created: register_type(home, body), types: get_types(home) };
+    }
+    const [, key, action = ''] = /^plans\/(apartment|house|apple|custom)(?:\/(.*))?$/.exec(path) ?? [];
+    if (!key) throw new Problem('请求的 API 路径不存在。', 404);
+    const guest = role === 'guest';
+    const version = () => [session.version, key, repo.revisions[key], repo.catalog_revision].join(':');
+    const validate = () => {
+      if (!sessions.has(id) || session.exp <= now()) throw new Problem('请先输入家庭角色口令登录系统。', 401);
+      if (!guest) return;
+      const gp = repo.read_model(key).guest_pass;
+      if (
+        session.pass &&
+        (session.plan !== key || session.pass !== gp?.pass_id || !gp?.active || gp.expires_at <= now())
+      )
+        throw new Problem('访客口令不正确或已过期（默认演示口令: 0000）。', 403);
+      if (
+        ['scenes', 'automations', 'export'].includes(action) ||
+        (method !== 'GET' &&
+          !['guest/requests', 'butler/chat', 'butler/confirm'].includes(action) &&
+          !action.endsWith('/command')) ||
+        (action.startsWith('butler/') && gp?.active && gp.expires_at > now() && !gp.allow_voice)
+      )
+        check_edit_permission(home, role);
+    };
+    validate();
+    if (!guest && !action && method === 'GET' && query.since === version()) return { unchanged: true };
+    if (action === 'export' && method === 'GET') {
+      const csv = !query.format || query.format === 'csv';
+      if (csv || ['1', 'true'].includes(query.download))
+        res.header(
+          'content-disposition',
+          'attachment; filename="' + key + '-assets.' + (csv ? 'csv' : 'json') + '"',
+        );
+      if (csv) return res.type('text/csv;charset=utf-8').send('\uFEFF' + export_items_csv(home, key, role));
+      const plan = repo.read_model(key).plan;
+      return ['1', 'true'].includes(query.download) ? { items: plan.items } : plan;
+    }
+    if (action === 'weather/sync' && post) body.reading = await fetchWeather(body.city);
+    if (action.endsWith('/command') && post) await delay(body.outcome === 'timeout' ? 650 : 60);
+    validate();
+    const model = repo.read_model(key);
+    let actor = guest ? null : (session.actors[key] ?? model.active_member_id);
+    if (!guest && !model.members.some((m) => m.id === actor)) actor = model.active_member_id;
+    body.actor_id = actor;
+    body.active_member_id = actor;
+    if (action === 'studio') {
+      check_edit_permission(home, role);
+      const data = repo.transaction(() => studio(home, key, model, post ? body : {}));
+      if (post && body.op === 'advice')
+        return ai.run({ energy: { devices: Object.values(data.devices), history: data.history } });
+      return data;
+    }
+    const args = Object.fromEntries(Object.entries(query).map(([k, v]) => [k, [v]]));
+    const run = () => planAction(home, key, model, action, method, body, args, role);
+    const result =
+      action === 'butler/chat' && post
+        ? {
+            ...(await ai.chat(home, key, role, body, id, validate)),
+            snapshot: project_snapshot(home, key, role),
+          }
+        : method === 'GET'
+          ? run()
+          : repo.transaction(run);
+    if (action === 'members/active' && post) {
+      actor = session.actors[key] = result.active_member_id;
+      session.version = token(6);
+    }
+    const snap = result.snapshot ?? result;
+    if (snap.plan && snap.seq != null) {
+      if (!guest) {
+        if (snap.members.some((m) => m.id === actor)) snap.active_member_id = actor;
+        snap.rule_schema = schema;
+        snap.energy_alerts = readAlerts(home, key);
+        snap.automationNotices=repo.read_model(key).automationNotices??[];
+      }
+      snap.version = version();
+      snap.catalog_revision = repo.catalog_revision;
+    }
+    return result;
+  });
+  for (const root of ['assets', 'vendor', 'dist'])
+    if (existsSync(root))
+      await app.register(assets, {
+        root: resolve(root),
+        prefix: root === 'dist' ? '/' : '/' + root + '/',
+        decorateReply: false,
+      });
+  const timer = timers
+    ? setInterval(() => {
+        for (const key of repo.list_plan_keys())
+          try {
+            repo.transaction(() => tick_plan(home, key, now()));
+            repo.transaction(() => studioTick(home, key, Date.now()));
+          } catch (e) {
+            console.error(key, e);
+          }
+      }, 300)
+    : null;
+  app.addHook('onClose', async () => {
+    if (timer) clearInterval(timer);
+    ai.close();
+    repo.db.close();
+  });
+  return app;
+}
+if (import.meta.main) {
+  const { values } = parseArgs({
+    options: {
+      port: { type: 'string', default: '8768' },
+      db: { type: 'string', default: '.local/demo.sqlite3' },
+      verbose: { type: 'boolean' },
+    },
+  });
+  const app = await createApp(values.db!, true);
+  for (const sig of ['SIGINT', 'SIGTERM'] as const) process.once(sig, () => app.close());
+  console.log(await app.listen({ host: '127.0.0.1', port: Number(values.port) }));
+}

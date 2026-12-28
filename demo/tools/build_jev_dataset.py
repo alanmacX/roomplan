@@ -26,6 +26,9 @@ DEMO_ROOT = Path(__file__).resolve().parents[1]
 if str(DEMO_ROOT) not in sys.path:
     sys.path.insert(0, str(DEMO_ROOT))
 
+import sys as _sys
+from pathlib import Path as _Path
+_sys.path.insert(0, str(_Path(__file__).resolve().parents[1] / "tests/reference"))
 from backend.api.http_server import SmartHomeApp
 from backend.strategy.harness import needs_agent_harness
 
@@ -317,7 +320,7 @@ def main() -> None:
     assert tr_keys.isdisjoint(held_keys), "Train/Adversarial leakage detected!"
     assert va_keys.isdisjoint(held_keys), "Val/Adversarial leakage detected!"
 
-    out_path = DEMO_ROOT / "backend" / "strategy" / "jev_weights" / "jev_dataset.json"
+    out_path = DEMO_ROOT / "ai_service" / "jev_weights" / "jev_dataset.json"
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text(
         json.dumps(

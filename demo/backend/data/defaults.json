@@ -1,0 +1,470 @@
+{
+  "DEFAULT_SCENES": {
+    "arriving": {
+      "id": "arriving",
+      "name": "快到家",
+      "builtin": true,
+      "kind": "stage",
+      "scope": "public",
+      "pinned": true,
+      "global_actions": [
+        {
+          "security": "disarmed"
+        }
+      ],
+      "description": "撤防，亮玄关灯，拉开公共区窗帘并提前调温。",
+      "curtain_position": 75
+    },
+    "home": {
+      "id": "home",
+      "name": "回家",
+      "builtin": true,
+      "kind": "stage",
+      "scope": "public",
+      "pinned": false,
+      "global_actions": [
+        {
+          "security": "disarmed"
+        }
+      ],
+      "description": "亮起玄关和客厅灯、拉开公共区窗帘并调温。",
+      "entry_light_level": 80,
+      "curtain_position": 85
+    },
+    "away": {
+      "id": "away",
+      "name": "离家",
+      "builtin": true,
+      "kind": "stage",
+      "scope": "whole_home",
+      "pinned": true,
+      "global_actions": [
+        {
+          "security": "armed"
+        }
+      ],
+      "description": "关全屋电源设备、合拢窗帘并开启离家警戒。",
+      "curtain_position": 0
+    },
+    "sleep": {
+      "id": "sleep",
+      "name": "睡眠",
+      "builtin": true,
+      "kind": "stage",
+      "scope": "rooms",
+      "pinned": true,
+      "global_actions": [
+        {
+          "security": "night"
+        }
+      ],
+      "description": "关卧室和客厅灯，合卧室窗帘，开夜间警戒并调柔空调。",
+      "corridor_light_level": 15
+    }
+  },
+  "DEFAULT_AUTOMATIONS": [
+    {
+      "id": "auto_corridor_dark_light",
+      "name": "走廊有人暗光亮灯",
+      "builtin": true,
+      "enabled": true,
+      "trigger": {
+        "kind": "occupancy",
+        "room": "corridor",
+        "state": "occupied"
+      },
+      "conditions": [
+        {
+          "kind": "nobody_sleeping",
+          "value": true
+        },
+        {
+          "kind": "metric",
+          "metric": "lux",
+          "op": "<=",
+          "value": 120
+        }
+      ],
+      "action_type": "cluster_role",
+      "target_role": "lighting",
+      "scope": "corridor",
+      "device_id": null,
+      "scene_id": null,
+      "actions": [
+        {
+          "capability": "power",
+          "value": true
+        },
+        {
+          "capability": "level",
+          "value": 75
+        }
+      ]
+    },
+    {
+      "id": "auto_corridor_vacant_off",
+      "name": "走廊无人自动关灯",
+      "builtin": true,
+      "enabled": true,
+      "trigger": {
+        "kind": "occupancy",
+        "room": "corridor",
+        "state": "vacant"
+      },
+      "conditions": [],
+      "action_type": "cluster_role",
+      "target_role": "lighting",
+      "scope": "corridor",
+      "device_id": null,
+      "scene_id": null,
+      "actions": [
+        {
+          "capability": "power",
+          "value": false
+        }
+      ]
+    },
+    {
+      "id": "auto_sleep_corridor",
+      "name": "睡眠起夜走廊夜灯",
+      "builtin": true,
+      "enabled": true,
+      "trigger": {
+        "kind": "occupancy",
+        "room": "corridor",
+        "state": "occupied"
+      },
+      "conditions": [
+        {
+          "kind": "anyone_sleeping",
+          "value": true
+        }
+      ],
+      "action_type": "cluster_role",
+      "target_role": "lighting",
+      "scope": "corridor",
+      "device_id": null,
+      "scene_id": null,
+      "actions": [
+        {
+          "capability": "power",
+          "value": true
+        },
+        {
+          "capability": "level",
+          "value": 15
+        },
+        {
+          "capability": "color_temp",
+          "value": "暖白"
+        }
+      ]
+    },
+    {
+      "id": "auto_hot_cool",
+      "name": "室内偏热自动制冷",
+      "builtin": true,
+      "enabled": true,
+      "trigger": {
+        "kind": "metric",
+        "metric": "indoor",
+        "op": ">=",
+        "value": 28
+      },
+      "conditions": [
+        {
+          "kind": "someone_home",
+          "value": true
+        }
+      ],
+      "action_type": "cluster_role",
+      "target_role": "hvac",
+      "scope": "public",
+      "device_id": null,
+      "scene_id": null,
+      "actions": [
+        {
+          "capability": "power",
+          "value": true
+        },
+        {
+          "capability": "mode",
+          "value": "制冷"
+        },
+        {
+          "capability": "target",
+          "value": 25
+        }
+      ]
+    },
+    {
+      "id": "auto_cold_heat",
+      "name": "室内偏冷自动制热",
+      "builtin": true,
+      "enabled": true,
+      "trigger": {
+        "kind": "metric",
+        "metric": "indoor",
+        "op": "<=",
+        "value": 16
+      },
+      "conditions": [
+        {
+          "kind": "someone_home",
+          "value": true
+        }
+      ],
+      "action_type": "cluster_role",
+      "target_role": "hvac",
+      "scope": "public",
+      "device_id": null,
+      "scene_id": null,
+      "actions": [
+        {
+          "capability": "power",
+          "value": true
+        },
+        {
+          "capability": "mode",
+          "value": "制热"
+        },
+        {
+          "capability": "target",
+          "value": 22
+        }
+      ]
+    },
+    {
+      "id": "auto_cold_floor_heat",
+      "name": "低温自动开地暖",
+      "builtin": true,
+      "enabled": true,
+      "trigger": {
+        "kind": "metric",
+        "metric": "indoor",
+        "op": "<=",
+        "value": 18
+      },
+      "conditions": [
+        {
+          "kind": "someone_home",
+          "value": true
+        }
+      ],
+      "action_type": "cluster_role",
+      "target_role": "floor_heat",
+      "scope": "whole_home",
+      "device_id": null,
+      "scene_id": null,
+      "actions": [
+        {
+          "capability": "power",
+          "value": true
+        }
+      ]
+    },
+    {
+      "id": "auto_pm25_purify",
+      "name": "空气偏重自动净化",
+      "builtin": true,
+      "enabled": true,
+      "trigger": {
+        "kind": "metric",
+        "metric": "pm25",
+        "op": ">=",
+        "value": 75
+      },
+      "conditions": [],
+      "action_type": "cluster_role",
+      "target_role": "air_purifier",
+      "scope": "whole_home",
+      "device_id": null,
+      "scene_id": null,
+      "actions": [
+        {
+          "capability": "power",
+          "value": true
+        },
+        {
+          "capability": "mode",
+          "value": "强力"
+        }
+      ]
+    },
+    {
+      "id": "auto_pm25_calm",
+      "name": "空气转优切回自动",
+      "builtin": true,
+      "enabled": true,
+      "trigger": {
+        "kind": "metric",
+        "metric": "pm25",
+        "op": "<=",
+        "value": 35
+      },
+      "conditions": [],
+      "action_type": "cluster_role",
+      "target_role": "air_purifier",
+      "scope": "whole_home",
+      "device_id": null,
+      "scene_id": null,
+      "actions": [
+        {
+          "capability": "mode",
+          "value": "自动"
+        }
+      ]
+    },
+    {
+      "id": "auto_humid_dehumidify",
+      "name": "高湿自动除湿",
+      "builtin": true,
+      "enabled": true,
+      "trigger": {
+        "kind": "metric",
+        "metric": "humidity",
+        "op": ">=",
+        "value": 75
+      },
+      "conditions": [],
+      "action_type": "cluster_role",
+      "target_role": "dehumidifier",
+      "scope": "whole_home",
+      "device_id": null,
+      "scene_id": null,
+      "actions": [
+        {
+          "capability": "power",
+          "value": true
+        },
+        {
+          "capability": "mode",
+          "value": "除湿"
+        }
+      ]
+    },
+    {
+      "id": "auto_humid_stop",
+      "name": "湿度干爽停止除湿",
+      "builtin": true,
+      "enabled": true,
+      "trigger": {
+        "kind": "metric",
+        "metric": "humidity",
+        "op": "<=",
+        "value": 50
+      },
+      "conditions": [],
+      "action_type": "cluster_role",
+      "target_role": "dehumidifier",
+      "scope": "whole_home",
+      "device_id": null,
+      "scene_id": null,
+      "actions": [
+        {
+          "capability": "power",
+          "value": false
+        }
+      ]
+    },
+    {
+      "id": "auto_dry_humidify",
+      "name": "干燥自动加湿",
+      "builtin": true,
+      "enabled": true,
+      "trigger": {
+        "kind": "metric",
+        "metric": "humidity",
+        "op": "<=",
+        "value": 38
+      },
+      "conditions": [],
+      "action_type": "cluster_role",
+      "target_role": "humidifier",
+      "scope": "whole_home",
+      "device_id": null,
+      "scene_id": null,
+      "actions": [
+        {
+          "capability": "power",
+          "value": true
+        }
+      ]
+    },
+    {
+      "id": "auto_dry_stop",
+      "name": "湿度达标停止加湿",
+      "builtin": true,
+      "enabled": true,
+      "trigger": {
+        "kind": "metric",
+        "metric": "humidity",
+        "op": ">=",
+        "value": 58
+      },
+      "conditions": [],
+      "action_type": "cluster_role",
+      "target_role": "humidifier",
+      "scope": "whole_home",
+      "device_id": null,
+      "scene_id": null,
+      "actions": [
+        {
+          "capability": "power",
+          "value": false
+        }
+      ]
+    },
+    {
+      "id": "auto_rain_shade",
+      "name": "下雨自动收拢窗帘",
+      "builtin": true,
+      "enabled": true,
+      "trigger": {
+        "kind": "metric",
+        "metric": "weather",
+        "op": "contains",
+        "value": "雨"
+      },
+      "conditions": [],
+      "action_type": "cluster_role",
+      "target_role": "shade",
+      "scope": "whole_home",
+      "device_id": null,
+      "scene_id": null,
+      "actions": [
+        {
+          "capability": "position",
+          "value": 20
+        }
+      ]
+    },
+    {
+      "id": "auto_sunset_shade",
+      "name": "日落自动合拢窗帘",
+      "builtin": true,
+      "enabled": true,
+      "trigger": {
+        "kind": "time",
+        "hour": 18.5
+      },
+      "conditions": [
+        {
+          "kind": "mode_not",
+          "value": "away"
+        }
+      ],
+      "action_type": "cluster_role",
+      "target_role": "shade",
+      "scope": "whole_home",
+      "device_id": null,
+      "scene_id": null,
+      "actions": [
+        {
+          "capability": "position",
+          "value": 20
+        }
+      ]
+    }
+  ]
+}

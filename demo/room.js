@@ -1,44 +1,19 @@
+import { glassHint } from './frontend/core/glassHint.ts';
+import { createAssistantCards } from './frontend/assistant/cards.js';
+import { createDevicePanel } from './frontend/spatial/devices.js';
+import { createNotifications } from './frontend/spatial/notifications.js';
+import { observeHome } from './frontend/core/sync.ts';
+import { api } from './frontend/core/api.ts';
+import { createHomeManageStudio } from './manage.js';
+import { SHORT_ROOM, categories, ICONS } from './frontend/spatial/icons.js';
 'use strict';
 (() => {
   const el = id => document.getElementById(id);
   const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
   const clone = v => JSON.parse(JSON.stringify(v));
   const viewport = el('viewport');
-  const api = window.homeAPI;
 
-  const SHORT_ROOM = {
-    living: '客厅', dining: '餐厅', kitchen: '厨房', hall: '走廊', entry: '玄关',
-    bed: '主卧', bed2: '次卧', bed3: '书房', bed4: '客房', bath: '主卫', bath2: '次卫',
-    master: '主卧', elder: '次卧', study: '书房'
-  };
-  const categories = {
-    sofa: '#5a8096', table: '#c88e58', storage: '#788f73', television: '#4e596a',
-    oven: '#675a86', fireplace: '#a85d51', bed: '#8b789d', chair: '#a37958',
-    sink: '#69958e', bathtub: '#719d9b', toilet: '#8da5ae', dishwasher: '#676d76'
-  };
 
-  const ICONS = {
-    floor_heat: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M2 17h20v4H2zM6 13V4m-3 3 3-3 3 3m3 6V3m6 10V4m-3 3 3-3 3 3"/></svg>`,
-    purifier: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="2" width="14" height="20" rx="3"/><circle cx="12" cy="8" r="2"/><path d="M8.5 14h7m-7 3h7"/></svg>`,
-    dehumidifier: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="2" width="16" height="20" rx="3"/><path d="M7 6h10M7 9h10M12 12q-5 6 0 6.5 5-.5 0-6.5Z"/></svg>`,
-    humidifier: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14l2 6a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3zM8 9c-3-3 2-3 0-6m4 6c-3-3 2-3 0-7m4 7c-3-3 2-3 0-6M10 17h4"/></svg>`,
-    ac: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="11" rx="3"/><path d="M5 15v-4h14v4M16 7h2M7 18l-1 2m6-2v3m5-3 1 2"/></svg>`,
-    bulb: `<svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2a6.5 6.5 0 0 0-4.2 11.45c.75.64 1.2 1.54 1.2 2.55h6c0-1.01.45-1.91 1.2-2.55A6.5 6.5 0 0 0 12 2zm-2.5 16h5v1.3a2.5 2.5 0 0 1-5 0V18z"/></svg>`,
-    snow: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v20M4.93 7l14.14 10M4.93 17L19.07 7M9.5 4.2L12 6.6l2.5-2.4M9.5 19.8L12 17.4l2.5 2.4M3.8 10.2l3.1-.5-1.1-2.9M18.2 17.2l-1.1-2.9 3.1-.5M3.8 13.8l3.1.5-1.1 2.9M18.2 6.8l-1.1 2.9 3.1.5"/></svg>`,
-    flame: `<svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor"><path d="M12.4 2.3c.5 3.2-1.8 4.9-2.8 7.1-.7 1.5-.2 3.2 1.2 3.9-.3-1.4.5-2.6 1.7-3.4 2.1 2.1 3.5 4.6 3.5 7.1a5 5 0 0 1-10 0c0-3.3 2-6.1 4.1-8.4.9-1 1.8-3.2 2.3-6.3z"/></svg>`,
-    droplet: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2.7l5.66 5.66a8 8 0 1 1-11.32 0z"/></svg>`,
-    wind: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9.6 4.6A2 2 0 1 1 11 8H2m10.6 11.4A2 2 0 1 0 14 16H2m15.7-8.3A2.5 2.5 0 1 1 19.5 12H2"/></svg>`,
-    curtain: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M2 3h20M4 4v17h6L7 14c3-3 3-7 3-10m10 0v17h-6l3-7c-3-3-3-7-3-10M4 14h3m10 0h3"/></svg>`,
-    camera: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="2" width="16" height="15" rx="6"/><circle cx="12" cy="9.5" r="3.6"/><path d="M12 17v4m-5 0h10"/></svg>`,
-    vacuum: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="9" r="2"/><path d="M6 16h12"/></svg>`,
-    power: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 2v10M18.4 6.6a9 9 0 1 1-12.8 0"/></svg>`,
-    sun: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></svg>`,
-    lock: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>`,
-    fan: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="2"/><path fill="currentColor" stroke="none" d="M11 10C5 3 14-1 17 4q2 4-4 6Zm3 1c9-3 9 7 4 8q-4 1-5-5Zm-4 2c1 10-9 6-8 1q1-4 8-3Z"/></svg>`,
-    outlet: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="4" y="4" width="16" height="16" rx="4"/><path d="M9 9v4M15 9v4M12 15.5v1.5"/></svg>`,
-    speaker: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="6" y="3" width="12" height="18" rx="3"/><circle cx="12" cy="14" r="3"/><circle cx="12" cy="7.5" r="1"/></svg>`,
-    check: `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg>`
-  };
 
   // Custom Floating Glass Popover Menu
   let activePopover = null;
@@ -113,10 +88,13 @@
   });
   window.addEventListener('resize', closeMenu);
 
+  const toastHome = el('stageToast')?.parentNode;
   let toastTimer = 0;
   function showToast(msg, bad = false) {
     const node = el('stageToast');
     if (!node || !msg) return;
+    const host = document.querySelector('dialog[open]') || toastHome;
+    if (host && host !== node.parentNode) host.append(node);
     node.textContent = msg;
     node.classList.toggle('is-bad', Boolean(bad));
     if (!node.hidden) {
@@ -177,7 +155,6 @@
       powerPreference: 'high-performance'
     });
     const baseDPR = Math.min(window.devicePixelRatio || 1, 1.5);
-    let currentDPR = baseDPR;
     renderer.setPixelRatio(baseDPR);
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = T.PCFSoftShadowMap;
@@ -593,7 +570,6 @@
     let selectedRoom = null;
     let yaw3 = YAW, tilt3 = ANGLE, zoom = 1;
     let focusPoint = null, closeupBulbId = null;
-    let installingBulb = false;
     let walker = null;
     const residentActors = new Map();
     const keysDown = new Set();
@@ -605,9 +581,7 @@
     let types = {};
     let snapshot = null;
     let localPlan = null;
-    let activeDeviceId = null;
-    let expandedDeviceId = null;
-    let expandedCategoryKey = null;
+    const selection = { active: null, device: null, category: null };
     let hoverDevice = null, hoverCategory = null;
     const changedDevices = new Set();
     let feedbackTimer;
@@ -691,18 +665,8 @@
     const dampKeys = Object.keys(state);
     const velocity = Object.fromEntries(dampKeys.map(k => [k, 0]));
     let goal = { ...state }, motion = null, lastTime = null, stiffness = 11.5, drawFrame = 0;
-    let slowFrames = 0;
     const camTarget = new T.Vector3();
     let canvasRect = { left: 0, top: 0, width: 1, height: 1 };
-
-    function setAdaptiveDPR(nextDpr) {
-      if (Math.abs(nextDpr - currentDPR) < 0.04) return;
-      currentDPR = nextDpr;
-      renderer.setPixelRatio(currentDPR);
-      if (viewport.clientWidth && viewport.clientHeight) {
-        renderer.setSize(viewport.clientWidth, viewport.clientHeight, false);
-      }
-    }
 
     // Smooth 3D State & Selection Halo Tween Engine (0% CPU when idle!)
     const ringAnim = { x: 0, z: 0, tx: 0, tz: 0, pulse: 0, initialized: false };
@@ -838,7 +802,7 @@
     }
 
     function layoutBubbles(width, height, reserve, metersPerPixel, portraitBoxes) {
-      const visible = plan2D && state.polar < 0.22 && !focusPoint && !installingBulb && !placingDevice;
+      const visible = plan2D && state.polar < 0.22 && !focusPoint && !placingDevice;
       if (bubbleLayer.hidden === visible) {
         previewDevice();
         bubbleLayer.hidden = !visible;
@@ -913,7 +877,7 @@
     function syncBubbleHighlights() {
       for (const [id, button] of bubbleDevices) {
         button.classList.toggle('linked', hoverDevice === id || !!hoverCategory && deviceVisuals.get(id)?.category === hoverCategory);
-        button.classList.toggle('selected', expandedDeviceId === id);
+        button.classList.toggle('selected', selection.device === id);
         button.classList.toggle('updated', changedDevices.has(id));
       }
     }
@@ -939,8 +903,8 @@
       if (selectedRoom && !(selectedRoom === 'living' && item.mount === 'ceiling')) {
         selectedRoom = room?.id || null;
       }
-      expandedCategoryKey = selectedRoom ? null : deviceCategory(item).key;
-      activeDeviceId = expandedDeviceId = did;
+      selection.category = selectedRoom ? null : deviceCategory(item).key;
+      selection.active = selection.device = did;
       updateSelectionRing();
       syncUI();
       updateURL();
@@ -966,7 +930,7 @@
         vis.marker.visible = (bubbleLayer.hidden || !bubbleDevices.has(id)) && (emphasis || overheadFactor > 0.015);
         vis.marker.material.opacity = emphasis ? 1 : overheadFactor;
         vis.marker.renderOrder = emphasis ? 8 : 6;
-        vis.marker.scale.setScalar(emphasis ? metersPerPixel * 42 : id === activeDeviceId ? mScale * 1.22 : mScale);
+        vis.marker.scale.setScalar(emphasis ? metersPerPixel * 42 : id === selection.active ? mScale * 1.22 : mScale);
       }
       const ringAdj = T.MathUtils.clamp(metersPerPixel * 70, 0.85, 2.0);
       floorRing.scale.setScalar(ringAdj);
@@ -1030,7 +994,6 @@
     function stopSpring(keepVelocity = false) {
       if (motion) { cancelAnimationFrame(motion); motion = null; }
       lastTime = null;
-      slowFrames = 0;
       if (!keepVelocity) for (const k of dampKeys) velocity[k] = 0;
     }
 
@@ -1112,7 +1075,6 @@
     }
 
     function startDevicePlacement(spec) {
-      cancelInstall();
       unfocusBulb();
       placingDevice = spec;
       canvas.classList.add('is-installing');
@@ -1630,7 +1592,7 @@
           coneGeo.translate(0, 0, 0.725);
           const coneMat = new T.MeshBasicMaterial({
             color: '#10b981', transparent: true,
-            opacity: it.id === activeDeviceId ? 0.22 : 0.11,
+            opacity: it.id === selection.active ? 0.22 : 0.11,
             depthWrite: false, side: T.DoubleSide
           });
           const coneMesh = new T.Mesh(coneGeo, coneMat);
@@ -1811,7 +1773,7 @@
           vis.headGroup.rotation.x = masked ? -0.78 : 0.24;
           if (vis.coneMesh) {
             vis.coneMesh.visible = !masked;
-            vis.coneMesh.material.opacity = (it.id === activeDeviceId) ? 0.22 : 0.11;
+            vis.coneMesh.material.opacity = (it.id === selection.active) ? 0.22 : 0.11;
           }
           if (vis.lensLed) vis.lensLed.material.color.set(!it.power ? '#64748b' : masked ? '#f59e0b' : '#22c55e');
         } else if (vis.acLouver) {
@@ -1838,27 +1800,9 @@
       else startFxLoop();
     }
 
-    function updateSelectionRing(instant = false) {
-      const vis = activeDeviceId && deviceVisuals.get(activeDeviceId);
-      if (vis && !closeupBulbId) {
-        const wasHidden = !selRing.visible;
-        selRing.visible = true;
-        ringAnim.tx = vis.worldPos.x;
-        ringAnim.tz = vis.worldPos.z;
-        if (instant || wasHidden || !ringAnim.initialized || reduced.matches) {
-          ringAnim.x = ringAnim.tx;
-          ringAnim.z = ringAnim.tz;
-          ringAnim.initialized = true;
-          ringAnim.pulse = (instant || reduced.matches) ? 0 : 0.75;
-          selRing.position.set(ringAnim.x, 0.018, ringAnim.z);
-          if (!instant && !reduced.matches) startFxLoop();
-        } else if (Math.hypot(ringAnim.tx - ringAnim.x, ringAnim.tz - ringAnim.z) > 0.01) {
-          ringAnim.pulse = 1;
-          startFxLoop();
-        }
-      } else {
-        selRing.visible = false;
-      }
+    function updateSelectionRing() {
+      // Keep selection ring hidden so clicking rooms/devices never leaves a dark circle+dot behind bubbles.
+      selRing.visible = false;
     }
 
     function preview3DDeviceValue(item, capKey, numVal) {
@@ -1895,27 +1839,6 @@
       repaint();
     }
 
-    function bulbPlacementError(worldPt) {
-      if (!worldPt || !livingScan) return '请点选客厅内部地面';
-      const poly = livingScan.outline;
-      let inside = false, clearance = Infinity;
-      for (let i = 0; i < poly.length; i++) {
-        const [x, y] = poly[i], [a, b] = poly[(i + 1) % poly.length];
-        if ((y > worldPt.z) !== (b > worldPt.z) && worldPt.x < ((a - x) * (worldPt.z - y)) / (b - y) + x) inside = !inside;
-        const d = (a - x) ** 2 + (b - y) ** 2;
-        const t = d ? Math.max(0, Math.min(1, ((worldPt.x - x) * (a - x) + (worldPt.z - y) * (b - y)) / d)) : 0;
-        clearance = Math.min(clearance, Math.hypot(worldPt.x - x - t * (a - x), worldPt.z - y - t * (b - y)));
-      }
-      if (!inside || clearance < 0.16) return '请离墙面至少 16 厘米';
-      const mounted = (localPlan?.items || []).filter(o => o.mount === 'ceiling');
-      if (mounted.length >= 4) return '客厅最多安装 4 盏吸顶灯';
-      for (const m of mounted) {
-        const [mx, mz] = planToWorld(m.x, m.y);
-        if (Math.hypot(mx - worldPt.x, mz - worldPt.z) < 0.28) return `离「${m.name}」过近`;
-      }
-      return '';
-    }
-
     // ==========================================================================
     // Avatar Walking (`walk.js`)
     // ==========================================================================
@@ -1929,23 +1852,50 @@
     function positionPortraits(width, height) {
       const occupied = [];
       const point = new T.Vector3();
-      portraits.hidden = !!focusPoint || installingBulb || !!placingDevice;
+      portraits.hidden = !!focusPoint || !!placingDevice;
       if (portraits.hidden) return occupied;
       const small = width < 680;
-      const w = small ? 42 : 54, h = small ? 54 : 66;
+      const w = small ? 40 : 52, h = small ? 52 : 64;
+      const minDist = small ? 36 : 46;
+      const placed = [];
+      let idx = 0;
       for (const entry of residentActors.values()) {
         const { node, position, visible } = entry;
         point.copy(position).project(camera);
-        node.hidden = !visible || Math.abs(point.x) > 1 || Math.abs(point.y) > 1;
+        node.hidden = !visible || Math.abs(point.x) > 1.15 || Math.abs(point.y) > 1.15;
         if (node.hidden) continue;
-        const x = (1 + point.x) * width / 2, y = (1 - point.y) * height / 2 - 14;
-        let cx = x, cy = y;
-        for (let n = 1; n <= 10 && occupied.some(r => Math.abs(cx-r.x)<w && Math.abs(cy-r.y)<h); n++) {
-          cx = x + (n%2 ? 1 : -1)*Math.ceil(n/2)*w;
-          if (cx < w/2 || cx > width-w/2) { cx = x; cy = y + (n%2 ? 1 : -1)*Math.ceil(n/2)*h; }
+        const x = (1 + point.x) * width / 2;
+        const y = (1 - point.y) * height / 2 - 14;
+        placed.push({ node, x, y, i: idx++ });
+      }
+      // Smooth continuous repulsion so zooming never teleports/flickers overlapping avatars.
+      for (let iter = 0; iter < 3; iter++) {
+        for (let a = 0; a < placed.length; a++) {
+          for (let b = a + 1; b < placed.length; b++) {
+            const p = placed[a], q = placed[b];
+            let dx = q.x - p.x;
+            let dy = q.y - p.y;
+            let dist = Math.hypot(dx, dy);
+            if (dist < minDist) {
+              if (dist < 0.5) {
+                const ang = ((p.i * 1.9 + q.i * 0.7) % (Math.PI * 2));
+                dx = Math.cos(ang);
+                dy = Math.sin(ang);
+                dist = 1;
+              }
+              const push = (minDist - dist) * 0.5;
+              const nx = dx / dist, ny = dy / dist;
+              p.x -= nx * push;
+              p.y -= ny * push;
+              q.x += nx * push;
+              q.y += ny * push;
+            }
+          }
         }
-        node.style.transform = `translate(${Math.round(cx)}px,${Math.round(cy)}px) translate(-50%,-50%)`;
-        occupied.push({ x: cx, y: cy, w, h });
+      }
+      for (const p of placed) {
+        p.node.style.transform = `translate3d(${p.x.toFixed(2)}px,${p.y.toFixed(2)}px,0) translate(-50%,-50%)`;
+        occupied.push({ x: p.x, y: p.y, w, h });
       }
       return occupied;
     }
@@ -2142,32 +2092,10 @@
       snapDetail();
     }
 
-    function cancelInstall() {
-      installingBulb = false;
-      cursorGroup.visible = false;
-      canvas.classList.remove('is-installing');
-      el('bulbNotice').textContent = '';
-      repaint();
-    }
-
-    function startInstallBulb() {
-      if (!isScanMode()) { showToast('仅客厅吊顶支持安装吸顶灯', true); return; }
-      cancelDevicePlacement();
-      unfocusBulb();
-      installingBulb = true;
-      canvas.classList.add('is-installing');
-      el('bulbNotice').textContent = '点击客厅地面安装吸顶灯（按 Esc 取消）';
-      selectedRoom = 'living'; zoom = 1; passage.visible = false;
-      syncUI();
-      move({ speed: 12 });
-      showToast('点击客厅位置安装吸顶灯');
-    }
-
     function lookAtRoom(id, door = null) {
-      cancelInstall();
       unfocusBulb();
       selectedRoom = id;
-      expandedDeviceId = null;
+      selection.device = null;
       if (!id) { zoom = 1; yaw3 = YAW; tilt3 = ANGLE; }
       passage.visible = Boolean(door && isScanMode());
       if (door && isScanMode()) {
@@ -2180,7 +2108,7 @@
           if (!Object.keys(types[it.type]?.caps || {}).length) return false;
           return roomOfPlanItem(it)?.id === id || (id === 'living' && it.mount === 'ceiling');
         });
-        if (rmDev) activeDeviceId = rmDev.id;
+        if (rmDev) selection.active = rmDev.id;
       }
       updateSelectionRing();
       syncUI();
@@ -2205,8 +2133,6 @@
 
     function shortStateText(it) {
       const dOv = snapshot?.device_overrides?.[it.id];
-      const rm = roomOfPlanItem(it);
-      const inGrace = rm && snapshot?.grace_rooms?.[rm.id] !== undefined && it.type === 'lamp' && it.power;
       let base = '';
       if (it.type === 'lamp') base = it.power ? `${it.level ?? 65}%` : '关闭';
       else if (it.type === 'ac') base = it.power ? (it.mode === '送风' ? '送风' : `${it.target ?? 26}°`) : '关闭';
@@ -2228,7 +2154,6 @@
         else base = '开启';
       }
 
-      if (inGrace) return `${base} · 即将关`;
       if (dOv) return `${base} · 手动`;
       return base;
     }
@@ -2258,12 +2183,6 @@
       if (it.type === 'speaker') return { cls: 'is-media', svg: ICONS.speaker };
       return { cls: 'is-generic', svg: ICONS.power };
     }
-
-    let prevTilesKey = '';
-    let prevCtrlSchemaKey = '';
-    let prevThermoVal = null;
-
-    let memberStripMarkup = '';
 
     function syncUI() {
       el('orbitView').setAttribute('aria-pressed', String(!plan2D));
@@ -2322,7 +2241,9 @@
 
       // Scenes: 4 High-Frequency Anchors + Any Pinned Custom Scenes (Avatar Icon + Name)
       const scenes = snapshot?.scenes || {};
-      const pinnedCustom = Object.keys(scenes).filter(k => !scenes[k]?.builtin && scenes[k]?.pinned).slice(0, 2);
+      const activeMember = snapshot?.members?.find(m => m.id === snapshot.active_member_id) || snapshot?.members?.[0];
+      const pinnedCustom = [...new Set([...(activeMember?.favorite_scenes || []), ...Object.keys(scenes).filter(k => scenes[k]?.pinned)])]
+        .filter(k => scenes[k] && !scenes[k].builtin).slice(0, 2);
       const sOrder = ['normal', 'arriving', 'away', 'sleep', ...pinnedCustom];
       const sNames = { normal: '日常', arriving: '快到家', home: '回家', away: '离家', sleep: '睡眠' };
       const sceneAvatarHTML = sid => {
@@ -2341,7 +2262,7 @@
         return '<span class="scene-av is-custom" aria-hidden="true"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.8 4.4L18.2 9l-4.4 1.8L12 15.2l-1.8-4.4L5.8 9l4.4-1.6z"/></svg></span>';
       };
       const members = (snapshot?.role !== 'guest' && Array.isArray(snapshot?.members)) ? snapshot.members : [];
-      const activeMember = members.find(m => m.id === snapshot?.active_member_id) || members[0] || null;
+
       let effectiveSceneMode = snapshot?.mode || 'normal';
       if (members.length > 1 && activeMember) {
         if (activeMember.presence === 'away') effectiveSceneMode = 'away';
@@ -2369,7 +2290,6 @@
       const heroDock = el('userHeroDock');
       const heroBtn = el('activeUserBtn');
       const heroPeers = el('userHeroPeers');
-      const butlerInp = el('butlerInput');
       if (heroDock && heroBtn) {
         if (activeMember) {
           const others = members.filter(m => String(m.id) !== String(activeMember.id));
@@ -2443,843 +2363,19 @@
       syncSlidingPills();
     }
 
-    let lastNotifSig = '';
+    const { renderTakeoverBar, renderOsNotif } = createNotifications({
+      el, esc, selection, roomOfPlanItem, activeResidentRoom, shortRoomLabel,
+      getState: () => ({ snapshot, localPlan, selectedRoom })
+    });
 
-    function renderOsNotif(bar, { tone = 'amber', title, body, actionsHTML }) {
-      const dock = el('notifDock');
-      const sig = `${tone}|${title}|${body}|${actionsHTML || ''}`;
-      if (sig === lastNotifSig && dock?.classList.contains('is-open')) return;
-      lastNotifSig = sig;
-      const iconMap = {
-        amber: '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>',
-        blue: '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="5"/><path d="M12 1v2M12 21v2M4.22 4.22l1.42 1.42M18.36 18.36l1.42 1.42M1 12h2M21 12h2"/></svg>',
-        slate: '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>'
-      };
-      bar.innerHTML = `
-        <div class="notif-icon ${tone === 'blue' ? 'is-blue' : (tone === 'slate' ? 'is-slate' : '')}" aria-hidden="true">${iconMap[tone] || iconMap.amber}</div>
-        <div class="notif-body">
-          <div class="notif-head">
-            <span class="notif-title">${esc(title)}</span>
-            <span class="notif-time">现在</span>
-          </div>
-          <p class="notif-text">${esc(body)}</p>
-          ${actionsHTML ? `<div class="notif-actions">${actionsHTML}</div>` : ''}
-        </div>`;
-      dock?.classList.add('is-open');
-      dock?.closest('.right-rail')?.classList.add('has-notif');
-    }
+    const { renderDevices } = createDevicePanel({
+      el, esc, selection, reduced, busyDevices, deviceVisuals, isScanMode, syncSlidingPills,
+      scheduleCamFeedRefresh, ICONS, camLiveFeedMap, groupDevicesByCategory, isItemOn, itemOrb,
+      shortStateText, roomOfPlanItem, shortRoomLabel,
+      getState: () => ({ types, closeupBulbId, snapshot, sliderDrag, localPlan, selectedRoom, currentKey })
+    });
 
-    function hideOsNotif() {
-      lastNotifSig = '';
-      const dock = el('notifDock');
-      dock?.classList.remove('is-open');
-      dock?.closest('.right-rail')?.classList.remove('has-notif');
-    }
-
-    function renderTakeoverBar() {
-      const bar = el('takeoverBar');
-      if (!bar || !snapshot || !localPlan) return;
-      const graceRooms = snapshot.grace_rooms || {};
-      const activeItem = localPlan.items.find(x => x.id === activeDeviceId);
-      const focusRid = selectedRoom || (activeItem && roomOfPlanItem(activeItem)?.id) || activeResidentRoom();
-
-      // Priority 0: Family Member Review & Grant for Pending Guest Requests
-      const pendingGuestReq = (snapshot.role !== 'guest')
-        ? (snapshot.guest_requests || []).find(r => r.status === 'pending')
-        : null;
-      if (pendingGuestReq) {
-        renderOsNotif(bar, {
-          tone: 'amber',
-          title: '访客申请',
-          body: pendingGuestReq.summary,
-          actionsHTML: `
-            <button type="button" class="is-primary" data-grant-req="${esc(pendingGuestReq.req_id)}">允许</button>
-            <button type="button" data-deny-req="${esc(pendingGuestReq.req_id)}">婉拒</button>`
-        });
-        return;
-      }
-
-      // Priority 0.5: Multi-User Shared Device Contention Compromise Notice
-      const conflictNotice = (snapshot.role !== 'guest') ? snapshot.conflict_notice : null;
-      if (conflictNotice) {
-        renderOsNotif(bar, {
-          tone: 'amber',
-          title: '家人设定协商',
-          body: conflictNotice.summary,
-          actionsHTML: `
-            <button type="button" class="is-primary" data-conflict-resolve="1">采纳建议</button>
-            <button type="button" data-conflict-resolve="0">保持现状</button>`
-        });
-        return;
-      }
-
-      // Priority 1: Soft Pre-Dim Grace Warning (Only When Lights Are About to Auto-Off)
-      const graceRid = (focusRid && graceRooms[focusRid] !== undefined) ? focusRid : Object.keys(graceRooms)[0];
-      if (graceRid) {
-        const rObj = localPlan.rooms.find(r => r.id === graceRid);
-        if (rObj && !rObj.restricted) {
-          renderOsNotif(bar, {
-            tone: 'blue',
-            title: '灯光提示',
-            body: `${shortRoomLabel(rObj)}即将关灯`,
-            actionsHTML: `<button type="button" class="is-primary" data-hold-room="${esc(graceRid)}">暂不关灯</button>`
-          });
-          return;
-        }
-      }
-
-      // Priority 1.5: Active Temporary Activity Scene
-      const activeActs = snapshot.active_activities || {};
-      const activeActIds = Object.keys(activeActs);
-      if (activeActIds.length) {
-        const aid = activeActIds[0];
-        const actInfo = activeActs[aid];
-        renderOsNotif(bar, {
-          tone: 'blue',
-          title: '场景进行中',
-          body: `正在「${actInfo.name || aid}」`,
-          actionsHTML: `<button type="button" class="is-primary" data-exit-act="${esc(aid)}">退出还原</button>`
-        });
-        return;
-      }
-
-      // Priority 2: Periodic Silent Home Inspection Alert
-      const insAlert = (snapshot.role !== 'guest') ? snapshot.inspection_alert : null;
-      if (insAlert) {
-        renderOsNotif(bar, {
-          tone: 'amber',
-          title: '巡检提醒',
-          body: insAlert.summary,
-          actionsHTML: `
-            <button type="button" class="is-primary" data-ins-apply>一键关闭</button>
-            <button type="button" data-ins-dismiss>忽略</button>`
-        });
-        return;
-      }
-
-      hideOsNotif();
-    }
-
-    function animateAccGridFlip(chipsEl, mutateFn) {
-      if (reduced.matches) { mutateFn(); return; }
-      const box = el('deviceControls');
-      const prevRow = (box && !box.hidden) ? (box.dataset.drawerRow || '') : '';
-      if (box) {
-        box._bodyAnim?.cancel();
-        box._bodyAnim = null;
-        box.style.transformOrigin = '';
-      }
-      const firstTops = new Map();
-      chipsEl.querySelectorAll('.acc-tile[data-dev], .acc-tile[data-cat]').forEach(tile => {
-        tile._flipAnim?.cancel();
-        tile._flipAnim = null;
-        firstTops.set(tile.dataset.dev || tile.dataset.cat, tile.getBoundingClientRect().top);
-      });
-
-      mutateFn();
-
-      const nextRow = (box && !box.hidden) ? (box.dataset.drawerRow || '') : '';
-      const tileMoves = [];
-      chipsEl.querySelectorAll('.acc-tile[data-dev], .acc-tile[data-cat]').forEach(tile => {
-        const fTop = firstTops.get(tile.dataset.dev || tile.dataset.cat);
-        if (fTop === undefined) return;
-        const dy = fTop - tile.getBoundingClientRect().top;
-        if (Math.abs(dy) > 0.5) tileMoves.push({ tile, dy });
-      });
-
-      const ease = 'cubic-bezier(0.22, 1, 0.36, 1)';
-      tileMoves.forEach(({ tile, dy }) => {
-        const anim = tile.animate(
-          [{ transform: `translate3d(0, ${dy}px, 0)` }, { transform: 'translate3d(0, 0, 0)' }],
-          { duration: 190, easing: ease }
-        );
-        anim.onfinish = () => { if (tile._flipAnim === anim) tile._flipAnim = null; };
-        anim.oncancel = () => { if (tile._flipAnim === anim) tile._flipAnim = null; };
-        tile._flipAnim = anim;
-      });
-
-      if (box && !box.hidden) {
-        let frames;
-        let dur = 185;
-        if (prevRow && prevRow === nextRow) {
-          frames = [{ opacity: 0.45 }, { opacity: 1 }];
-          dur = 120;
-        } else {
-          box.style.transformOrigin = 'top center';
-          frames = [
-            { opacity: 0, transform: 'translate3d(0, -8px, 0) scaleY(0.96)' },
-            { opacity: 1, transform: 'translate3d(0, 0, 0) scaleY(1)' }
-          ];
-        }
-        const bAnim = box.animate(frames, { duration: dur, easing: ease });
-        const cleanBody = () => {
-          if (box._bodyAnim === bAnim) {
-            box._bodyAnim = null;
-            box.style.transformOrigin = '';
-          }
-        };
-        bAnim.onfinish = cleanBody;
-        bAnim.oncancel = cleanBody;
-        box._bodyAnim = bAnim;
-      }
-    }
-
-    function renderDeviceControlsInto(targetEl, item, useFlip = false) {
-      if (!targetEl || !item) return;
-      const tspec = types[item.type] || {};
-      const caps = tspec.caps || {};
-      const capMeta = tspec.cap_meta || {};
-      const busy = busyDevices.has(item.id);
-      const vis = deviceVisuals.get(item.id);
-      const canCloseup = Boolean(vis?.isCeilingBulb);
-      const isCloseup = closeupBulbId === item.id;
-      const canRemove = Boolean(snapshot?.permissions?.canEditLayout) && (item.mount === 'ceiling' || !isScanMode() || !['lamp', 'ac', 'curtain', 'switch', 'sensor'].includes(item.type));
-      const camActive = item.type === 'camera' && Boolean(item.power) && item.mode !== '隐私遮蔽';
-      const hasOvRow = Boolean(snapshot?.role !== 'guest' && snapshot?.device_overrides?.[item.id]);
-      const schemaKey = item.type === 'camera'
-        ? `${item.id}|camera|${camActive ? 1 : 0}|${canRemove ? 1 : 0}|ov${hasOvRow ? 1 : 0}`
-        : `${item.id}|${item.type}|${canCloseup ? 1 : 0}|${canRemove ? 1 : 0}|ov${hasOvRow ? 1 : 0}`;
-      const prevKey = targetEl.dataset.ctrlSchemaKey || '';
-
-      if (schemaKey === prevKey && targetEl.children.length > 0 && !sliderDrag) {
-        if (item.type === 'lamp') {
-          const lvl = Number(item.level ?? 65);
-          const gradMap = {
-            '暖白': 'linear-gradient(90deg, #fef08a 0%, #fbbf24 100%)',
-            '自然光': 'linear-gradient(90deg, #fef9c3 0%, #fcd34d 100%)',
-            '冷白': 'linear-gradient(90deg, #e0f2fe 0%, #7dd3fc 100%)'
-          };
-          const track = targetEl.querySelector('[data-drag-cap="level"]');
-          if (track) {
-            track.style.setProperty('--pct', `${lvl}%`);
-            track.style.setProperty('--fill-grad', gradMap[item.color_temp] || gradMap['暖白']);
-          }
-          const vEl = targetEl.querySelector('#val-level');
-          if (vEl) vEl.textContent = `${lvl}%`;
-          targetEl.querySelectorAll('[data-enum-cap="color_temp"]').forEach(b => {
-            b.setAttribute('aria-pressed', String((item.color_temp || '暖白') === b.dataset.enumVal));
-            b.disabled = busy;
-          });
-          const cuBtn = targetEl.querySelector('[data-closeup]');
-          if (cuBtn) {
-            cuBtn.setAttribute('aria-pressed', String(isCloseup));
-            cuBtn.textContent = isCloseup ? '返回' : '看细节';
-          }
-          syncSlidingPills(targetEl);
-          return;
-        }
-        if (item.type === 'ac') {
-          const fanOnly = item.mode === '送风';
-          const targetT = Number(item.target ?? 26);
-          const tRow = targetEl.querySelector('.thermo-row');
-          if (tRow) tRow.classList.toggle('is-locked', fanOnly);
-          const numEl = targetEl.querySelector('#val-target');
-          if (numEl && numEl.textContent !== `${targetT}°`) {
-            const dirCls = prevThermoVal !== null && targetT > prevThermoVal ? 'roll-up' : 'roll-down';
-            numEl.textContent = `${targetT}°`;
-            numEl.classList.remove('roll-up', 'roll-down');
-            void numEl.offsetWidth;
-            numEl.classList.add(dirCls);
-          }
-          prevThermoVal = targetT;
-          const minusBtn = targetEl.querySelector('[data-step-delta="-1"]');
-          const plusBtn = targetEl.querySelector('[data-step-delta="1"]');
-          if (minusBtn) minusBtn.disabled = busy || fanOnly || targetT <= 16;
-          if (plusBtn) plusBtn.disabled = busy || fanOnly || targetT >= 30;
-          targetEl.querySelectorAll('[data-enum-cap="mode"]').forEach(b => {
-            b.setAttribute('aria-pressed', String(item.mode === b.dataset.enumVal));
-            b.disabled = busy;
-          });
-          targetEl.querySelectorAll('[data-enum-cap="fan_speed"]').forEach(b => {
-            b.setAttribute('aria-pressed', String(item.fan_speed === b.dataset.enumVal));
-            b.disabled = busy;
-          });
-          syncSlidingPills(targetEl);
-          return;
-        }
-        if (item.type === 'curtain') {
-          const pos = Number(item.position ?? 50);
-          const track = targetEl.querySelector('[data-drag-cap="position"]');
-          if (track) track.style.setProperty('--pct', `${pos}%`);
-          const vEl = targetEl.querySelector('#val-position');
-          if (vEl) vEl.textContent = `${pos}%`;
-          const pBtns = targetEl.querySelectorAll('[data-preset-cap="position"]');
-          if (pBtns.length === 3) {
-            pBtns[0].setAttribute('aria-pressed', String(pos <= 3));
-            pBtns[1].setAttribute('aria-pressed', String(pos > 45 && pos < 55));
-            pBtns[2].setAttribute('aria-pressed', String(pos >= 97));
-          }
-          syncSlidingPills(targetEl);
-          return;
-        }
-        if (item.type === 'camera') {
-          const masked = !item.power || item.mode === '隐私遮蔽';
-          const track = targetEl.querySelector('[data-drag-cap="pan"]');
-          if (track) {
-            const pVal = Number(item.pan ?? 0);
-            const pct = Math.round(((pVal + 60) / 120) * 100);
-            track.style.setProperty('--pct', `${pct}%`);
-            track.classList.toggle('is-locked', masked);
-          }
-          const vPan = targetEl.querySelector('#val-pan');
-          if (vPan) vPan.textContent = `${Number(item.pan ?? 0)}°`;
-          targetEl.querySelectorAll('[data-enum-cap="mode"]').forEach(b => {
-            b.setAttribute('aria-pressed', String((item.mode || '实时看护') === b.dataset.enumVal));
-            b.disabled = busy;
-          });
-          targetEl.querySelectorAll('[data-enum-cap="night_vision"]').forEach(b => {
-            b.setAttribute('aria-pressed', String((item.night_vision || '自动') === b.dataset.enumVal));
-            b.disabled = busy;
-          });
-          const stTxtEl = targetEl.querySelector('[data-cam-mode-badge]');
-          if (stTxtEl) stTxtEl.textContent = item.mode || '实时看护';
-          const wakeBtn = targetEl.querySelector('[data-cam-wake]');
-          if (wakeBtn) wakeBtn.disabled = busy;
-          const rmBtn = targetEl.querySelector('[data-remove]');
-          if (rmBtn) rmBtn.disabled = busy;
-          const relBtn = targetEl.querySelector('[data-rel-dev]');
-          if (relBtn) relBtn.disabled = busy;
-          if (camActive) scheduleCamFeedRefresh(item, null, useFlip ? 240 : 0);
-          syncSlidingPills(targetEl);
-          return;
-        }
-        targetEl.querySelectorAll('[data-drag-cap]').forEach(track => {
-          const ck = track.dataset.dragCap;
-          const dom = caps[ck] || [0, 100];
-          const meta = capMeta[ck] || {};
-          const unit = meta.unit || '';
-          const val = Number(item[ck] ?? dom[0]);
-          const pct = Math.round(((val - dom[0]) / Math.max(1, dom[1] - dom[0])) * 100);
-          track.style.setProperty('--pct', `${pct}%`);
-          const ro = meta.readonly_when;
-          const locked = ro && Object.entries(ro).some(([gk, gv]) => item[gk] === gv);
-          track.classList.toggle('is-locked', Boolean(locked));
-          const vEl = targetEl.querySelector(`#val-${ck}`);
-          if (vEl) vEl.textContent = `${val}${unit}`;
-        });
-        targetEl.querySelectorAll('[data-enum-cap]').forEach(b => {
-          b.setAttribute('aria-pressed', String(item[b.dataset.enumCap] === b.dataset.enumVal));
-          b.disabled = busy;
-        });
-        targetEl.querySelectorAll('[data-bool-cap]').forEach(b => {
-          const cur = Boolean(item[b.dataset.boolCap]);
-          const meta = capMeta[b.dataset.boolCap] || {};
-          b.setAttribute('aria-pressed', String(b.dataset.boolCap === 'locked' ? !cur : cur));
-          b.dataset.boolVal = String(!cur);
-          b.disabled = busy;
-          const lbl = meta.label || b.dataset.boolCap;
-          b.textContent = b.dataset.boolCap === 'locked'
-            ? (cur ? (meta.true_label || '已上锁 · 点击开锁') : (meta.false_label || '已开锁 · 点击上锁'))
-            : `${lbl} · ${cur ? '已开' : '已关'}`;
-        });
-        syncSlidingPills(targetEl);
-        return;
-      }
-
-      const animateSchemaSwap = !useFlip && prevKey && prevKey !== schemaKey;
-      targetEl.dataset.ctrlSchemaKey = schemaKey;
-      if (item.type === 'ac') prevThermoVal = Number(item.target ?? 26);
-
-      if (item.type === 'lamp') {
-        const lvl = Number(item.level ?? 65);
-        const gradMap = {
-          '暖白': 'linear-gradient(90deg, #fef08a 0%, #fbbf24 100%)',
-          '自然光': 'linear-gradient(90deg, #fef9c3 0%, #fcd34d 100%)',
-          '冷白': 'linear-gradient(90deg, #e0f2fe 0%, #7dd3fc 100%)'
-        };
-        const swatches = [
-          { val: '暖白', label: '暖白', hex: '#f59e0b' },
-          { val: '自然光', label: '自然', hex: '#fde047' },
-          { val: '冷白', label: '冷白', hex: '#7dd3fc' }
-        ];
-        targetEl.innerHTML = `
-          <div class="thick-slider" data-drag-cap="level" data-min="1" data-max="100" data-unit="%" style="--pct:${lvl}%;--fill-grad:${gradMap[item.color_temp] || gradMap['暖白']}">
-            <div class="thick-slider-fill"></div>
-            <div class="thick-slider-overlay">
-              <span class="thick-slider-label">${ICONS.sun}<span>亮度</span></span>
-              <span class="thick-slider-val" id="val-level">${lvl}%</span>
-            </div>
-          </div>
-          <div class="ctrl-sub-row">
-            <div class="swatch-bar">
-              ${swatches.map(sw => `
-                <button type="button" class="swatch-btn" data-enum-cap="color_temp" data-enum-val="${sw.val}" aria-pressed="${(item.color_temp || '暖白') === sw.val}" ${busy ? 'disabled' : ''}>
-                  <span class="swatch-dot" style="background:${sw.hex}"></span><span>${sw.label}</span>
-                </button>`).join('')}
-            </div>
-            ${canCloseup ? `<button type="button" class="sub-pill" data-closeup aria-pressed="${isCloseup}">${isCloseup ? '返回' : '看细节'}</button>` : ''}
-            ${canRemove && item.mount === 'ceiling' ? `<button type="button" class="sub-pill is-danger" data-remove>移除</button>` : ''}
-          </div>`;
-      } else if (item.type === 'ac') {
-        const fanOnly = item.mode === '送风';
-        const targetT = Number(item.target ?? 26);
-        const modes = caps.mode || ['制冷', '制热', '除湿', '送风'];
-        const speeds = caps.fan_speed || ['静音', '自动', '强风'];
-        targetEl.innerHTML = `
-          <div class="thermo-row ${fanOnly ? 'is-locked' : ''}">
-            <button type="button" class="step-btn" data-step-cap="target" data-step-delta="-1" ${(busy || fanOnly || targetT <= 16) ? 'disabled' : ''}>−</button>
-            <span class="thermo-num" id="val-target">${targetT}°</span>
-            <button type="button" class="step-btn" data-step-cap="target" data-step-delta="1" ${(busy || fanOnly || targetT >= 30) ? 'disabled' : ''}>+</button>
-          </div>
-          <div class="seg-bar">
-            ${modes.map(m => `<button type="button" data-enum-cap="mode" data-enum-val="${esc(m)}" aria-pressed="${item.mode === m}" ${busy ? 'disabled' : ''}>${esc(m)}</button>`).join('')}
-          </div>
-          <div class="seg-bar">
-            ${speeds.map(s => `<button type="button" data-enum-cap="fan_speed" data-enum-val="${esc(s)}" aria-pressed="${item.fan_speed === s}" ${busy ? 'disabled' : ''}>${esc(s)}</button>`).join('')}
-          </div>`;
-      } else if (item.type === 'curtain') {
-        const pos = Number(item.position ?? 50);
-        targetEl.innerHTML = `
-          <div class="thick-slider" data-drag-cap="position" data-min="0" data-max="100" data-unit="%" style="--pct:${pos}%;--fill-grad:linear-gradient(90deg,#99f6e4,#2dd4bf)">
-            <div class="thick-slider-fill"></div>
-            <div class="thick-slider-overlay">
-              <span class="thick-slider-label">${ICONS.curtain}<span>窗帘开合</span></span>
-              <span class="thick-slider-val" id="val-position">${pos}%</span>
-            </div>
-          </div>
-          <div class="seg-bar">
-            <button type="button" data-preset-cap="position" data-preset-val="0" aria-pressed="${pos <= 3}">全关</button>
-            <button type="button" data-preset-cap="position" data-preset-val="50" aria-pressed="${pos > 45 && pos < 55}">半开</button>
-            <button type="button" data-preset-cap="position" data-preset-val="100" aria-pressed="${pos >= 97}">全开</button>
-          </div>`;
-      } else if (item.type === 'camera') {
-        const panVal = Number(item.pan ?? 0);
-        const panPct = Math.round(((panVal + 60) / 120) * 100);
-        const masked = !item.power || item.mode === '隐私遮蔽';
-        const modes = caps.mode || ['实时看护', '移动侦测', '隐私遮蔽'];
-        const nvs = caps.night_vision || ['自动', '开启', '关闭'];
-        const cachedSrc = camLiveFeedMap.get(item.id) || '';
-        const viewportHTML = masked
-          ? `<div class="cam-ctrl-shutter">
-               <span>${!item.power ? '摄像头已休眠' : '镜头已物理遮蔽'}</span>
-               <button type="button" data-cam-wake="${esc(item.id)}" ${busy ? 'disabled' : ''}>恢复实时看护</button>
-             </div>`
-          : `<img id="camDevFeedImg" src="${esc(cachedSrc)}" alt="${esc(item.name)}实时画面">
-             <div class="cam-ctrl-top">
-               <span class="cam-ctrl-status"><span class="cam-live-dot" aria-hidden="true"></span><span data-cam-mode-badge>${esc(item.mode || '实时看护')}</span></span>
-               <div class="cam-ctrl-acts">
-                 <button type="button" class="cam-ctrl-pill" data-cam-ask="${esc(item.id)}">问管家</button>
-                 <button type="button" class="cam-ctrl-pill" data-cam-upload>上传</button>
-               </div>
-             </div>`;
-        targetEl.innerHTML = `
-          <div class="cam-ctrl-viewport">${viewportHTML}</div>
-          <div class="seg-bar">
-            ${modes.map(m => `<button type="button" data-enum-cap="mode" data-enum-val="${esc(m)}" aria-pressed="${(item.mode || '实时看护') === m}" ${busy ? 'disabled' : ''}>${esc(m)}</button>`).join('')}
-          </div>
-          <div class="thick-slider ${masked ? 'is-locked' : ''}" data-drag-cap="pan" data-min="-60" data-max="60" data-unit="°" style="--pct:${panPct}%;--fill-grad:linear-gradient(90deg,#a7f3d0,#10b981)">
-            <div class="thick-slider-fill"></div>
-            <div class="thick-slider-overlay">
-              <span class="thick-slider-label"><span>云台视角</span></span>
-              <span class="thick-slider-val" id="val-pan">${panVal}°</span>
-            </div>
-          </div>
-          <div class="ctrl-sub-row">
-            <div class="seg-bar" style="flex:1">
-              ${nvs.map(v => `<button type="button" data-enum-cap="night_vision" data-enum-val="${esc(v)}" aria-pressed="${(item.night_vision || '自动') === v}" ${busy ? 'disabled' : ''}>夜视·${esc(v)}</button>`).join('')}
-            </div>
-            ${canRemove ? `<button type="button" class="sub-pill is-danger" data-remove>移除</button>` : ''}
-          </div>`;
-        if (camActive) scheduleCamFeedRefresh(item, null, useFlip ? 240 : 0);
-      } else {
-        const capKeys = Object.keys(caps).filter(k => k !== 'power');
-        const boolKeys = capKeys.filter(k => typeof caps[k][0] === 'boolean');
-        const otherKeys = capKeys.filter(k => typeof caps[k][0] !== 'boolean');
-        const mainHtml = otherKeys.map(ck => {
-          const dom = caps[ck], meta = capMeta[ck] || {};
-          const label = meta.label || ck, unit = meta.unit || '', val = item[ck];
-          if (typeof dom[0] === 'number') {
-            const pct = Math.round(((Number(val) - dom[0]) / Math.max(1, dom[1] - dom[0])) * 100);
-            const ro = meta.readonly_when;
-            const locked = ro && Object.entries(ro).some(([gk, gv]) => item[gk] === gv);
-            return `
-              <div class="thick-slider ${locked ? 'is-locked' : ''}" data-drag-cap="${esc(ck)}" data-min="${dom[0]}" data-max="${dom[1]}" data-unit="${esc(unit)}" style="--pct:${pct}%;--fill-grad:linear-gradient(90deg,#a7f3d0,#34d399)">
-                <div class="thick-slider-fill"></div>
-                <div class="thick-slider-overlay">
-                  <span class="thick-slider-label">${esc(label)}</span>
-                  <span class="thick-slider-val" id="val-${esc(ck)}">${esc(val)}${esc(unit)}</span>
-                </div>
-              </div>`;
-          }
-          return `<div class="seg-bar">${dom.map(opt => `<button type="button" data-enum-cap="${esc(ck)}" data-enum-val="${esc(opt)}" aria-pressed="${val === opt}" ${busy ? 'disabled' : ''}>${esc(opt)}</button>`).join('')}</div>`;
-        }).join('');
-        const boolRowHtml = (boolKeys.length || canRemove) ? `
-          <div class="ctrl-sub-row" style="flex-wrap:wrap">
-            ${boolKeys.map(ck => {
-              const meta = capMeta[ck] || {};
-              const cur = Boolean(item[ck]);
-              const txt = ck === 'locked'
-                ? (cur ? (meta.true_label || '已上锁 · 点击开锁') : (meta.false_label || '已开锁 · 点击上锁'))
-                : `${meta.label || ck} · ${cur ? '已开' : '已关'}`;
-              const pressed = ck === 'locked' ? !cur : cur;
-              return `<button type="button" class="sub-pill" data-bool-cap="${esc(ck)}" data-bool-val="${String(!cur)}" aria-pressed="${pressed}" ${busy ? 'disabled' : ''}>${esc(txt)}</button>`;
-            }).join('')}
-            ${canRemove ? `<button type="button" class="sub-pill is-danger" data-remove ${busy ? 'disabled' : ''}>移除</button>` : ''}
-          </div>` : '';
-        targetEl.innerHTML = mainHtml + boolRowHtml;
-      }
-
-      if (snapshot?.role !== 'guest' && snapshot?.device_overrides?.[item.id]) {
-        targetEl.insertAdjacentHTML('beforeend', `
-          <div class="ctrl-ov-row">
-            <span>当前为手动设定</span>
-            <button type="button" class="sub-pill" data-rel-dev="${esc(item.id)}" ${busy ? 'disabled' : ''}>恢复自动</button>
-          </div>`);
-      }
-
-      syncSlidingPills(targetEl);
-      if (animateSchemaSwap) {
-        targetEl.classList.remove('is-switching');
-        targetEl.classList.add('is-switching');
-      }
-    }
-
-    function renderDevices(useFlip = false) {
-      if (!localPlan) return;
-      const smarts = localPlan.items.filter(it => Object.keys(types[it.type]?.caps || {}).length > 0);
-      const isHomeCategoryMode = !selectedRoom;
-      const chipsEl = el('deviceChips');
-      const box = el('deviceControls');
-      const ctrlHomeParent = chipsEl.parentElement;
-      const parkCtrlHost = () => {
-        if (box && ctrlHomeParent && box.parentElement !== ctrlHomeParent) {
-          ctrlHomeParent.appendChild(box);
-        }
-        if (box) {
-          box.hidden = true;
-          box.dataset.drawerRow = '';
-          box.classList.remove('acc-drawer', 'is-cat-drawer', 'is-on');
-        }
-      };
-
-      if (isHomeCategoryMode) {
-        const categories = groupDevicesByCategory(smarts);
-        if (expandedCategoryKey && !categories.some(c => c.key === expandedCategoryKey)) {
-          expandedCategoryKey = null;
-        }
-        const activeCat = expandedCategoryKey ? categories.find(c => c.key === expandedCategoryKey) : null;
-        if (!activeCat || (expandedDeviceId && !activeCat.items.some(x => x.id === expandedDeviceId))) {
-          expandedDeviceId = null;
-        }
-        const nextTilesKey = `${currentKey}|@cats|` + categories.map(c => c.key).join(',');
-        const existingTiles = [...chipsEl.querySelectorAll('.acc-tile[data-cat]')];
-
-        const applyCatMarkupAndSlot = () => {
-          if (nextTilesKey === prevTilesKey && existingTiles.length === categories.length) {
-            categories.forEach((cat, idx) => {
-              const card = existingTiles[idx];
-              const on = cat.onCount > 0;
-              const exp = cat.key === expandedCategoryKey;
-              card.classList.toggle('is-on', on);
-              card.classList.toggle('is-selected', exp);
-              card.classList.toggle('is-expanded', exp);
-              card.setAttribute('aria-expanded', String(exp));
-              const orbBtn = card.querySelector('.acc-orb');
-              if (orbBtn && orbBtn.dataset.orbCls !== cat.orbCls) {
-                orbBtn.className = `acc-orb ${cat.orbCls}`;
-                orbBtn.dataset.orbCls = cat.orbCls;
-                orbBtn.innerHTML = cat.icon;
-              }
-              const nameEl = card.querySelector('.acc-name');
-              if (nameEl && nameEl.textContent !== cat.label) nameEl.textContent = cat.label;
-              const valEl = card.querySelector('.acc-val');
-              const stTxt = on ? `已开 ${cat.onCount}/${cat.items.length} ${cat.unit}` : `共 ${cat.items.length} ${cat.unit} · 关闭`;
-              if (valEl && valEl.textContent !== stTxt) valEl.textContent = stTxt;
-            });
-          } else {
-            parkCtrlHost();
-            prevTilesKey = nextTilesKey;
-            chipsEl.innerHTML = categories.map((cat, idx) => {
-              const on = cat.onCount > 0;
-              const exp = cat.key === expandedCategoryKey;
-              const stTxt = on ? `已开 ${cat.onCount}/${cat.items.length} ${cat.unit}` : `共 ${cat.items.length} ${cat.unit} · 关闭`;
-              return `
-                <div class="acc-tile is-entering ${on ? 'is-on' : ''} ${exp ? 'is-selected is-expanded' : ''}" style="--tile-i:${idx}" data-cat="${esc(cat.key)}" role="button" tabindex="0" aria-expanded="${exp}">
-                  <div class="acc-tile-head">
-                    <button type="button" class="acc-orb ${cat.orbCls}" data-orb-cls="${cat.orbCls}" data-cat-toggle="${esc(cat.key)}" aria-label="批量切换 ${esc(cat.label)}">${cat.icon}</button>
-                    <div class="acc-info">
-                      <span class="acc-name">${esc(cat.label)}</span>
-                      <span class="acc-val">${esc(stTxt)}</span>
-                    </div>
-                    <svg class="acc-chevron" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
-                  </div>
-                </div>`;
-            }).join('');
-            setTimeout(() => chipsEl.querySelectorAll('.is-entering').forEach(n => n.classList.remove('is-entering')), 340);
-          }
-
-          if (activeCat && box) {
-            const tileList = [...chipsEl.querySelectorAll('.acc-tile[data-cat]')];
-            const expIdx = categories.findIndex(c => c.key === activeCat.key);
-            const rowEndIdx = expIdx >= 0 ? Math.min(tileList.length - 1, (expIdx % 2 === 0 ? expIdx + 1 : expIdx)) : -1;
-            const rowAnchor = rowEndIdx >= 0 ? tileList[rowEndIdx] : null;
-            if (rowAnchor) {
-              box.classList.add('acc-drawer', 'is-cat-drawer');
-              box.classList.toggle('is-on', activeCat.onCount > 0);
-              box.dataset.drawerRow = String(Math.floor(expIdx / 2));
-              if (box.parentElement !== chipsEl || rowAnchor.nextElementSibling !== box) {
-                rowAnchor.after(box);
-              }
-              box.hidden = false;
-            } else {
-              parkCtrlHost();
-            }
-          } else {
-            parkCtrlHost();
-          }
-        };
-
-        const renderCatBody = () => {
-          if (!activeCat || !box) {
-            if (box) { box.innerHTML = ''; box.hidden = true; box.dataset.inlineDev = ''; }
-            prevCtrlSchemaKey = '';
-            return;
-          }
-          const schemaKey = `cat:${activeCat.key}:${activeCat.items.map(x => x.id).join(',')}`;
-          const inlineId = expandedDeviceId || '';
-          const isNewDrawer = prevCtrlSchemaKey !== schemaKey;
-          const inlineChanged = (box.dataset.inlineDev || '') !== inlineId;
-          prevCtrlSchemaKey = schemaKey;
-          const batchAction = activeCat.onCount > 0 ? 'off' : 'on';
-          const batchLabel = activeCat.onCount > 0 ? '全部关闭' : '全部开启';
-
-          if (!isNewDrawer && !inlineChanged && box.querySelector('.cat-dev-list')) {
-            const batchBtn = box.querySelector('[data-cat-batch]');
-            if (batchBtn) {
-              batchBtn.dataset.catBatch = `${activeCat.key}:${batchAction}`;
-              batchBtn.textContent = batchLabel;
-            }
-            activeCat.items.forEach(it => {
-              const row = box.querySelector(`.cat-dev-row[data-cat-dev="${it.id}"]`);
-              if (!row) return;
-              const on = isItemOn(it);
-              row.classList.toggle('is-on', on);
-              const orb = row.querySelector('[data-cat-dev-toggle]');
-              if (orb) {
-                const io = itemOrb(it);
-                if (!orb.classList.contains(io.cls)) {
-                  orb.className = `cat-dev-orb ${io.cls}`;
-                  orb.innerHTML = io.svg;
-                }
-              }
-              const stEl = row.querySelector('.cat-dev-state');
-              if (stEl) stEl.textContent = shortStateText(it);
-            });
-            const inlineHost = box.querySelector('.cat-inline-ctrl');
-            const inlineItem = inlineId ? activeCat.items.find(x => x.id === inlineId) : null;
-            if (inlineHost && inlineItem) {
-              inlineHost.classList.toggle('is-on', isItemOn(inlineItem));
-              renderDeviceControlsInto(inlineHost, inlineItem, false);
-            }
-            return;
-          }
-
-          box.dataset.inlineDev = inlineId;
-          box.innerHTML = `
-            <div class="cat-drawer-head">
-              <span class="cat-drawer-title">${esc(activeCat.label)}（${activeCat.items.length} ${activeCat.unit}）</span>
-              <button type="button" class="cat-batch-btn" data-cat-batch="${esc(activeCat.key)}:${batchAction}">${batchLabel}</button>
-            </div>
-            <div class="cat-dev-list">
-              ${activeCat.items.map((it, idx) => {
-                const on = isItemOn(it);
-                const exp = it.id === inlineId;
-                const rm = roomOfPlanItem(it);
-                const rLbl = rm ? shortRoomLabel(rm) : '';
-                const io = itemOrb(it);
-                return `
-                  <div class="cat-dev-row ${isNewDrawer ? 'is-entering ' : ''}${on ? 'is-on ' : ''}${exp ? 'is-expanded' : ''}" style="--row-i:${idx}" data-cat-dev="${esc(it.id)}">
-                    <button type="button" class="cat-dev-orb ${io.cls}" data-cat-dev-toggle="${esc(it.id)}" aria-label="开关 ${esc(it.name)}">${io.svg}</button>
-                    <div class="cat-dev-meta">
-                      <div class="cat-dev-top">
-                        <span class="cat-dev-name">${esc(it.name)}</span>
-                        ${rLbl ? `<span class="cat-room-tag">${esc(rLbl)}</span>` : ''}
-                      </div>
-                      <span class="cat-dev-state">${esc(shortStateText(it))}</span>
-                    </div>
-                    <button type="button" class="cat-dev-open" data-cat-dev-open="${esc(it.id)}">${exp ? '收起 ⌃' : '调节 ⌄'}</button>
-                  </div>
-                  ${exp ? `<div class="cat-inline-ctrl ${on ? 'is-on' : ''}" data-inline-dev="${esc(it.id)}"></div>` : ''}`;
-              }).join('')}
-            </div>`;
-          const inlineHost = box.querySelector('.cat-inline-ctrl');
-          const inlineItem = inlineId ? activeCat.items.find(x => x.id === inlineId) : null;
-          if (inlineHost && inlineItem) {
-            renderDeviceControlsInto(inlineHost, inlineItem, false);
-          }
-        };
-
-        const runCatUpdate = () => {
-          applyCatMarkupAndSlot();
-          renderCatBody();
-        };
-        if (useFlip) animateAccGridFlip(chipsEl, runCatUpdate);
-        else runCatUpdate();
-        return;
-      }
-
-      expandedCategoryKey = null;
-      const inRoom = smarts.filter(it => roomOfPlanItem(it)?.id === selectedRoom || (selectedRoom === 'living' && it.mount === 'ceiling'));
-      const tiles = inRoom;
-
-      if (!activeDeviceId || !tiles.some(x => x.id === activeDeviceId)) {
-        activeDeviceId = tiles[0]?.id || null;
-      }
-      if (expandedDeviceId && !tiles.some(x => x.id === expandedDeviceId)) {
-        expandedDeviceId = null;
-      }
-
-      const nextTilesKey = `${currentKey}|${selectedRoom}|` + tiles.map(x => x.id).join(',');
-      const existingTiles = [...chipsEl.querySelectorAll('.acc-tile[data-dev]')];
-
-      const applyTileMarkupAndSlot = () => {
-        if (nextTilesKey === prevTilesKey && existingTiles.length === tiles.length) {
-          tiles.forEach((it, idx) => {
-            const card = existingTiles[idx];
-            const on = isItemOn(it);
-            const exp = it.id === expandedDeviceId;
-            const sel = exp || it.id === activeDeviceId;
-            const orb = itemOrb(it);
-            card.classList.toggle('is-on', on);
-            card.classList.toggle('is-selected', sel);
-            card.classList.toggle('is-expanded', exp);
-            card.setAttribute('aria-expanded', String(exp));
-            const orbBtn = card.querySelector('.acc-orb');
-            if (orbBtn && orbBtn.dataset.orbCls !== orb.cls) {
-              orbBtn.className = `acc-orb ${orb.cls}`;
-              orbBtn.dataset.orbCls = orb.cls;
-              orbBtn.innerHTML = orb.svg;
-            }
-            const nameEl = card.querySelector('.acc-name');
-            if (nameEl && nameEl.textContent !== it.name) nameEl.textContent = it.name;
-            const valEl = card.querySelector('.acc-val');
-            const stTxt = shortStateText(it);
-            if (valEl && valEl.textContent !== stTxt) valEl.textContent = stTxt;
-          });
-        } else {
-          parkCtrlHost();
-          prevTilesKey = nextTilesKey;
-          chipsEl.innerHTML = tiles.map((it, idx) => {
-            const on = isItemOn(it);
-            const exp = it.id === expandedDeviceId;
-            const sel = exp || it.id === activeDeviceId;
-            const orb = itemOrb(it);
-            return `
-              <div class="acc-tile is-entering ${on ? 'is-on' : ''} ${sel ? 'is-selected' : ''} ${exp ? 'is-expanded' : ''}" style="--tile-i:${idx}" data-dev="${esc(it.id)}" role="button" tabindex="0" aria-expanded="${exp}">
-                <div class="acc-tile-head">
-                  <button type="button" class="acc-orb ${orb.cls}" data-orb-cls="${orb.cls}" data-tile-toggle="${esc(it.id)}" aria-label="开关 ${esc(it.name)}">${orb.svg}</button>
-                  <div class="acc-info">
-                    <span class="acc-name">${esc(it.name)}</span>
-                    <span class="acc-val">${esc(shortStateText(it))}</span>
-                  </div>
-                  <svg class="acc-chevron" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
-                </div>
-              </div>`;
-          }).join('');
-          setTimeout(() => chipsEl.querySelectorAll('.is-entering').forEach(n => n.classList.remove('is-entering')), 340);
-        }
-
-        if (expandedDeviceId) {
-          const tileList = [...chipsEl.querySelectorAll('.acc-tile[data-dev]')];
-          const expIdx = tiles.findIndex(x => x.id === expandedDeviceId);
-          const rowEndIdx = expIdx >= 0 ? Math.min(tileList.length - 1, (expIdx % 2 === 0 ? expIdx + 1 : expIdx)) : -1;
-          const rowAnchor = rowEndIdx >= 0 ? tileList[rowEndIdx] : null;
-          if (rowAnchor && box) {
-            box.classList.add('acc-drawer');
-            box.classList.toggle('is-on', isItemOn(tiles[expIdx]));
-            box.dataset.drawerRow = String(Math.floor(expIdx / 2));
-            if (box.parentElement !== chipsEl || rowAnchor.nextElementSibling !== box) {
-              rowAnchor.after(box);
-            }
-            box.hidden = false;
-          } else {
-            parkCtrlHost();
-          }
-        } else {
-          parkCtrlHost();
-        }
-      };
-
-      const renderControlBody = () => {
-        const item = expandedDeviceId ? localPlan.items.find(x => x.id === expandedDeviceId) : null;
-        if (!item) {
-          if (box) { box.innerHTML = ''; box.hidden = true; box.dataset.ctrlSchemaKey = ''; }
-          prevCtrlSchemaKey = '';
-          return;
-        }
-        activeDeviceId = item.id;
-        renderDeviceControlsInto(box, item, useFlip);
-        prevCtrlSchemaKey = box.dataset.ctrlSchemaKey || '';
-      };
-
-      const runExpandUpdate = () => {
-        applyTileMarkupAndSlot();
-        renderControlBody();
-        if (expandedDeviceId && box && !box.hidden) syncSlidingPills(box);
-      };
-      if (useFlip) animateAccGridFlip(chipsEl, runExpandUpdate);
-      else runExpandUpdate();
-    }
-
-    let sceneStaging = null;
-    let stagingCommands = 0;
-    const stageBar = el('sceneStageBar');
-    const stageStatus = document.createElement('span');
-    stageStatus.setAttribute('aria-live', 'polite');
-    const stageButtons = document.createElement('div');
-    const stageSync = document.createElement('button');
-    const stageCancel = document.createElement('button');
-    for (const [button, label] of [[stageSync, '同步改动回场景'], [stageCancel, '取消']]) {
-      button.type = 'button';
-      button.textContent = label;
-      stageButtons.append(button);
-    }
-    stageBar.append(stageStatus, stageButtons);
-
-    function renderSceneStage() {
-      stageBar.hidden = !sceneStaging;
-      if (!sceneStaging) return;
-      stageStatus.textContent = `正在调配「${sceneStaging.sceneName}」· 已改 ${sceneStaging.touched.size} 台`;
-      stageSync.disabled = stagingCommands > 0;
-    }
-
-    function startSceneStaging({ sceneName, onFinish, onCancel }) {
-      sceneStaging = { sceneName, touched: new Map(), onFinish, onCancel };
-      stagingCommands = 0;
-      renderSceneStage();
-    }
-
-    stageSync.onclick = () => {
-      if (!sceneStaging || stagingCommands) return;
-      const { touched, onFinish } = sceneStaging;
-      const captured = (localPlan?.items || []).flatMap(item => {
-        const keys = touched.get(item.id);
-        if (!keys) return [];
-        const fields = types[item.type]?.caps || {};
-        let caps;
-        if ('power' in fields && item.power === false) caps = { power: false };
-        else if (!('power' in fields) && 'position' in fields) caps = { position: item.position };
-        else {
-          caps = Object.fromEntries([...keys].filter(key => item[key] !== undefined).map(key => [key, item[key]]));
-          if ('power' in fields && item.power === true) caps.power = true;
-        }
-        return [{ deviceId: item.id, caps }];
-      });
-      sceneStaging = null;
-      renderSceneStage();
-      onFinish(captured);
-    };
-
-    stageCancel.onclick = () => {
-      if (!sceneStaging) return;
-      const { onCancel } = sceneStaging;
-      sceneStaging = null;
-      renderSceneStage();
-      showToast('已返回编辑');
-      onCancel();
-    };
-
-    const manageStudio = window.createHomeManageStudio?.({
+    const manageStudio = createHomeManageStudio({
       api,
       getKey: () => currentKey,
       getSnapshot: () => snapshot,
@@ -3290,7 +2386,7 @@
       roomOfPlanItem,
       shortStateText,
       focusDevice: did => {
-        activeDeviceId = did;
+        selection.active = did;
         const it = localPlan?.items.find(x => x.id === did);
         const rm = it ? roomOfPlanItem(it) : null;
         if (rm && !rm.restricted) lookAtRoom(rm.id);
@@ -3298,10 +2394,10 @@
         renderDevices();
         repaint();
       },
-      startSceneStaging,
-      isSceneStaging: () => Boolean(sceneStaging),
+      focusRoom: rid => {
+        lookAtRoom(rid);
+      },
       startDevicePlacement,
-      startInstallBulb,
       isScanMode,
       switchRole: async () => {
         const ok = await api.switchRole();
@@ -3318,7 +2414,11 @@
     // Snapshot & Commands
     // ==========================================================================
     function applySnapshot(next, resetView = false) {
+      if (next.plan.key !== currentKey) return;
+      if (!resetView && snapshot?.role === next.role && next.seq < snapshot.seq) return;
       const previous = new Map(resetView ? [] : snapshot?.plan?.items.map(it => [it.id, it]));
+      const notices=(next.automationNotices??[]).filter(x=>Date.now()-x.at<30000&&!(snapshot?.automationNotices??[]).some(y=>x.at===y.at&&x.message===y.message));
+      if(notices.length)showToast(notices.map(x=>x.message).join(' · '))
       snapshot = next;
       localPlan = clone(next.plan);
       syncTimeOfDayAtmosphere(false);
@@ -3348,8 +2448,8 @@
         selectedRoom = null; zoom = 1; focusPoint = null; closeupBulbId = null;
         move({ speed: 11.5 });
       }
-      const curCam = expandedDeviceId
-        ? localPlan?.items.find(x => x.id === expandedDeviceId && x.type === 'camera' && x.power && x.mode !== '隐私遮蔽')
+      const curCam = selection.device
+        ? localPlan?.items.find(x => x.id === selection.device && x.type === 'camera' && x.power && x.mode !== '隐私遮蔽')
         : null;
       if (curCam) {
         const camSig = `${curCam.power}|${curCam.mode}|${curCam.pan ?? 0}`;
@@ -3362,8 +2462,6 @@
     async function sendCmd(deviceId, capability, value) {
       if (busyDevices.has(deviceId)) return;
       busyDevices.add(deviceId);
-      const staging = sceneStaging;
-      if (staging) { stagingCommands++; renderSceneStage(); }
 
       // Optimistic 0-latency 3D + UI transition on user click!
       const optItem = localPlan?.items?.find(x => x.id === deviceId);
@@ -3378,11 +2476,7 @@
         const res = await api.command(currentKey, deviceId, capability, value, 'ok', actorId);
         busyDevices.delete(deviceId);
         const next = res.snapshot;
-        if (staging && sceneStaging === staging && res.result === 'ok') {
-          if (!staging.touched.has(deviceId)) staging.touched.set(deviceId, new Set());
-          staging.touched.get(deviceId).add(capability);
-          renderSceneStage();
-        }
+        if (res.result !== 'ok') showToast(next.events?.[0]?.message, true);
         applySnapshot(next, false);
       } catch (err) {
         busyDevices.delete(deviceId);
@@ -3392,19 +2486,17 @@
         }
         showToast(err.message, true);
         renderDevices();
-      } finally {
-        if (staging && sceneStaging === staging) { stagingCommands--; renderSceneStage(); }
       }
     }
 
     async function switchHomePlan(nextKey) {
-      if (nextKey === currentKey || sceneStaging) return;
+      if (nextKey === currentKey) return;
       clearWasdWalk();
-      cancelInstall();
       unfocusBulb();
       currentKey = nextKey;
       selectedRoom = null;
       const snap = await api.get(currentKey);
+      if (nextKey !== currentKey) return;
       applySnapshot(snap, true);
       updateURL();
     }
@@ -3461,12 +2553,12 @@
         vx: 0, vz: 0, vYaw: 0, vPol: 0
       };
       canvas.setPointerCapture(e.pointerId);
-      if (installingBulb || placingDevice) {
+      if (placingDevice) {
         const hitFloor = raycastFloor(e);
         if (hitFloor) {
           cursorGroup.visible = true;
           cursorGroup.position.set(hitFloor.x, 0.012, hitFloor.z);
-          const err = installingBulb ? bulbPlacementError(hitFloor) : devicePlacementError(hitFloor);
+          const err = devicePlacementError(hitFloor);
           ringMat.color.set(err ? '#b44738' : '#287869');
           repaint();
         }
@@ -3565,7 +2657,7 @@
     canvas.addEventListener('pointerleave', clearHover);
     canvas.addEventListener('pointerdown', clearHover);
     canvas.addEventListener('pointermove', e => {
-      if (!installingBulb && !placingDevice && !pointer) {
+      if (!placingDevice && !pointer) {
         if (!bubbleLayer.hidden) return;
         if (e.pointerType !== 'touch' && !hoverFrame) hoverFrame = requestAnimationFrame(() => {
           hoverFrame = 0;
@@ -3577,14 +2669,14 @@
         return;
       }
 
-      if ((installingBulb || placingDevice) && (!pointer || !pointer.dragged)) {
+      if (placingDevice && (!pointer || !pointer.dragged)) {
         const hitFloor = raycastFloor(e);
         if (hitFloor) {
           cursorGroup.visible = true;
           cursorGroup.position.set(hitFloor.x, 0.012, hitFloor.z);
-          const err = installingBulb ? bulbPlacementError(hitFloor) : devicePlacementError(hitFloor);
+          const err = devicePlacementError(hitFloor);
           ringMat.color.set(err ? '#b44738' : '#287869');
-          el('bulbNotice').textContent = err || (installingBulb ? '点击客厅位置安装灯泡' : `点击房间地面摆放「${placingDevice.name}」（按 Esc 取消）`);
+          el('bulbNotice').textContent = err || `点击房间地面摆放「${placingDevice.name}」（按 Esc 取消）`;
           repaint();
         }
       }
@@ -3635,32 +2727,19 @@
         try {
           const res = await api.addDevice(currentKey, { ...spec, x: px, y: py });
           cancelDevicePlacement();
-          activeDeviceId = res.item.id;
+          selection.active = res.item.id;
           applySnapshot(res.snapshot, false);
           showToast(`已摆放「${res.item.name}」`);
         } catch (ex) { showToast(ex.message, true); }
         return;
       }
-      if (installingBulb && hitFloor) {
-        const err = bulbPlacementError(hitFloor);
-        if (err) { showToast(err, true); return; }
-        try {
-          const res = await api.mount(currentKey, hitFloor.x, hitFloor.z);
-          cancelInstall();
-          activeDeviceId = res.item.id;
-          applySnapshot(res.snapshot, false);
-          showToast(`已安装 ${res.item.name}`);
-        } catch (ex) { showToast(ex.message, true); }
-        return;
-      }
-
       const picked = pickInteractive();
       if (picked?.object?.userData?.deviceId) {
         openMapDevice(picked.object.userData.deviceId);
         return;
       }
 
-      if (!localPlan || placingDevice || installingBulb || focusPoint) return;
+      if (!localPlan || placingDevice || focusPoint) return;
       const labels = roomLabelSprites.filter(entry => entry.sprite.visible);
       const labelHit = liveRay.intersectObjects(labels.map(entry => entry.sprite), false)[0];
       const label = labels.find(entry => entry.sprite === labelHit?.object);
@@ -3690,7 +2769,6 @@
       if (e.key === 'Escape') {
         closeMenu();
         setMemberDockOpen(false);
-        cancelInstall();
         cancelDevicePlacement();
         unfocusBulb();
         clearWasdWalk();
@@ -3705,7 +2783,7 @@
       if (!WALK_KEYS.has(e.code)) return;
       if (e.metaKey || e.ctrlKey || e.altKey || !isScanMode()) return;
       if (isTypingTarget(document.activeElement) || document.querySelector('dialog[open]')) return;
-      if (snapshot?.role === 'guest') return;
+      if (snapshot?.role === 'guest' || sceneStage.active) return;
       e.preventDefault();
       keysDown.add(e.code);
       if (!wasdFrame) {
@@ -3730,7 +2808,7 @@
     ctrlHost.addEventListener('pointerdown', e => {
       const track = e.target.closest('[data-drag-cap]');
       if (!track) return;
-      const item = localPlan?.items.find(x => x.id === activeDeviceId);
+      const item = localPlan?.items.find(x => x.id === selection.active);
       if (!item || busyDevices.has(item.id)) return;
       const cap = track.dataset.dragCap;
       const min = Number(track.dataset.min ?? 0), max = Number(track.dataset.max ?? 100);
@@ -3933,7 +3011,7 @@
 
     if (el('activeUserBtn')) {
       el('activeUserBtn').onclick = () => {
-        if (snapshot?.role === 'guest') return;
+        if (snapshot?.role === 'guest' || sceneStage.active) return;
         const members = snapshot?.members || [];
         if (members.length <= 1) return;
         setMemberDockOpen(!memberDockOpen);
@@ -4059,7 +3137,7 @@
       if (toggleBtn) {
         e.stopPropagation();
         const did = toggleBtn.dataset.tileToggle;
-        activeDeviceId = did;
+        selection.active = did;
         updateSelectionRing();
         const it = localPlan?.items.find(x => x.id === did);
         if (it) {
@@ -4092,7 +3170,7 @@
       const catTile = e.target.closest('[data-cat]');
       if (catTile) {
         const key = catTile.dataset.cat;
-        expandedCategoryKey = (expandedCategoryKey === key) ? null : key;
+        selection.category = (selection.category === key) ? null : key;
         renderDevices(true);
         clearTimeout(expandRepaintTimer);
         expandRepaintTimer = setTimeout(repaint, reduced.matches ? 0 : 270);
@@ -4101,8 +3179,8 @@
       const tile = e.target.closest('[data-dev]');
       if (!tile) return;
       const did = tile.dataset.dev;
-      expandedDeviceId = (expandedDeviceId === did) ? null : did;
-      activeDeviceId = expandedDeviceId || did;
+      selection.device = (selection.device === did) ? null : did;
+      selection.active = selection.device || did;
       unfocusBulb();
       updateSelectionRing(true);
       renderDevices(true);
@@ -4150,8 +3228,8 @@
         const did = catDevRow.dataset.catDevOpen || catDevRow.dataset.catDev;
         const it = localPlan?.items.find(x => x.id === did);
         if (it) {
-          expandedDeviceId = (expandedDeviceId === did) ? null : did;
-          activeDeviceId = did;
+          selection.device = (selection.device === did) ? null : did;
+          selection.active = did;
           unfocusBulb();
           updateSelectionRing(true);
           renderDevices(false);
@@ -4172,7 +3250,7 @@
         return;
       }
 
-      const item = localPlan?.items.find(x => x.id === activeDeviceId);
+      const item = localPlan?.items.find(x => x.id === selection.active);
       if (!item) return;
 
       const stepBtn = e.target.closest('[data-step-cap]');
@@ -4237,12 +3315,12 @@
         try {
           unfocusBulb();
           const next = await api.remove(currentKey, item.id, false);
-          activeDeviceId = null;
+          selection.active = null;
           applySnapshot(next, false);
         } catch (err) {
           if (err.status === 409 && confirm(`${err.message}\n\n确认移除吗？`)) {
             const next = await api.remove(currentKey, item.id, true);
-            activeDeviceId = null;
+            selection.active = null;
             applySnapshot(next, false);
           } else showToast(err.message, true);
         }
@@ -4467,7 +3545,7 @@
         camLiveFeedMap.set(camItem.id, dataUrl);
         camLiveSigMap.set(camItem.id, `${camItem.power}|${camItem.mode}|${panOverride ?? camItem.pan ?? 0}`);
         const imgEl = el('camDevFeedImg');
-        if (imgEl && activeDeviceId === camItem.id) imgEl.src = dataUrl;
+        if (imgEl && selection.active === camItem.id) imgEl.src = dataUrl;
       }
       return out;
     }
@@ -4492,353 +3570,10 @@
       return null;
     }
 
-    let traceTimers = [];
-    function clearTraceTimers() {
-      while (traceTimers.length) clearTimeout(traceTimers.pop());
-    }
-
-    function shortStepDetail(detail) {
-      const s = String(detail || '').trim();
-      if (s.includes('→') && s.length > 17) return s.split('→').pop().trim();
-      return s;
-    }
-
-    function focusSpatialStep(step) {
-      if (!step || !localPlan) return;
-      let did = step.device_id;
-      if (!did && step.room_id) {
-        const rmItem = localPlan.items.find(it =>
-          ['lamp', 'ac', 'curtain', 'switch'].includes(it.type) && roomOfPlanItem(it)?.id === step.room_id
-        );
-        if (rmItem) did = rmItem.id;
-      }
-      if (did && localPlan.items.some(x => x.id === did)) {
-        activeDeviceId = did;
-        updateSelectionRing();
-        renderDevices();
-        repaint();
-      }
-    }
-
-    function renderSiriThinking(quoteText) {
-      clearTraceTimers();
-      const box = el('replyBubble');
-      box.classList.remove('is-harness-running');
-      box.classList.add('is-thinking');
-      box.innerHTML = `
-        <button type="button" class="siri-close" aria-label="关闭">✕</button>
-        ${quoteText ? `<div class="siri-quote">“${esc(quoteText)}”</div>` : ''}
-        <div class="siri-thinking">
-          <span class="siri-pulse-dot" aria-hidden="true"></span>
-          <span>正在感知空间…</span>
-        </div>
-      `;
-      box.hidden = false;
-      box.querySelector('.siri-close').onclick = () => { clearTraceTimers(); box.hidden = true; };
-    }
-
-    function renderMiniMarkdown(raw) {
-      const inline = s => esc(s)
-        .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
-        .replace(/`([^`]+)`/g, '<code>$1</code>');
-      const lines = String(raw || '').trim().split(/\r?\n/);
-      const out = [];
-      let inList = false;
-      for (const ln of lines) {
-        const t = ln.trim();
-        const bullet = t.match(/^(?:[-*•]|\d+\.)\s+(.+)$/);
-        if (bullet) {
-          if (!inList) { out.push('<ul class="siri-md-list">'); inList = true; }
-          out.push(`<li>${inline(bullet[1])}</li>`);
-          continue;
-        }
-        if (inList) { out.push('</ul>'); inList = false; }
-        if (!t) continue;
-        const head = t.match(/^#{1,4}\s+(.+)$/);
-        if (head) out.push(`<div class="siri-md-h">${inline(head[1])}</div>`);
-        else out.push(`<div class="siri-md-p">${inline(t)}</div>`);
-      }
-      if (inList) out.push('</ul>');
-      return out.join('');
-    }
-
-    function renderSiriWidgets(widgets) {
-      if (!Array.isArray(widgets) || !widgets.length) return '';
-      return widgets.map(w => {
-        const items = Array.isArray(w.items) ? w.items : [];
-        if (!items.length) return '';
-        if (w.kind === 'timeline') {
-          return `
-            <div class="siri-w-box">
-              ${w.title ? `<div class="siri-w-head">${esc(w.title)}</div>` : ''}
-              <div class="siri-w-timeline">
-                ${items.map(it => `
-                  <div class="siri-w-row">
-                    ${it.time ? `<span class="siri-w-time">${esc(it.time)}</span>` : ''}
-                    <span class="siri-w-title">${esc(it.title)}</span>
-                    ${it.tag ? `<span class="siri-w-tag">${esc(it.tag)}</span>` : ''}
-                  </div>`).join('')}
-              </div>
-            </div>`;
-        }
-        if (w.kind === 'metrics') {
-          return `
-            <div class="siri-w-box">
-              ${w.title ? `<div class="siri-w-head">${esc(w.title)}</div>` : ''}
-              <div class="siri-w-metrics">
-                ${items.map(it => `
-                  <div class="siri-w-metric">
-                    <span class="siri-w-mlabel">${esc(it.label)}</span>
-                    <strong class="siri-w-mval">${esc(it.value)}</strong>
-                    ${it.sub ? `<span class="siri-w-msub">${esc(it.sub)}</span>` : ''}
-                  </div>`).join('')}
-              </div>
-            </div>`;
-        }
-        if (w.kind === 'actions') {
-          return `
-            <div class="siri-options">
-              ${items.map(it => `<button type="button" class="siri-opt-pill" data-siri-opt="${esc(it.prompt || it.label)}">${esc(it.label)}</button>`).join('')}
-            </div>`;
-        }
-        return '';
-      }).join('');
-    }
-
-    function renderSiriCard(quoteText, res) {
-      clearTraceTimers();
-      const box = el('replyBubble');
-      box.classList.remove('is-thinking', 'is-harness-running');
-
-      const trace = Array.isArray(res.trace) ? res.trace : [];
-      const traceHTML = trace.length ? `
-        <div class="siri-trace" id="siriTraceBox">
-          <button type="button" class="siri-trace-head" id="siriTraceToggle" aria-expanded="true">
-            <span class="siri-trace-head-left">
-              <svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2l2.2 6.8L21 11l-6.8 2.2L12 20l-2.2-6.8L3 11l6.8-2.2z"/></svg>
-              <span id="siriTraceLabel">正在协同 (1/${trace.length})</span>
-            </span>
-            <svg class="siri-trace-chevron" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg>
-          </button>
-          <div class="siri-trace-collapse">
-            <div class="siri-trace-list">
-              ${trace.map((st, idx) => `
-                <div class="siri-step" data-step-idx="${idx}" title="${esc(st.detail || '')}">
-                  <span class="siri-step-dot is-${esc(st.kind || 'probe')}"></span>
-                  <span class="siri-step-title">${esc(st.title)}</span>
-                  <span class="siri-step-detail">${esc(shortStepDetail(st.detail))}</span>
-                </div>
-              `).join('')}
-            </div>
-          </div>
-        </div>` : '';
-
-      const cardsHTML = (res.cards || []).map(c => {
-        const orb = itemOrb({ type: c.type, mode: c.state?.includes('制热') ? '制热' : '制冷' });
-        return `
-          <div class="siri-platter ${c.on ? 'is-on' : ''}" data-siri-dev="${esc(c.id)}">
-            <span class="siri-platter-orb ${orb.cls}">${orb.svg}</span>
-            <span class="siri-platter-name">${esc(c.name)}</span>
-            <span class="siri-platter-state">${esc(c.state)}</span>
-          </div>`;
-      }).join('');
-
-      let actionsHTML = '';
-      if (res.requires_confirm) {
-        const itemsById = new Map((localPlan?.items || []).map(x => [x.id, x]));
-        const riskItems = (res.proposed_actions || []).map(a => {
-          const it = itemsById.get(a.deviceId);
-          const nm = it ? it.name : a.deviceId;
-          const desc = a.capability === 'locked' ? (a.value ? '上锁' : '开锁') : `${a.capability} → ${a.value}`;
-          return `<li>• <strong>${esc(nm)}</strong>：${esc(desc)}</li>`;
-        });
-        if (!riskItems.length && Array.isArray(res.trace)) {
-          res.trace.filter(s => s.kind === 'guard').forEach(s => {
-            riskItems.push(`<li>• <strong>${esc(s.title)}</strong>：${esc(s.detail)}</li>`);
-          });
-        }
-        actionsHTML = `
-          <div class="siri-risk-box" id="siriRiskBox">
-            <div class="siri-risk-head">
-              <span class="siri-risk-badge">安全二次确认</span>
-              <span>${esc(res.risk_summary || '确认执行以下高风险操作？')}</span>
-            </div>
-            ${riskItems.length ? `<ul class="siri-risk-list">${riskItems.join('')}</ul>` : ''}
-            <div class="siri-risk-acts">
-              <button type="button" class="btn-secondary" data-cf-no style="height:27px;padding:0 11px;font-size:.74rem">暂不执行</button>
-              <button type="button" class="btn-primary siri-risk-confirm" data-cf="${esc(res.confirm_token)}" style="height:27px;padding:0 12px;font-size:.74rem">确认执行</button>
-            </div>
-          </div>`;
-      } else if (res.options?.length) {
-        actionsHTML = `
-          <div class="siri-options">
-            ${res.options.map(o => `<button type="button" class="siri-opt-pill" data-siri-opt="${esc(o.text)}">${esc(o.label)}</button>`).join('')}
-          </div>`;
-      }
-
-      const suggestHTML = (res.suggest_scene && snapshot?.permissions?.canEditLayout) ? `
-        <div class="siri-suggest-scene" id="siriSuggestScene">
-          <span>顺手存成场景「${esc(res.suggest_scene.name)}」？</span>
-          <span class="siri-suggest-acts">
-            <button type="button" class="siri-opt-pill is-primary" data-save-suggest>保存</button>
-            <button type="button" class="siri-opt-pill" data-skip-suggest>不用</button>
-          </span>
-        </div>` : '';
-
-      const undoHTML = (res.undo_entry && snapshot?.permissions?.canEditLayout) ? `
-        <div class="siri-suggest-scene" id="siriUndoBox">
-          <span>${esc(res.undo_entry.summary)}</span>
-          <span class="siri-suggest-acts">
-            <button type="button" class="siri-opt-pill is-primary" data-undo-id="${esc(res.undo_entry.id)}">撤回恢复</button>
-          </span>
-        </div>` : '';
-
-      const insHTML = (res.inspection_alert && snapshot?.permissions?.canEditLayout) ? `
-        <div class="siri-suggest-scene" id="siriInsBox">
-          <span>需要一键处理吗？</span>
-          <span class="siri-suggest-acts">
-            <button type="button" class="siri-opt-pill is-primary" data-siri-ins-apply>一键关闭</button>
-            <button type="button" class="siri-opt-pill" data-siri-ins-skip>忽略</button>
-          </span>
-        </div>` : '';
-
-      const widgetsHTML = renderSiriWidgets(res.ui_widgets);
-      const jr = res.jev_routing;
-      const isLlmRoute = jr
-        ? jr.route !== 'local_rules'
-        : (res.tier_used === 'home_harness' || res.tier_used === 'local_vlm');
-      const totalMs = res.latency_ms != null ? `${res.latency_ms}ms` : (jr?.latency_ms != null ? `${jr.latency_ms}ms` : '');
-      const routeDotTitle = isLlmRoute ? `LLM 推理 · ${totalMs}`.trim() : `本地规则 · ${totalMs}`.trim();
-      const routeDotHTML = (jr || res.tier_used)
-        ? `<span class="siri-route-dot ${isLlmRoute ? 'is-llm' : 'is-local'}" title="${esc(routeDotTitle)}" aria-label="${isLlmRoute ? 'LLM 路由' : '本地路由'}"></span>`
-        : '';
-
-      box.innerHTML = `
-        <button type="button" class="siri-close" aria-label="关闭">✕</button>
-        ${(routeDotHTML || quoteText) ? `
-          <div class="siri-head">
-            ${routeDotHTML}
-            ${quoteText ? `<div class="siri-quote">“${esc(quoteText)}”</div>` : ''}
-          </div>` : ''}
-        ${traceHTML}
-        <div class="siri-reply">${renderMiniMarkdown(res.reply || res.explanation)}</div>
-        ${cardsHTML ? `<div class="siri-platter-list">${cardsHTML}</div>` : ''}
-        ${widgetsHTML}
-        ${actionsHTML}
-        ${suggestHTML}
-        ${undoHTML}
-        ${insHTML}
-      `;
-      box.hidden = false;
-
-      const undoBtn = box.querySelector('[data-undo-id]');
-      if (undoBtn) {
-        undoBtn.onclick = async () => {
-          try {
-            const uRes = await api.undoChange(currentKey, undoBtn.dataset.undoId);
-            applySnapshot(uRes.snapshot, false);
-            box.querySelector('#siriUndoBox')?.remove();
-            showToast(uRes.restored || '已撤回恢复');
-          } catch (err) { showToast(err.message, true); }
-        };
-      }
-      const siriInsApply = box.querySelector('[data-siri-ins-apply]');
-      if (siriInsApply) {
-        siriInsApply.onclick = async () => {
-          try {
-            const iRes = await api.applyInspection(currentKey);
-            applySnapshot(iRes.snapshot, false);
-            box.querySelector('#siriInsBox')?.remove();
-            showToast('已一键关闭');
-          } catch (err) { showToast(err.message, true); }
-        };
-      }
-      const siriInsSkip = box.querySelector('[data-siri-ins-skip]');
-      if (siriInsSkip) {
-        siriInsSkip.onclick = async () => {
-          try { applySnapshot(await api.dismissInspection(currentKey), false); } catch {}
-          box.querySelector('#siriInsBox')?.remove();
-        };
-      }
-
-      const saveSug = box.querySelector('[data-save-suggest]');
-      if (saveSug && res.suggest_scene) {
-        saveSug.onclick = async () => {
-          try {
-            const sg = res.suggest_scene;
-            const sid = `scene_${Date.now().toString(36)}`;
-            const saved = await api.saveScene(currentKey, {
-              id: sid, name: sg.name, kind: sg.kind || 'activity', scope: sg.scope || 'rooms',
-              enable_climate: false, actions: sg.actions
-            });
-            applySnapshot(saved.snapshot, false);
-            box.querySelector('#siriSuggestScene')?.remove();
-            showToast(`已存为场景「${sg.name}」`);
-          } catch (err) { showToast(err.message, true); }
-        };
-      }
-      const skipSug = box.querySelector('[data-skip-suggest]');
-      if (skipSug) skipSug.onclick = () => box.querySelector('#siriSuggestScene')?.remove();
-
-      if (trace.length) {
-        box.classList.add('is-harness-running');
-        const tBox = box.querySelector('#siriTraceBox');
-        const tBtn = box.querySelector('#siriTraceToggle');
-        const tLbl = box.querySelector('#siriTraceLabel');
-        const stepEls = [...box.querySelectorAll('.siri-step')];
-        tBtn.onclick = () => {
-          const collapsed = tBox.classList.toggle('is-collapsed');
-          tBtn.setAttribute('aria-expanded', String(!collapsed));
-        };
-        stepEls.forEach((row, idx) => {
-          row.onclick = () => focusSpatialStep(trace[idx]);
-        });
-        trace.forEach((st, idx) => {
-          const tid = setTimeout(() => {
-            stepEls.forEach((r, j) => r.classList.toggle('is-current', j === idx));
-            stepEls[idx]?.classList.add('is-visible');
-            if (tLbl) tLbl.textContent = idx + 1 < trace.length ? `正在协同 (${idx + 1}/${trace.length})` : `已完成 ${trace.length} 步协同`;
-            focusSpatialStep(st);
-          }, idx * 210);
-          traceTimers.push(tid);
-        });
-        traceTimers.push(setTimeout(() => {
-          stepEls.forEach(r => r.classList.remove('is-current'));
-          box.classList.remove('is-harness-running');
-        }, trace.length * 210 + 260));
-      }
-
-      box.querySelector('.siri-close').onclick = () => { clearTraceTimers(); box.hidden = true; };
-      box.querySelectorAll('[data-siri-dev]').forEach(pl => {
-        pl.onclick = () => {
-          activeDeviceId = pl.dataset.siriDev;
-          updateSelectionRing();
-          renderDevices();
-          repaint();
-        };
-      });
-      box.querySelectorAll('[data-siri-opt]').forEach(btn => {
-        btn.onclick = () => submitUtterance(btn.dataset.siriOpt);
-      });
-      const cfBtn = box.querySelector('[data-cf]');
-      if (cfBtn) {
-        cfBtn.onclick = async ev => {
-          const btn = ev.currentTarget;
-          btn.disabled = true;
-          try {
-            const cRes = await api.butlerConfirm(currentKey, btn.dataset.cf);
-            applySnapshot(cRes.snapshot, false);
-            showToast('已确认并执行');
-            renderSiriCard(quoteText, { reply: cRes.reply || cRes.explanation || '好的，已全部执行。', cards: [] });
-          } catch (err) {
-            btn.disabled = false;
-            showToast(err.message, true);
-          }
-        };
-      }
-      const cfNo = box.querySelector('[data-cf-no]');
-      if (cfNo) cfNo.onclick = () => { clearTraceTimers(); box.hidden = true; };
-    }
+    const { renderSiriThinking, renderSiriCard } = createAssistantCards({
+      el, esc, selection, roomOfPlanItem, updateSelectionRing, renderDevices, repaint, itemOrb,
+      api, applySnapshot, showToast, submitUtterance, getState: () => ({ localPlan, snapshot, currentKey })
+    });
 
     async function submitUtterance(rawText) {
       const text = (rawText || '').trim();
@@ -4850,7 +3585,7 @@
       let snapCam = camAttachment;
       if (!snapCam && wantsVisual) {
         const mentionedRoom = inferRoomFromUtterance(text);
-        const curCam = localPlan?.items.find(x => x.id === activeDeviceId && x.type === 'camera' && x.power && x.mode !== '隐私遮蔽');
+        const curCam = localPlan?.items.find(x => x.id === selection.active && x.type === 'camera' && x.power && x.mode !== '隐私遮蔽');
         if (curCam && !mentionedRoom) {
           snapCam = captureCameraDeviceFeed(curCam);
         } else {
@@ -4914,7 +3649,7 @@
       types = await api.types();
       const initial = await api.get(currentKey);
       applySnapshot(initial, true);
-      api.syncWeather(currentKey).then(r => { if (r?.snapshot) applySnapshot(r.snapshot, false); }).catch(() => {});
+      if (initial.role !== 'guest' && initial.climate?.sim_hour == null && !initial.climate?.weather_live) api.syncWeather(currentKey).then(r => { if (r?.snapshot) applySnapshot(r.snapshot, false); }).catch(() => {});
       setInterval(() => {
         if (!document.hidden && snapshot?.climate?.sim_hour == null && localScrubHour === null) {
           syncTimeOfDayAtmosphere();
@@ -4933,33 +3668,14 @@
         if (!walker && isScanMode()) { syncResidentActors(); repaint(); }
       });
 
-      setInterval(async () => {
-        if (document.hidden || busyDevices.size || installingBulb || sliderDrag) return;
-        const ae = document.activeElement;
-        if (ae && ae.tagName === 'INPUT') return;
-        try {
-          const v = await api.get(currentKey);
-          if (v.seq > (snapshot?.seq ?? 0)) {
-            applySnapshot(v, false);
-          } else if (
-            snapshot &&
-            (Object.keys(snapshot.overrides || {}).length ||
-             Object.keys(v.overrides || {}).length ||
-             Object.keys(snapshot.due || {}).length ||
-             Object.keys(v.due || {}).length ||
-             Object.keys(snapshot.grace_rooms || {}).length ||
-             Object.keys(v.grace_rooms || {}).length)
-          ) {
-            snapshot.overrides = v.overrides;
-            snapshot.device_overrides = v.device_overrides;
-            snapshot.due = v.due;
-            snapshot.grace_rooms = v.grace_rooms;
-            renderDevices();
-            renderTakeoverBar();
-            manageStudio?.refresh();
-          }
-        } catch {}
-      }, 2500);
+      observeHome({
+        api, current: () => snapshot,
+        paused: () => busyDevices.size || placingDevice || sliderDrag,
+        accept: (next, catalog) => {
+          if (catalog) types = catalog;
+          applySnapshot(next);
+        }
+      });
     }).catch(err => showToast(err.message, true));
 
   } catch (error) {

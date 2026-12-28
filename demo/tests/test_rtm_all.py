@@ -17,6 +17,9 @@ from PIL import Image
 DEMO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(DEMO_ROOT))
 
+import sys as _sys
+from pathlib import Path as _Path
+_sys.path.insert(0, str(_Path(__file__).resolve().parents[1] / "tests/reference"))
 from backend.api.http_server import SmartHomeApp
 from backend.common import Problem
 from backend.strategy.jev_adapter import IntelligentRouterPolicy, JEVPerceptionInput, StubJEVModelProvider
@@ -729,7 +732,7 @@ class TestSmartHomeRTM(unittest.TestCase):
             "api": {"common", "data", "device", "control", "strategy", "api"},
         }
         for layer, ok_deps in allowed.items():
-            for py in (DEMO_ROOT / "backend" / layer).glob("*.py"):
+            for py in (DEMO_ROOT / "tests/reference/backend" / layer).glob("*.py"):
                 tree = ast.parse(py.read_text(encoding="utf-8"))
                 for node in ast.walk(tree):
                     if isinstance(node, ast.ImportFrom) and node.module and node.module.startswith("backend."):

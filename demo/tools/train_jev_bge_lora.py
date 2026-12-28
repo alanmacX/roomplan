@@ -26,7 +26,7 @@ from safetensors import safe_open
 from tokenizers import Tokenizer
 
 DEMO_ROOT = Path(__file__).resolve().parents[1]
-WEIGHTS_DIR = DEMO_ROOT / "backend" / "strategy" / "jev_weights"
+WEIGHTS_DIR = DEMO_ROOT / "ai_service" / "jev_weights"
 BACKBONE_ID = "BAAI/bge-small-zh-v1.5"
 MAX_LEN = 64
 LORA_RANK = 16

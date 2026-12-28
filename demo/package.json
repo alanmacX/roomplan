@@ -1,0 +1,34 @@
+{
+  "name": "smart-home",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "build": "vite build",
+    "start": "npm run build && node backend/server.ts",
+    "check": "vue-tsc --noEmit",
+    "test": "node --test tests/*.test.ts",
+    "dev": "vite"
+  },
+  "dependencies": {
+    "@fastify/cookie": "^11.1.6",
+    "@fastify/static": "^8.3.0",
+    "csv-parse": "^7.0.3",
+    "fastify": "^5.12.10",
+    "lucide-vue-next": "^1.0.0",
+    "qrcode": "^1.5.4",
+    "vue": "^3.5.48",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.5",
+    "@types/qrcode": "^1.5.6",
+    "@vitejs/plugin-vue": "^6.1.2",
+    "prettier": "^3.10.3",
+    "typescript": "^5.9.3",
+    "vite": "^7.3.8",
+    "vue-tsc": "^3.4.5"
+  }
+}

@@ -1,0 +1,152 @@
+import {
+  type Row,
+  type Home,
+  Problem,
+  token,
+  isRow,
+  size,
+  hasValue,
+  contains,
+  integer,
+  randomInt,
+} from '../domain.ts';
+import { check_edit_permission, is_room_private } from './projection.ts';
+import { execute_action_batch } from './service.ts';
+export function create_guest_pass(home: Home, key: string, m: Row, body: Row, role: string): Row {
+  check_edit_permission(home, role);
+  let preset: any = String(body.preset ?? 'party');
+  if (!['party', 'stay', 'service'].includes(preset)) {
+    preset = 'party';
+  }
+  const rooms = m.plan.rooms ?? [];
+  let allow_voice: any;
+  let default_hours: any;
+  let default_label: any;
+  let default_rooms: any;
+
+  const open_rooms = rooms.filter((r) => !is_room_private(r));
+  let temp_bounds: any;
+  if (preset === 'stay') {
+    default_rooms = open_rooms.filter((r) => ['public', 'guest'].includes(r.zone)).map((r) => r.id);
+    [default_hours, default_label, temp_bounds, allow_voice] = [48, '亲友留宿', [22, 27], true];
+  } else if (preset === 'service') {
+    default_rooms = open_rooms.filter((r) => r.zone === 'public').map((r) => r.id);
+    [default_hours, default_label, temp_bounds, allow_voice] = [2, '家政服务', [24, 27], false];
+  } else {
+    default_rooms = open_rooms.filter((r) => r.zone === 'public').map((r) => r.id);
+    [default_hours, default_label, temp_bounds, allow_voice] = [4, '朋友聚会', [23, 27], true];
+  }
+  let allowed_rooms: any = body.allowed_rooms;
+  if (!Array.isArray(allowed_rooms) || !hasValue(allowed_rooms)) {
+    allowed_rooms = default_rooms;
+  }
+  const valid_rids = new Set<any>(open_rooms.map((r) => r.id));
+  allowed_rooms = allowed_rooms.filter((rid) => contains(valid_rids, rid));
+  if (!hasValue(allowed_rooms)) {
+    allowed_rooms = default_rooms;
+  }
+  const hours = Math.max(1, Math.min(168, integer(body.hours ?? default_hours)));
+  let pin: any = String(body.pin ?? '').trim();
+  if (!(/^\d+$/.test(pin) && size(pin) === 4 && !['2468', '1357', '0000'].includes(pin))) {
+    while (hasValue(true)) {
+      const cand = `${randomInt(9000) + 1000}`;
+      if (!['2468', '1357', '0000'].includes(cand)) {
+        pin = cand;
+        break;
+      }
+    }
+  }
+  const now = Date.now() / 1000;
+  const gp: Row = {
+    pass_id: 'gp_' + token(3),
+    preset: preset,
+    label: String(body.label ?? default_label).trim() || default_label,
+    pin: pin,
+    allowed_rooms: allowed_rooms,
+    temp_bounds: temp_bounds,
+    allow_voice: allow_voice,
+    allow_camera: false,
+    wifi_note: String(body.wifi_note ?? 'Home_5G')
+      .trim()
+      .slice(0, 40),
+    linked_scene_id: body.linked_scene_id || null,
+    created_at: now,
+    expires_at: now + hours * 3600,
+    active: true,
+  };
+  m.guest_pass = gp;
+  m.guest_requests = [];
+  home.repo.record_event(
+    key,
+    null,
+    'ok',
+    `已生成访客通行证「${gp.label}」（有效期 ${hours} 小时）`,
+    undefined,
+    'guest',
+  );
+  home.repo.write_model(key, m);
+  return gp;
+}
+
+export function revoke_guest_pass(home: Home, key: string, m: Row, role: string): string | null {
+  check_edit_permission(home, role);
+  const old = m.guest_pass;
+  const linked = isRow(old) ? old.linked_scene_id : null;
+  m.guest_pass = null;
+  m.guest_requests = [];
+  home.repo.record_event(key, null, 'ok', '已结束访客接待并收回临时通行证', undefined, 'guest');
+  home.repo.write_model(key, m);
+  return linked;
+}
+
+export function submit_guest_request(home: Home, key: string, m: Row, body: Row): Row {
+  const summary = String(body.summary ?? '')
+    .trim()
+    .slice(0, 80);
+  const actions = body.actions ?? [];
+  if (!hasValue(summary) || !Array.isArray(actions) || !hasValue(actions)) {
+    throw new Problem('请填写具体的临时申请内容。');
+  }
+  const req: Row = {
+    req_id: 'gr_' + token(3),
+    summary: summary,
+    actions: actions.slice(0, 6),
+    status: 'pending',
+    created_at: Date.now() / 1000,
+  };
+  const reqs = (m.guest_requests ??= []);
+  reqs.unshift(req);
+  m.guest_requests = reqs.slice(0, 12);
+  home.repo.record_event(key, null, 'ok', `访客发起临时申请：${summary}`, undefined, 'guest');
+  home.repo.write_model(key, m);
+  return req;
+}
+
+export function review_guest_request(
+  home: Home,
+  key: string,
+  m: Row,
+  req_id: string,
+  approve: boolean,
+  role: string,
+): Row {
+  check_edit_permission(home, role);
+  const reqs = m.guest_requests || [];
+  const req = reqs.find((r) => r.req_id === req_id) ?? null;
+  if (!hasValue(req)) {
+    throw new Problem('找不到该访客申请。', 404);
+  }
+  if (req.status !== 'pending') {
+    return req;
+  }
+  if (hasValue(approve)) {
+    execute_action_batch(home, key, m, req.actions ?? [], 'admin', 'guest_grant', '主人审批单次放行');
+    req.status = 'granted';
+    home.repo.record_event(key, null, 'ok', `已批准访客申请：${req.summary}`, undefined, 'guest');
+  } else {
+    req.status = 'denied';
+    home.repo.record_event(key, null, 'ok', `已婉拒访客申请：${req.summary}`, undefined, 'guest');
+  }
+  home.repo.write_model(key, m);
+  return req;
+}

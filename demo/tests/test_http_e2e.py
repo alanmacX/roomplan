@@ -1,29 +1,24 @@
 # -*- coding: utf-8 -*-
 """Real HTTP + Cookie Session End-to-End Integration Test Suite.
 
-Spins up an ephemeral ThreadingHTTPServer against a temporary SQLite database
+Spins up an ephemeral Fastify against a temporary SQLite database
 and verifies full REST/Cookie/RBAC/Pairing/High-Risk-Confirm/Cascade flows
 without calling external LLMs.
 """
 from __future__ import annotations
 
 import http.cookiejar
-from http.server import ThreadingHTTPServer
+import subprocess
 import json
 import os
 import pathlib
 import sys
 import tempfile
-import threading
 import unittest
 import urllib.error
 import urllib.request
 
 DEMO_ROOT = pathlib.Path(__file__).resolve().parents[1]
-if str(DEMO_ROOT) not in sys.path:
-    sys.path.insert(0, str(DEMO_ROOT))
-
-from backend.api.http_server import SmartHomeApp, SmartHomeHTTPHandler
 
 
 class _Client:
@@ -45,29 +40,59 @@ class _Client:
 
 class TestHTTPEndToEnd(unittest.TestCase):
     def setUp(self) -> None:
-        self._saved_env = {
-            k: os.environ.pop(k)
-            for k in ("DEEPSEEK_API_KEY", "HOME_LLM_API_KEY", "OPENAI_API_KEY", "HOME_LLM_BASE_URL", "HOME_VLM_BASE_URL")
-            if k in os.environ
-        }
-        self.tmp = tempfile.TemporaryDirectory()
-        self.db_path = pathlib.Path(self.tmp.name) / "http_e2e.sqlite3"
-        self.app = SmartHomeApp(root=DEMO_ROOT, db_path=self.db_path)
-        self.server = ThreadingHTTPServer(("127.0.0.1", 0), SmartHomeHTTPHandler)
-        self.server.app = self.app
-        self.server.verbose = False
-        self.port = self.server.server_address[1]
-        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
-        self.thread.start()
-        self.base_url = f"http://127.0.0.1:{self.port}"
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        env = dict(os.environ, HOME_AI_PYTHON=sys.executable, HF_HUB_OFFLINE="1")
+        for key in ("DEEPSEEK_API_KEY", "HOME_LLM_API_KEY", "OPENAI_API_KEY", "HOME_LLM_BASE_URL", "HOME_VLM_BASE_URL"):
+            env.pop(key, None)
+        server = subprocess.Popen(
+            ["node", "backend/server.ts", "--port", "0", "--db", str(pathlib.Path(tmp.name) / "http.sqlite3")],
+            cwd=DEMO_ROOT, env=env, stdout=subprocess.PIPE, text=True,
+        )
+        self.addCleanup(server.stdout.close)
+        self.addCleanup(server.wait, 10)
+        self.addCleanup(server.terminate)
+        self.base_url = server.stdout.readline().strip()
+        self.assertTrue(self.base_url.startswith("http://127.0.0.1:"))
 
-    def tearDown(self) -> None:
-        self.server.shutdown()
-        self.server.server_close()
-        self.app.repo.db.close()
-        self.tmp.cleanup()
-        for k, v in self._saved_env.items():
-            os.environ[k] = v
+    def test_session_local_actor_and_shared_plan_version(self):
+        path = "/api/plans/house"
+        first, second = _Client(self.base_url), _Client(self.base_url)
+        for client in (first, second):
+            self.assertEqual(client.req("POST", "/api/login", {"pin": "2468"})[0], 200)
+        original = first.req("GET", path)[1]
+        second_view = second.req("GET", path)[1]
+        actor = next(m["id"] for m in original["members"] if m["id"] != original["active_member_id"])
+        self.assertEqual(first.req("GET", path + "?since=" + original["version"])[1], {"unchanged": True})
+        changed = first.req("POST", path + "/members/active", {"member_id": actor})[1]["snapshot"]
+        self.assertEqual(changed["active_member_id"], actor)
+        self.assertNotEqual(changed["version"], original["version"])
+        self.assertEqual(second.req("GET", path)[1]["active_member_id"], second_view["active_member_id"])
+        rule = {"id": "shared", "name": "测试规则", "trigger": {"kind": "time", "hour": 8.5},
+                "action_type": "device", "device_id": "living-lamp",
+                "actions": [{"capability": "power", "value": True}]}
+        self.assertEqual(first.req("POST", path + "/automations", rule)[0], 200)
+        updated = second.req("GET", path + "?since=" + second_view["version"])[1]
+        self.assertIn("shared", {r["id"] for r in updated["automations"]})
+        self.assertIn("time", updated["rule_schema"]["triggers"])
+        self.assertEqual(updated["active_member_id"], second_view["active_member_id"])
+
+    def test_pass_scope_revocation_and_private_configuration(self):
+        path = "/api/plans/house"
+        owner, guest = _Client(self.base_url), _Client(self.base_url)
+        owner.req("POST", "/api/login", {"pin": "2468"})
+        grant = owner.req("POST", path + "/guest/pass", {"preset": "service"})[1]["guest_pass"]
+        self.assertEqual(guest.req("POST", "/api/login", {"pin": grant["pin"]})[0], 200)
+        snap = guest.req("GET", path)[1]
+        self.assertNotIn("pin", snap["guest_pass"])
+        self.assertFalse(snap["automations"])
+        self.assertFalse(snap["scenes"])
+        self.assertFalse(snap["members"])
+        for suffix in ("/automations", "/scenes", "/export?format=json"):
+            self.assertEqual(guest.req("GET", path + suffix)[0], 403)
+        self.assertEqual(guest.req("GET", "/api/plans/apartment")[0], 403)
+        self.assertEqual(owner.req("DELETE", path + "/guest/pass")[0], 200)
+        self.assertEqual(guest.req("GET", path)[0], 403)
 
     def test_http_full_stack_rbac_pairing_high_risk_and_cascade(self) -> None:
         admin = _Client(self.base_url)

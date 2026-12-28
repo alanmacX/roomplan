@@ -1,0 +1,121 @@
+import { type Row, type Home, room_for_item, hasValue } from '../domain.ts';
+import { get_types } from '../device/registry.ts';
+
+// Rated W, standby W, battery Wh. These are simulation defaults, not meter readings.
+const defaults: Record<string, number[]> = {
+  lamp: [24, 0.3],
+  ac: [1500, 2],
+  curtain: [45, 0.4],
+  camera: [8, 1],
+  switch: [1, 0.2],
+  sensor: [0.002, 0.001, 5],
+  lock: [0.04, 0.01, 16],
+  outlet: [100, 0.5],
+  purifier: [60, 1],
+  dehumidifier: [300, 1],
+  humidifier: [35, 0.5],
+  floor_heat: [1800, 2],
+  fan: [60, 0.5],
+  speaker: [20, 1],
+  vacuum: [45, 0.4, 65],
+};
+export function day(t: number) {
+  const d = new Date(t);
+  return [
+    d.getFullYear(),
+    String(d.getMonth() + 1).padStart(2, '0'),
+    String(d.getDate()).padStart(2, '0'),
+  ].join('-');
+}
+export function measure(home: Home, key: string, m: Row, s: Row, now: number) {
+  const db = home.repo.db,
+    types = get_types(home);
+  const devices: Row[] = [];
+  const add = db.prepare(
+    'INSERT INTO usage_daily VALUES (?,?,?,?,?,?) ON CONFLICT DO UPDATE SET kwh=kwh+excluded.kwh,cost=cost+excluded.cost',
+  );
+  for (const item of m.plan.items) {
+    const spec = types[item.type];
+    if (!spec || (!defaults[item.type] && !Object.keys(spec.caps ?? {}).length)) continue;
+    const [rated, idle, capacity = 0] = defaults[item.type] ?? [10, 0.3];
+    const room = room_for_item(m.plan, item);
+    const prev = Object.hasOwn(s.devices, item.id) ? s.devices[item.id] : null;
+    const d: Row = prev?.type === item.type ? prev : { rated, idle, capacity, battery: 100, since: now };
+    // Only integrate observed intervals. Never bill time while the simulator was stopped.
+    let t = now - d.ts <= 10000 ? d.ts : now;
+    if (t === now && d.ts !== now) d.since = now;
+    while (t < now) {
+      const date = new Date(t);
+      const end = Math.min(now, date.setHours(24, 0, 0, 0));
+      const wh = (d.watts * (end - t)) / 3600000;
+      if (d.capacity) d.battery = Math.max(0, d.battery - (wh * 100) / d.capacity);
+      else if (wh) add.run(key, day(t), item.id, d.room, wh / 1000, (wh * s.price) / 1000);
+      t = end;
+    }
+    const on = item.power ?? item.running ?? ['lock', 'sensor'].includes(item.type);
+    if (!on || !d.on) d.since = now;
+    let load = item.level != null ? item.level / 100 : 1;
+    if (item.type === 'ac') load = 0.2 + Math.min(0.8, Math.abs(m.climate.indoor - item.target) / 8);
+    if (typeof item.fan_speed === 'number') load = item.fan_speed / 5;
+    if (!Number.isFinite(load)) load = 1;
+    const watts =
+      d.capacity && d.battery <= 0
+        ? 0
+        : on
+          ? d.idle + (d.rated - d.idle) * Math.min(1, Math.max(0, load))
+          : d.idle;
+    const sleepersInRoom =
+      !!room &&
+      (m.members ?? []).some(
+        (mb) => mb.presence === 'home' && mb.sleeping && mb.bedroom_id === room.id,
+      );
+    const arrivingInRoom =
+      !!room &&
+      ['ac', 'floor_heat'].includes(item.type) &&
+      (m.members ?? []).some((mb) => mb.presence === 'arriving' && mb.bedroom_id === room.id);
+    const vacant = !!room && !hasValue(m.occupied[room.id]) && !room.sleep && !sleepersInRoom && !arrivingInRoom;
+    const waste = on && vacant && ['ac', 'lamp', 'fan', 'floor_heat', 'purifier'].includes(item.type);
+    const alerts: string[] = [];
+    if (waste) alerts.push('无人运行');
+    if (on && now - d.since >= s.hours * 3600000) alerts.push('长时间运行');
+    if (d.capacity && d.battery <= 20) alerts.push('低电量');
+    if (!d.capacity && watts >= s.threshold) alerts.push('功率过高');
+    if (alerts.length && alerts.join() !== d.alerts?.join())
+      home.repo.record_event(key, item.id, 'ok', item.name + ' · ' + alerts.join(' · '), null, 'strategy');
+    devices.push(
+      Object.assign(d, {
+        name: item.name,
+        id: item.id,
+        type: item.type,
+        room: room?.id ?? '',
+        roomName: room?.name ?? '—',
+        watts,
+        on,
+        alerts,
+        ts: now,
+        waste,
+      }),
+    );
+  }
+  s.devices = Object.fromEntries(devices.map((d) => [d.id, d]));
+  const totals = db
+    .prepare(
+      'SELECT device,sum(kwh) kwh,sum(cost) cost FROM usage_daily WHERE plan=? AND day=? GROUP BY device',
+    )
+    .all(key, day(now));
+  const byId = new Map(totals.map((x) => [x.device, x]));
+  for (const d of devices)
+    Object.assign(d, { kwh: byId.get(d.id)?.kwh ?? 0, cost: byId.get(d.id)?.cost ?? 0 });
+  s.total = {
+    watts: devices.reduce((a, d) => a + (d.capacity ? 0 : d.watts), 0),
+    kwh: totals.reduce((a, d) => a + Number(d.kwh), 0),
+    cost: totals.reduce((a, d) => a + Number(d.cost), 0),
+  };
+}
+export function history(home: Home, key: string) {
+  return home.repo.db
+    .prepare(
+      "SELECT day,device,room,kwh,cost FROM usage_daily WHERE plan=? AND day>=date('now','localtime','-1 year') ORDER BY day",
+    )
+    .all(key);
+}

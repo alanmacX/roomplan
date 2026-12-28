@@ -1,0 +1,137 @@
+{
+  "62198340": {
+    "setup_code": "6219-8340",
+    "code": "dehumidifier",
+    "name": "新风除湿机",
+    "category": "climate",
+    "capabilities": [
+      {
+        "key": "power",
+        "label": "电源",
+        "kind": "bool",
+        "default": false
+      },
+      {
+        "key": "mode",
+        "label": "运行模式",
+        "kind": "enum",
+        "options": [
+          "自动",
+          "除湿",
+          "干衣",
+          "静音"
+        ]
+      },
+      {
+        "key": "target_rh",
+        "label": "目标湿度",
+        "kind": "range",
+        "min": 35,
+        "max": 75,
+        "unit": "%",
+        "default": 50
+      }
+    ],
+    "ts": 0
+  },
+  "59103348": {
+    "setup_code": "5910-3348",
+    "code": "camera",
+    "name": "智能室内摄像头",
+    "category": "security",
+    "capabilities": [
+      {
+        "key": "power",
+        "label": "镜头开关",
+        "kind": "bool",
+        "default": true
+      },
+      {
+        "key": "mode",
+        "label": "看护模式",
+        "kind": "enum",
+        "options": [
+          "实时看护",
+          "移动侦测",
+          "隐私遮蔽"
+        ]
+      },
+      {
+        "key": "pan",
+        "label": "云台水平角",
+        "kind": "range",
+        "min": -60,
+        "max": 60,
+        "unit": "°",
+        "default": 0
+      },
+      {
+        "key": "night_vision",
+        "label": "红外夜视",
+        "kind": "enum",
+        "options": [
+          "自动",
+          "开启",
+          "关闭"
+        ]
+      }
+    ],
+    "ts": 0
+  },
+  "90124401": {
+    "setup_code": "9012-4401",
+    "code": "lock",
+    "name": "智能门锁",
+    "category": "security",
+    "ts": 0
+  },
+  "71205508": {
+    "setup_code": "7120-5508",
+    "code": "outlet",
+    "name": "智能插座",
+    "category": "power",
+    "ts": 0
+  },
+  "33812094": {
+    "setup_code": "3381-2094",
+    "code": "fan",
+    "name": "智能落地扇",
+    "category": "hvac",
+    "ts": 0
+  },
+  "44189920": {
+    "setup_code": "4418-9920",
+    "code": "speaker",
+    "name": "智能音箱",
+    "category": "media",
+    "ts": 0
+  },
+  "66507183": {
+    "setup_code": "6650-7183",
+    "code": "vacuum",
+    "name": "扫拖机器人",
+    "category": "appliance",
+    "ts": 0
+  },
+  "51428830": {
+    "setup_code": "5142-8830",
+    "code": "humidifier",
+    "name": "智能加湿器",
+    "category": "air",
+    "ts": 0
+  },
+  "77319042": {
+    "setup_code": "7731-9042",
+    "code": "purifier",
+    "name": "空气净化器",
+    "category": "air",
+    "ts": 0
+  },
+  "88401265": {
+    "setup_code": "8840-1265",
+    "code": "floor_heat",
+    "name": "智能地暖",
+    "category": "hvac",
+    "ts": 0
+  }
+}

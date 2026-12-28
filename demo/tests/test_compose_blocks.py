@@ -10,6 +10,9 @@ DEMO_ROOT = pathlib.Path(__file__).resolve().parents[1]
 if str(DEMO_ROOT) not in sys.path:
     sys.path.insert(0, str(DEMO_ROOT))
 
+import sys as _sys
+from pathlib import Path as _Path
+_sys.path.insert(0, str(_Path(__file__).resolve().parents[1] / "tests/reference"))
 from backend.api.http_server import SmartHomeApp
 from backend.common import room_for_item
 from backend.strategy.harness import HomeToolset, needs_agent_harness

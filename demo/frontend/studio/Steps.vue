@@ -260,13 +260,34 @@ function canDeleteRoot(n: any) {
                 <span class="phrase-text">否则如果</span>
                 <span
                   class="operand"
-                  :class="{ empty: !child(n, 'IF' + k.slice(2)), 'is-compound': !!child(n, 'IF' + k.slice(2))?.inputs }"
+                  :class="{
+                    empty: !child(n, 'IF' + k.slice(2)),
+                    'is-compound': !!child(n, 'IF' + k.slice(2))?.inputs,
+                    'drag-over': f.hoverSlot.value === n.id + ':IF' + k.slice(2),
+                    'drop-ready': f.isDraggingExpr.value && !child(n, 'IF' + k.slice(2)),
+                  }"
+                  @dragover.stop.prevent="f.hoverSlot.value = n.id + ':IF' + k.slice(2)"
+                  @dragleave.stop="f.hoverSlot.value === n.id + ':IF' + k.slice(2) && (f.hoverSlot.value = '')"
+                  @drop.stop.prevent="f.drop({ parent: n, key: 'IF' + k.slice(2), value: true })"
                 >
-                  <Fields
-                    v-if="child(n, 'IF' + k.slice(2))"
-                    :node="child(n, 'IF' + k.slice(2))"
-                    :key="child(n, 'IF' + k.slice(2))!.id"
-                  />
+                  <template v-if="child(n, 'IF' + k.slice(2))">
+                    <span class="expr-chip" :class="{ 'is-op': child(n, 'IF' + k.slice(2))?.type === 'logic_operation' }">
+                      <Fields
+                        :node="child(n, 'IF' + k.slice(2))"
+                        :key="child(n, 'IF' + k.slice(2))!.id"
+                        :slot-target="{ parent: n, key: 'IF' + k.slice(2), value: true }"
+                      />
+                      <button
+                        type="button"
+                        class="expr-del-btn"
+                        title="移除此项"
+                        aria-label="移除此项"
+                        @click.stop="f.removeExprAt({ parent: n, key: 'IF' + k.slice(2), value: true })"
+                      >
+                        <X :size="10" />
+                      </button>
+                    </span>
+                  </template>
                   <button
                     v-else
                     type="button"
@@ -293,8 +314,36 @@ function canDeleteRoot(n: any) {
           <div v-if="n.type === 'procedures_defreturn'" class="nested return-row cat-var">
             <div class="phrase">
               <span class="phrase-text">返回结果</span>
-              <span class="operand" :class="{ empty: !child(n, 'RETURN'), 'is-compound': !!child(n, 'RETURN')?.inputs }">
-                <Fields v-if="child(n, 'RETURN')" :node="child(n, 'RETURN')" :key="child(n, 'RETURN')!.id" />
+              <span
+                class="operand"
+                :class="{
+                  empty: !child(n, 'RETURN'),
+                  'is-compound': !!child(n, 'RETURN')?.inputs,
+                  'drag-over': f.hoverSlot.value === n.id + ':RETURN',
+                  'drop-ready': f.isDraggingExpr.value && !child(n, 'RETURN'),
+                }"
+                @dragover.stop.prevent="f.hoverSlot.value = n.id + ':RETURN'"
+                @dragleave.stop="f.hoverSlot.value === n.id + ':RETURN' && (f.hoverSlot.value = '')"
+                @drop.stop.prevent="f.drop({ parent: n, key: 'RETURN', value: true })"
+              >
+                <template v-if="child(n, 'RETURN')">
+                  <span class="expr-chip">
+                    <Fields
+                      :node="child(n, 'RETURN')"
+                      :key="child(n, 'RETURN')!.id"
+                      :slot-target="{ parent: n, key: 'RETURN', value: true }"
+                    />
+                    <button
+                      type="button"
+                      class="expr-del-btn"
+                      title="移除此项"
+                      aria-label="移除此项"
+                      @click.stop="f.removeExprAt({ parent: n, key: 'RETURN', value: true })"
+                    >
+                      <X :size="10" />
+                    </button>
+                  </span>
+                </template>
                 <button
                   v-else
                   type="button"

@@ -325,7 +325,7 @@ h2, p { margin: 0; }
 }
 
 .stage-toast {
-  position: absolute;
+  position: fixed;
   bottom: 78px;
   left: calc((100% - var(--rail-reserve)) / 2);
   transform: translate3d(-50%, 0, 0);
@@ -333,12 +333,17 @@ h2, p { margin: 0; }
   border-radius: 999px;
   font-size: 0.82rem;
   color: #fff;
-  background: rgba(24, 34, 44, 0.82);
+  background: rgba(24, 34, 44, 0.86);
   -webkit-backdrop-filter: blur(18px);
   backdrop-filter: blur(18px);
   pointer-events: none;
-  z-index: 10;
+  z-index: 90;
   animation: toastFloatIn 0.26s var(--ease-spring);
+}
+dialog .stage-toast {
+  position: absolute;
+  left: 50%;
+  bottom: 18px;
 }
 .stage-toast.is-bad { background: rgba(185, 42, 34, 0.88); }
 @keyframes toastFloatIn {
@@ -956,6 +961,9 @@ body { transition: background 0.35s ease; }
 .seg-bar button:active:not(:disabled) { transform: scale(0.95); }
 .scene-bar button:hover:not([aria-pressed="true"]) { color: var(--glass-strong); }
 .seg-bar button:hover:not([aria-pressed="true"]) { color: var(--ink); }
+:root[data-theme='night'] .modal-sheet .seg-bar { background: rgba(255, 255, 255, 0.08); }
+:root[data-theme='night'] .modal-sheet .seg-bar button { color: var(--glass-sub); }
+:root[data-theme='night'] .modal-sheet .seg-bar button:hover:not([aria-pressed="true"]) { color: var(--glass-strong); }
 .scene-bar:not(.has-pill-thumb) button[aria-pressed="true"],
 .seg-bar:not(.has-pill-thumb) button[aria-pressed="true"] {
   background: #fff;
@@ -2496,17 +2504,17 @@ body { transition: background 0.35s ease; }
 }
 .llm-test-bar.is-ok {
   background: rgba(16, 185, 129, 0.14);
-  color: #047857;
-}
-:root[data-theme='night'] .llm-test-bar.is-ok {
   color: #6ee7b7;
+}
+:root[data-theme='day'] .llm-test-bar.is-ok {
+  color: #047857;
 }
 .llm-test-bar.is-err {
   background: rgba(239, 68, 68, 0.14);
-  color: #b91c1c;
-}
-:root[data-theme='night'] .llm-test-bar.is-err {
   color: #fca5a5;
+}
+:root[data-theme='day'] .llm-test-bar.is-err {
+  color: #b91c1c;
 }
 .llm-foot {
   display: flex;
@@ -4217,7 +4225,8 @@ dialog::backdrop,
 }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
 @media (prefers-reduced-transparency: reduce) {
-  .glass, .glass-popover-menu { background: #edf2f4; -webkit-backdrop-filter: none; backdrop-filter: none; }
+  .glass, .glass-popover-menu { background: var(--surface-modal, #edf2f4); -webkit-backdrop-filter: none; backdrop-filter: none; }
+  :root[data-theme='night'] .glass, :root[data-theme='night'] .glass-popover-menu { background: #1e2836; }
 }
 
 /* Room device controls and automatic rules */
@@ -5131,6 +5140,95 @@ dialog::backdrop,
 .details :is(.swatch-bar, .seg-bar) button[aria-pressed=true] { color: #152a3c; z-index: 2; }
 .details :is(.swatch-bar, .seg-bar) .seg-pill-thumb { z-index: 0; }
 .hud-pop.glass { background: var(--glass-heavy); box-shadow: var(--elev-pop); }
+
+/* Keep filter popover legible and unclipped when result count is small */
+.manage-scroll:has(.mg-filter-pop) {
+  mask-image: none;
+  -webkit-mask-image: none;
+  padding-bottom: 260px;
+}
+
+/* Night mode surface consistency (no blinding white tiles or dark-on-dark controls) */
+:root[data-theme='night'] .seg-pill-thumb {
+  background: rgba(255, 255, 255, 0.18);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 4px 12px rgba(0, 0, 0, 0.28);
+}
+:root[data-theme='night'] .scene-bar button[aria-pressed="true"],
+:root[data-theme='night'] .seg-bar button[aria-pressed="true"],
+:root[data-theme='night'] .view-switch button[aria-pressed="true"],
+:root[data-theme='night'] .scene-bar:not(.has-pill-thumb) button[aria-pressed="true"],
+:root[data-theme='night'] .seg-bar:not(.has-pill-thumb) button[aria-pressed="true"] {
+  background: rgba(255, 255, 255, 0.16);
+  color: #f8fafc;
+}
+:root[data-theme='night'] .acc-tile.is-on {
+  background: linear-gradient(155deg, rgba(255, 255, 255, 0.17) 0%, rgba(255, 255, 255, 0.11) 100%);
+  border-color: rgba(255, 255, 255, 0.20);
+  color: #f8fafc;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.2), var(--elev-micro);
+}
+:root[data-theme='night'] .acc-tile.is-on .acc-name {
+  color: #f8fafc;
+}
+:root[data-theme='night'] .acc-tile.is-on .acc-val {
+  color: rgba(226, 232, 240, 0.76);
+}
+:root[data-theme='night'] .acc-tile.is-on:hover {
+  background: rgba(255, 255, 255, 0.21);
+}
+:root[data-theme='night'] .acc-tile.is-expanded.is-on {
+  border-color: rgba(255, 255, 255, 0.30);
+}
+:root[data-theme='night'] .acc-tile.is-on .acc-chevron {
+  color: rgba(241, 245, 249, 0.72);
+}
+:root[data-theme='night'] .ctrl-area.acc-drawer.is-on {
+  background: linear-gradient(155deg, rgba(255, 255, 255, 0.14) 0%, rgba(255, 255, 255, 0.09) 100%);
+  border-color: rgba(255, 255, 255, 0.20);
+  color: #f1f5f9;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16), var(--elev-micro);
+}
+:root[data-theme='night'] .ctrl-area.acc-drawer.is-on .thick-slider {
+  background: rgba(255, 255, 255, 0.12);
+}
+:root[data-theme='night'] .ctrl-area.acc-drawer.is-on .thick-slider-overlay {
+  color: #f8fafc;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
+}
+:root[data-theme='night'] .ctrl-area.acc-drawer.is-on .swatch-bar,
+:root[data-theme='night'] .ctrl-area.acc-drawer.is-on .seg-bar,
+:root[data-theme='night'] .ctrl-area.acc-drawer.is-on .thermo-row,
+:root[data-theme='night'] .ctrl-area.acc-drawer.is-on .ctrl-ov-row {
+  background: rgba(255, 255, 255, 0.10);
+  border-color: rgba(255, 255, 255, 0.14);
+  color: #f1f5f9;
+}
+:root[data-theme='night'] .ctrl-area.acc-drawer.is-on .swatch-btn,
+:root[data-theme='night'] .ctrl-area.acc-drawer.is-on .seg-bar button {
+  color: rgba(241, 245, 249, 0.84);
+}
+:root[data-theme='night'] .ctrl-area.acc-drawer .swatch-btn[aria-pressed="true"],
+:root[data-theme='night'] .ctrl-area.acc-drawer .seg-bar button[aria-pressed="true"] {
+  color: #f8fafc;
+  background: rgba(255, 255, 255, 0.18);
+}
+:root[data-theme='night'] .ctrl-area.acc-drawer.is-on .cat-inline-ctrl {
+  color: #f1f5f9;
+  background: rgba(255, 255, 255, 0.08);
+  border-color: rgba(255, 255, 255, 0.12);
+}
+:root[data-theme='day'] .cat-dev-row {
+  background: rgba(255, 255, 255, 0.56);
+  border-color: rgba(15, 23, 42, 0.06);
+}
+:root[data-theme='day'] .cat-dev-row:hover {
+  background: rgba(255, 255, 255, 0.78);
+}
+:root[data-theme='day'] .cat-dev-orb,
+:root[data-theme='day'] .cat-room-tag {
+  background: rgba(15, 23, 42, 0.08);
+}
+
 @media(max-width:679px) {
   .map-portraits button { width: 34px; height: 34px; }
   .map-portraits .user-av-tag { font-size: 12px; }

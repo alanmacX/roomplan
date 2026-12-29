@@ -96,8 +96,59 @@ export function createAutomationEditor({ ctx, state, esc, stage, render, getItem
         return `${summarizeExpr(c('IF'))} 持续 ${f.SECONDS}s`;
       case 'room_state':
         return `${rmName(f.ROOM)}${{ occupied: '有人', sleep: '免打扰', private: '隐私', manual_override: '手动接管' }[f.KEY] || f.KEY}`;
-      case 'read_device':
-        return `${devName(f.ID)}.${f.CAP}`;
+      case 'read_device': {
+        const capLabels: Record<string, string> = {
+          power: '开关', level: '亮度', target: '温度', mode: '模式', position: '开合',
+          occupied: '有人', temperature: '温度', humidity: '湿度', lux: '照度', online: '在线',
+          distance_m: '距家距离', moving_toward_home: '回家途中', zone: '分区',
+          open: '开闭', in_bed: '在床', sleep_stage: '睡眠阶段', last_action: '按键',
+          leak: '漏水', smoke_alarm: '烟雾告警', gas_ppm: '燃气', co2_ppm: 'CO₂', pm25: 'PM2.5', voc: 'TVOC',
+          last_unlock_method: '开锁方式', door_open: '门扇', tamper: '防撬',
+        };
+        return `${devName(f.ID)} ${capLabels[f.CAP] || f.CAP}`;
+      }
+      case 'geofence_distance': {
+        const who = f.WHO === 'all' ? '全员' : f.WHO === 'any' ? '任意成员' : f.WHO;
+        const dir = f.DIR === 'approaching' ? '回家途中' : f.DIR === 'leaving' ? '离家途中' : '';
+        return `${who}距家 ${f.OP === 'GTE' ? '≥' : '≤'} ${f.METERS}m${dir ? ' · ' + dir : ''}`;
+      }
+      case 'lock_unlock': {
+        const who = !f.WHO || f.WHO === 'any' ? '任意成员' : f.WHO;
+        const method = !f.METHOD || f.METHOD === 'any' ? '任意方式' : f.METHOD;
+        return `${who}通过${method}开门`;
+      }
+      case 'button_press': {
+        const btn = !f.ID || f.ID === 'any' ? '任意无线开关' : devName(f.ID);
+        return `${btn}${f.ACTION || '单击'}`;
+      }
+      case 'sleep_detect': {
+        const who = f.WHO === 'all' ? '全员' : f.WHO === 'any' ? '任意成员' : f.WHO;
+        const stMap = { in_bed: '在床', asleep: '已入睡', deep_sleep: '深睡', out_of_bed: '离床清醒' };
+        return `${who}${stMap[f.STATE] || f.STATE}`;
+      }
+      case 'member_event':
+        return `任意成员${memberEventNames[f.EVENT] || f.EVENT}`;
+      case 'person_event':
+        return `${f.MEMBER || '成员'}${memberEventNames[f.EVENT] || f.EVENT}`;
+      case 'member_state':
+        return `${f.MEMBER || '成员'}${{ home: '在家', away: '离家', sleep: '睡眠', awake: '清醒' }[f.STATE] || f.STATE}`;
+      case 'meter': {
+        const kMap = { watts: '功率', kwh: '今日电量', budget_pct: '预算占用', battery: '电量' };
+        return `${f.ID === '*' ? '全屋' : devName(f.ID)}${kMap[f.KEY] || f.KEY}`;
+      }
+      case 'energy_state':
+        return (
+          {
+            over_threshold: '功率超上限',
+            over_budget: '用电超预算',
+            has_waste: '有闲置设备',
+            any_low_battery: '有设备低电量',
+          }[f.KEY] || f.KEY
+        );
+      case 'changed':
+        return `${summarizeExpr(c('VALUE'))}变化`;
+      case 'changed_to':
+        return `${summarizeExpr(c('A'))}变为${summarizeExpr(c('B'))}`;
       case 'logic_negate':
         return `非(${summarizeExpr(c('BOOL'))})`;
       case 'logic_operation':
@@ -257,7 +308,7 @@ export function createAutomationEditor({ ctx, state, esc, stage, render, getItem
           <p>${esc(describeRule(rule))}</p></div>
           <div class="mg-head-links"><button type="button" role="switch" class="ui-switch" aria-checked="${Boolean(rule.enabled)}" data-rule-toggle ${busy} aria-label="${rule.enabled ? '停用' : '启用'}规则"></button>
             <button type="button" class="mg-act-btn" data-rule-edit ${busy}>编辑</button>
-            ${rule.builtin ? '' : `<button type="button" class="mg-act-btn danger" data-rule-delete ${busy}>删除</button>`}
+            <button type="button" class="mg-act-btn danger" data-rule-delete ${busy}>删除</button>
           </div>
         </article>`,
           )
@@ -292,7 +343,7 @@ export function createAutomationEditor({ ctx, state, esc, stage, render, getItem
         rule.enabled ? '规则已关闭' : '规则已开启',
       );
     }
-    if (t.closest('[data-rule-delete]') && rule && !rule.builtin) {
+    if (t.closest('[data-rule-delete]') && rule) {
       return updateRules(() => ctx.api.deleteAutomation(ctx.getKey(), rule.id), '规则已删除');
     }
     if (t.closest('[data-rule-reset]')) {

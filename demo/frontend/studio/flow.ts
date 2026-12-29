@@ -80,7 +80,7 @@ export const labels: Record<string, string> = {
   room_state: '房间免打扰 / 隐私',
   clock: '当前时刻 (小时)',
   meter: '功率 / 用电量',
-  energy_state: '用电 / 峰谷电 / 预算状态',
+  energy_state: '用电 / 功率上限 / 预算状态',
   energy_shed: '节能降载策略',
   device_multi: '控制单台设备',
   set_device: '按表达式设置属性',
@@ -150,8 +150,8 @@ export const keywords: Record<string, string> = {
   presence: '人 在场 有人 无人 传感器',
   room_state: '房间 免打扰 手动 接管 隐私 访客',
   clock: '时间 小时 钟点',
-  meter: '功耗 功率 用电 电费 电池 电量 预算',
-  energy_state: '功率 超上限 预算 峰电 谷电 浪费 低电量 用电',
+  meter: '功耗 功率 用电 电池 电量 预算',
+  energy_state: '功率 超上限 预算 浪费 低电量 用电',
   energy_shed: '节能 降载 省电 关闭 闲置 空调',
   device_multi: '灯 空调 窗帘 摄像头 净化器 多个 属性',
   set_device: '灯 空调 窗帘 摄像头 开关 亮度 温度 模式',
@@ -673,7 +673,7 @@ export function flow(data: any, notify: () => void) {
     walk(cloned);
     return cloned;
   }
-  function insert(type: string, at = target.value, source?: Block) {
+  function insert(type: string, at = target.value, source?: Block, init?: (n: Block) => void) {
     if (at?.value !== true && expression(type)) return;
     if (at?.value && !expression(type)) return;
     if (source && at) {
@@ -687,6 +687,7 @@ export function flow(data: any, notify: () => void) {
     let selected = '';
     commit(() => {
       const n = source ?? create(type);
+      if (init) init(n);
       if (source) {
         detach(n);
         delete n.next;

@@ -49,9 +49,14 @@ export function createFamilyView({ ctx, state, esc, getRooms, getItems = () => [
     const enriched = rooms.map(r => {
       const roomItems = items.filter(it => {
         const rm = ctx.roomOfPlanItem(it);
-        return rm?.id === r.id && (Object.keys(types[it.type]?.caps || {}).length > 0 || it.type === 'sensor');
+        const spec = types[it.type];
+        return (
+          rm?.id === r.id &&
+          !spec?.non_spatial &&
+          (Object.keys(spec?.caps || {}).length > 0 || Boolean(spec?.readonly) || it.type === 'sensor')
+        );
       });
-      const controllable = roomItems.filter(it => it.type !== 'sensor');
+      const controllable = roomItems.filter(it => it.type !== 'sensor' && !types[it.type]?.readonly);
       const onDevices = controllable.filter(it => Boolean(it.power ?? (it.position != null ? it.position > 0 : it.running)));
       const hasOffable = controllable.some(it => it.type !== 'lock' && !(types[it.type]?.automation_roles || []).includes('security') && it.power === true && devOvs[it.id]?.kind !== 'pinned');
       const isOcc = Boolean(occMap[r.id]);
@@ -189,13 +194,15 @@ export function createFamilyView({ ctx, state, esc, getRooms, getItems = () => [
                     ${roomItems.length ? `
                       <div class="mg-room-dev-chips">
                         ${roomItems.map(it => {
-                          const isSensor = it.type === 'sensor';
+                          const spec = types[it.type];
+                          const isSensor = it.type === 'sensor' || Boolean(spec?.readonly);
                           const fault = (it.sim_fault || 'ok') !== 'ok';
                           const isOn = isSensor ? !fault : Boolean(it.power ?? (it.position != null ? it.position > 0 : it.running));
+                          const roleTag = spec?.category === 'trigger' ? '触发器' : isSensor ? '传感器' : '';
                           return `<button type="button" class="mg-room-dev-chip ${isOn ? 'is-on' : ''} ${fault ? 'is-fault' : ''}" data-locate-dev="${esc(it.id)}">
                             <span class="mg-rdc-dot" aria-hidden="true"></span>
                             <span>${esc(it.name)}</span>
-                            ${isSensor ? '<em>传感器</em>' : fault ? '<em>异常</em>' : ''}
+                            ${roleTag ? `<em>${roleTag}</em>` : fault ? '<em>异常</em>' : ''}
                           </button>`;
                         }).join('')}
                       </div>` : '<span class="mg-muted">当前房间暂无设备或传感器</span>'}
@@ -306,7 +313,7 @@ export function createFamilyView({ ctx, state, esc, getRooms, getItems = () => [
             <div class="mg-pe-group">
               <span class="mg-setting-lbl">所属卧室</span>
               <div class="mg-fp-pills">
-                ${rooms.map(r => pickPill('bedroom_id', r.id, ctx.shortRoomLabel(r))).join('')}
+                ${(rooms.filter(r => ['rest', 'work'].includes(r.zone)).length ? rooms.filter(r => ['rest', 'work'].includes(r.zone)) : rooms).map(r => pickPill('bedroom_id', r.id, ctx.shortRoomLabel(r))).join('')}
               </div>
             </div>
           </div>
@@ -320,7 +327,7 @@ export function createFamilyView({ ctx, state, esc, getRooms, getItems = () => [
               </div>
               <div class="mg-pe-inline">
                 <span class="mg-muted">空调风速</span>
-                <div class="mg-inline-pills">${['静音', '低风', '自动'].map(v => pickPill('ac_fan', v, v)).join('')}</div>
+                <div class="mg-inline-pills">${['静音', '自动', '强风'].map(v => pickPill('ac_fan', v, v)).join('')}</div>
               </div>
               <div class="mg-pe-inline">
                 <span class="mg-muted">灯光色温</span>

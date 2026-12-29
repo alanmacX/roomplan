@@ -305,8 +305,19 @@ export function runBindings(home: Home, key: string, s: Row, now: number) {
         workingModel.automationNotices = [...(workingModel.automationNotices ?? []), ...freshNotices].slice(-12);
         workingDirty = true;
       }
-      if (manual && p.kind === 'activity') {
+      if (manual && p.kind === 'activity' && (launch || run.matched)) {
         activityRuns.push(p);
+      }
+      if (
+        manual &&
+        run.matched &&
+        !launch &&
+        ['arriving', 'home', 'away', 'sleep'].includes(p.id)
+      ) {
+        workingModel.mode = p.id === 'home' ? 'normal' : p.id;
+        const secAct = (p.global_actions ?? []).find((a: Row) => a?.security);
+        if (secAct?.security) workingModel.security = secAct.security;
+        workingDirty = true;
       }
       state.memory = run.memory;
       state.jobs = run.jobs;

@@ -112,10 +112,33 @@ export function upsert_automation(home: Home, key: string, body: Row, role: stri
     if (!rule) throw new Problem('找不到流程');
     rule.enabled = body.enabled === true;
     home.repo.save_automation(key, rule.id, rule);
-    if (rule.enabled)
-      home.repo.db
+    if (rule.enabled) {
+      const updated = home.repo.db
         .prepare("UPDATE studio SET state=json_set(state,'$.active',json('true')) WHERE plan=?")
         .run(key);
+      if (!updated.changes) {
+        home.repo.db
+          .prepare('INSERT OR IGNORE INTO studio(plan, state) VALUES (?, ?)')
+          .run(
+            key,
+            JSON.stringify({
+              devices: {},
+              threshold: 2500,
+              daily_budget: 15,
+              hours: 4,
+              workspace: {},
+              version: 0,
+              vars: {},
+              sharedVars: {},
+              edges: {},
+              jobs: [],
+              trace: [],
+              serial: 0,
+              active: true,
+            }),
+          );
+      }
+    }
     return rule;
   }
   if (!ruleInput.safeParse(body).success) throw new Problem('自动化动作项数量不合法。');
@@ -296,9 +319,6 @@ export function delete_automation(home: Home, key: string, rule_id: string, role
   const existing = home.repo.read_automations(key).find((r) => r.id === rule_id) ?? null;
   if (!existing) {
     throw new Problem('找不到要删除的自动化规则。', 404);
-  }
-  if (hasValue(existing.builtin)) {
-    throw new Problem('默认规则不能删，可关闭开关。', 400);
   }
   _forget_trigger(home, key, rule_id);
   home.repo.delete_automation(key, rule_id);

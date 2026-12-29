@@ -268,25 +268,19 @@ class IntentSlotEngine:
             return self._rbac_denied_reply()
         explicit_rooms = [r for r in all_mentioned_rooms if not r.get("restricted")]
 
-        # C2. Auto / Manual Cooperative Control Balance Voice Intents
-        # ("恢复客厅自动控制", "把主卧设为仅离场关灯", "保持常亮", "锁定客厅手动模式")
+        # Cooperative manual / auto handover intents
         if re.search(r"仅离场|只关不开|手动开.*人走.*关|离场自动关", t):
             target_r = explicit_rooms[0] if explicit_rooms else (
                 next((r for r in plan["rooms"] if r["id"] == active_room and not r.get("restricted")), None) if active_room else None
             )
-            if not target_r:
-                opts = [{"label": r["name"], "text": f"把{r['name']}设为仅离场自动关"} for r in plan["rooms"] if not r.get("restricted")][:5]
-                return {
-                    "matched": True, "query_only": True, "actions": [], "cards": [], "options": opts,
-                    "reply": "请问要将哪个房间设为仅离场自动关灯？",
-                    "explanation": "设置仅离场关模式缺少目标房间，发起澄清追问。",
-                }
+            r_hint = f"{target_r['name']}" if target_r else "对应房间"
             return {
                 "matched": True,
-                "override_op": ("vacancy", target_r["id"]),
+                "query_only": True,
                 "actions": [],
-                "reply": f"好的，{target_r['name']}已设为「仅离场自动关」：进入房间不会自动亮灯，离开无人后仍自动熄灯。",
-                "explanation": f"将{target_r['name']}自治策略切换为 vacancy（手动开·离场自动关）。",
+                "cards": [],
+                "reply": f"「仅离场自动关」已统一由「自动化」规则管理，请前往「家庭管理 → 自动化」为{r_hint}开关或编辑无人关灯规则。",
+                "explanation": "旧版房间策略已收敛至自动化规则。",
             }
         if re.search(r"(?:恢复|切回|开启|交还|改回).*自动|(?:解除|取消|退出).*手动", t):
             target_r = explicit_rooms[0] if explicit_rooms else (

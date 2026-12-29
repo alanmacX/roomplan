@@ -45,11 +45,13 @@ export function normalize_member_profile(mb: Row, plan: Row | null = null): Row 
     presence = 'home';
   }
   let ac_fan: any = String(mb.ac_fan || '自动');
-  if (!['静音', '低风', '自动'].includes(ac_fan)) {
+  if (ac_fan === '低风') ac_fan = '静音';
+  if (!['静音', '自动', '强风'].includes(ac_fan)) {
     ac_fan = '自动';
   }
   let sleep_ac_fan: any = String(mb.sleep_ac_fan || '静音');
-  if (!['静音', '低风', '自动'].includes(sleep_ac_fan)) {
+  if (sleep_ac_fan === '低风') sleep_ac_fan = '静音';
+  if (!['静音', '自动', '强风'].includes(sleep_ac_fan)) {
     sleep_ac_fan = '静音';
   }
   let light_temp: any = String(mb.light_temp || '自然光');
@@ -191,7 +193,7 @@ export function default_members_for_plan(plan: Row, preset: string = 'family'): 
         sleeping: false,
         pref_temp: 25.5,
         sleep_temp: 26.0,
-        ac_fan: '低风',
+        ac_fan: '静音',
         sleep_ac_fan: '静音',
         light_temp: '暖白',
         light_level: 65,

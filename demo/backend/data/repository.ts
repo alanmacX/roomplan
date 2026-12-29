@@ -33,22 +33,29 @@ export class Repository {
         this.revisions[key] = 0;
         const exists = this.db.prepare('SELECT 1 FROM plans WHERE id=?').get(key);
         if (exists) {
-          const ensureRule = this.db.prepare('INSERT OR IGNORE INTO automations VALUES (?,?,?)');
-          for (const rule of defaults.DEFAULT_AUTOMATIONS) ensureRule.run(key, rule.id, JSON.stringify(rule));
           const storedRow = this.db.prepare('SELECT payload FROM plans WHERE id=?').get(key);
           if (storedRow) {
             const stored = JSON.parse(String(storedRow.payload));
+            let dirty = false;
+            if (!stored._automations_seeded_v1) {
+              const ensureRule = this.db.prepare('INSERT OR IGNORE INTO automations VALUES (?,?,?)');
+              for (const rule of defaults.DEFAULT_AUTOMATIONS) ensureRule.run(key, rule.id, JSON.stringify(rule));
+              stored._automations_seeded_v1 = true;
+              dirty = true;
+            }
             if (!stored._sensor_pack_v1 && Array.isArray(seed.plan?.items) && Array.isArray(stored.plan?.items)) {
               const existingIds = new Set(stored.plan.items.map((it: Row) => it.id));
-              let added = false;
               for (const item of seed.plan.items as Row[]) {
                 if ((types as Row)[item.type]?.hide_in_main && !existingIds.has(item.id)) {
                   stored.plan.items.push(structuredClone(item));
-                  added = true;
+                  dirty = true;
                 }
               }
               stored._sensor_pack_v1 = true;
-              if (added) stored.seq = (stored.seq ?? 1) + 1;
+              dirty = true;
+            }
+            if (dirty) {
+              stored.seq = (stored.seq ?? 1) + 1;
               this.db.prepare('UPDATE plans SET payload=? WHERE id=?').run(JSON.stringify(stored), key);
             }
           }
@@ -56,6 +63,7 @@ export class Repository {
         }
         const model = structuredClone(seed) as Row;
         model._sensor_pack_v1 = true;
+        model._automations_seeded_v1 = true;
         model.climate.updated_ts = Date.now() / 1000;
         this.db.prepare('INSERT INTO plans VALUES (?,?)').run(key, JSON.stringify(model));
         for (const id of Object.keys(defaults.DEFAULT_SCENES))

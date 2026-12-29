@@ -279,10 +279,14 @@ export function planAction(
     if (['history', 'state-logs'].includes(leaf) && method === 'GET') {
       item = _find_item(m, dev_id);
       check_room_access(home, role, m.plan, item);
-      events = home.repo.query_events(key, dev_id, 40);
       if (role === 'guest') {
         const visible = new Set<any>(project_snapshot(home, key, role).plan.items.map((it) => it.id));
-        events = guest_events(events, visible);
+        if (!visible.has(dev_id)) {
+          throw new Problem('访客模式无权查看该设备记录。', 403);
+        }
+        events = guest_events(home.repo.query_events(key, dev_id, 40), visible);
+      } else {
+        events = home.repo.query_events(key, dev_id, 40);
       }
       return { events: events };
     }

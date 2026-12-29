@@ -19,7 +19,7 @@ const cfgThreshold = ref(Number(props.data.energyConfig?.threshold ?? props.data
 const cfgBudget = ref(Number(props.data.energyConfig?.daily_budget ?? props.data.daily_budget ?? 15));
 const cfgSaving = ref(false);
 const cfgDirty = ref(false);
-const overThreshold = computed(() => Number(power.value) >= Number(cfgThreshold.value || 2500));
+const overThreshold = computed(() => Number(props.data.total?.watts ?? power.value) >= Number(cfgThreshold.value || 2500));
 const budgetPct = computed(() =>
   Math.min(100, Math.round((Number(props.data.total?.kwh ?? 0) / Math.max(0.1, Number(cfgBudget.value || 15))) * 1000) / 10),
 );
@@ -664,9 +664,6 @@ p {
   }
   .device > span:nth-child(3):after {
     content: ' kWh';
-  }
-  .device > span:nth-child(4):before {
-    content: '¥ ';
   }
   .alert {
     margin-left: auto;

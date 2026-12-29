@@ -12,6 +12,7 @@ import {
 } from '../domain.ts';
 import { check_edit_permission, is_room_private } from './projection.ts';
 import { execute_action_batch } from './service.ts';
+import { get_types, valid_cap_value } from '../device/registry.ts';
 export function create_guest_pass(home: Home, key: string, m: Row, body: Row, role: string): Row {
   check_edit_permission(home, role);
   let preset: any = String(body.preset ?? 'party');
@@ -103,14 +104,38 @@ export function submit_guest_request(home: Home, key: string, m: Row, body: Row)
   const summary = String(body.summary ?? '')
     .trim()
     .slice(0, 80);
-  const actions = body.actions ?? [];
-  if (!hasValue(summary) || !Array.isArray(actions) || !hasValue(actions)) {
+  const rawActions = body.actions ?? [];
+  if (!hasValue(summary) || !Array.isArray(rawActions) || !hasValue(rawActions)) {
     throw new Problem('请填写具体的临时申请内容。');
+  }
+  const types = get_types(home);
+  const itemsById = new Map<string, Row>((m.plan?.items ?? []).map((it: Row) => [it.id, it]));
+  const sanitizedActions: Row[] = [];
+  for (const act of rawActions.slice(0, 6)) {
+    if (!isRow(act)) throw new Problem('申请动作格式不正确。');
+    const devId = String(act.deviceId ?? act.device_id ?? '').trim();
+    const cap = String(act.capability ?? '').trim();
+    const item = itemsById.get(devId);
+    const spec = item ? types[item.type] : null;
+    if (!item || !spec) throw new Problem('申请包含不存在的设备。', 400);
+    if (
+      item.type === 'camera' ||
+      item.type === 'lock' ||
+      spec.risk_level === 'high' ||
+      spec.readonly ||
+      spec.hide_in_main
+    ) {
+      throw new Problem('访客不可申请控制门锁、摄像头或传感器设备。', 403);
+    }
+    if (!spec.caps || !contains(spec.caps, cap) || !valid_cap_value(spec.caps[cap], act.value)) {
+      throw new Problem('申请包含不支持的设备能力或参数。', 400);
+    }
+    sanitizedActions.push({ deviceId: devId, capability: cap, value: act.value });
   }
   const req: Row = {
     req_id: 'gr_' + token(3),
     summary: summary,
-    actions: actions.slice(0, 6),
+    actions: sanitizedActions,
     status: 'pending',
     created_at: Date.now() / 1000,
   };

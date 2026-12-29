@@ -135,14 +135,17 @@ export function project_snapshot(
         r.restricted = true;
       }
     }
-    plan_out.items = plan_out.items.filter(
-      (it) =>
-        it.type !== 'camera' &&
-        it.type !== 'lock' &&
-        !contains(hidden_room_ids, (room_for_item(plan_out, it) || {}).id) &&
-        (!(isRow(g_pass) && hasValue(g_pass.active) && g_pass.preset === 'service') ||
-          ['lamp', 'switch', 'curtain'].includes(it.type)),
-    );
+    const types = get_types(home);
+    plan_out.items = plan_out.items.filter((it) => {
+      const spec = types[it.type];
+      if (it.type === 'camera' || it.type === 'lock') return false;
+      if (spec?.readonly || spec?.hide_in_main || spec?.non_spatial) return false;
+      if (contains(hidden_room_ids, (room_for_item(plan_out, it) || {}).id)) return false;
+      if (isRow(g_pass) && hasValue(g_pass.active) && g_pass.preset === 'service') {
+        return ['lamp', 'switch', 'curtain'].includes(it.type);
+      }
+      return true;
+    });
     for (let rid of hidden_room_ids) {
       take(occupied_out, rid);
     }

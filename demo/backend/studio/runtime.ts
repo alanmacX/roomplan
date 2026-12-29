@@ -189,33 +189,58 @@ export function advance(home: Home, key: string, m: Row, s: Row, time: number, m
         const op = String(f.OP ?? 'LTE');
         const meters = Number(f.METERS ?? 1500);
         const dir = String(f.DIR ?? 'any');
-        const trackers = (m.plan?.items ?? []).filter(
-          (it: Row) =>
-            it.type === 'phone_tracker' &&
-            it.sim_fault !== 'offline' &&
-            it.sim_fault !== 'timeout' &&
-            (who === 'any' || who === 'all' || it.owner_member === who),
-        );
-        const samples: Array<{ d: number; toward: boolean }> = trackers.length
-          ? trackers.map((t: Row) => ({
-              d: Number(t.distance_m ?? 20),
-              toward: Boolean(t.moving_toward_home ?? false),
-            }))
-          : (m.members ?? [])
-              .filter((mb: Row) => who === 'any' || who === 'all' || mb.id === who)
-              .map((mb: Row) =>
-                mb.presence === 'home'
-                  ? { d: 15, toward: false }
-                  : mb.presence === 'arriving'
-                    ? { d: 800, toward: true }
-                    : { d: 3200, toward: false },
-              );
-        const matchOne = (s: { d: number; toward: boolean }) => {
-          const distOk = op === 'GTE' ? s.d >= meters : s.d <= meters;
-          const dirOk = dir === 'any' ? true : dir === 'approaching' ? s.toward === true : s.toward === false;
+        const allTrackers = (m.plan?.items ?? []).filter((it: Row) => it.type === 'phone_tracker');
+        const memberStateSample = (mb: Row) =>
+          mb.presence === 'home'
+            ? { d: 15, toward: false }
+            : mb.presence === 'arriving'
+              ? { d: 800, toward: true }
+              : { d: 3200, toward: false };
+        const matchOne = (sample: { d: number; toward: boolean }) => {
+          const distOk = op === 'GTE' ? sample.d >= meters : sample.d <= meters;
+          const dirOk =
+            dir === 'any' ? true : dir === 'approaching' ? sample.toward === true : sample.toward === false;
           return distOk && dirOk;
         };
-        v = who === 'all' ? samples.length > 0 && samples.every(matchOne) : samples.some(matchOne);
+        const isOffline = (it: Row) => it.sim_fault === 'offline' || it.sim_fault === 'timeout';
+        if (who === 'all') {
+          const members: Row[] = m.members ?? [];
+          if (members.length) {
+            v = members.every((mb) => {
+              const bound = allTrackers.find((t: Row) => t.owner_member === mb.id);
+              if (bound) {
+                if (isOffline(bound)) return false;
+                return matchOne({
+                  d: Number(bound.distance_m ?? 20),
+                  toward: Boolean(bound.moving_toward_home ?? false),
+                });
+              }
+              return matchOne(memberStateSample(mb));
+            });
+          } else {
+            const online = allTrackers.filter((t: Row) => !isOffline(t));
+            v =
+              online.length > 0 &&
+              online.every((t: Row) =>
+                matchOne({ d: Number(t.distance_m ?? 20), toward: Boolean(t.moving_toward_home ?? false) }),
+              );
+          }
+        } else {
+          const targets =
+            who === 'any' ? allTrackers : allTrackers.filter((t: Row) => t.owner_member === who);
+          if (targets.length) {
+            v = targets.some(
+              (t: Row) =>
+                !isOffline(t) &&
+                matchOne({ d: Number(t.distance_m ?? 20), toward: Boolean(t.moving_toward_home ?? false) }),
+            );
+          } else {
+            const fallbackMembers = (m.members ?? []).filter(
+              (mb: Row) => who === 'any' || mb.id === who,
+            );
+            v = fallbackMembers.some((mb: Row) => matchOne(memberStateSample(mb)));
+          }
+        }
         break;
       }
       case 'lock_unlock': {
@@ -261,35 +286,70 @@ export function advance(home: Home, key: string, m: Row, s: Row, time: number, m
       case 'sleep_detect': {
         const who = String(f.WHO ?? 'any');
         const want = String(f.STATE ?? 'asleep');
-        const memberObj = (m.members ?? []).find((mb: Row) => mb.id === who);
-        const bedSensors = (m.plan?.items ?? []).filter(
-          (it: Row) =>
-            it.type === 'bed_sensor' &&
-            it.sim_fault !== 'offline' &&
-            it.sim_fault !== 'timeout' &&
-            (who === 'any' ||
-              who === 'all' ||
-              it.owner_member === who ||
-              (memberObj?.bedroom_id && room_for_item(m.plan, it)?.id === memberObj.bedroom_id)),
-        );
-        const samples: Array<{ in_bed: boolean; stage: string }> = bedSensors.length
-          ? bedSensors.map((bs: Row) => ({
-              in_bed: Boolean(bs.in_bed ?? false),
-              stage: String(bs.sleep_stage ?? '清醒'),
-            }))
-          : (m.members ?? [])
-              .filter((mb: Row) => who === 'any' || who === 'all' || mb.id === who)
-              .map((mb: Row) =>
-                mb.sleeping ? { in_bed: true, stage: '浅睡' } : { in_bed: false, stage: '清醒' },
-              );
-        const matchOne = (s: { in_bed: boolean; stage: string }) => {
-          if (want === 'in_bed') return s.in_bed;
-          if (want === 'asleep') return s.in_bed && (s.stage === '浅睡' || s.stage === '深睡');
-          if (want === 'deep_sleep') return s.in_bed && s.stage === '深睡';
-          if (want === 'out_of_bed') return !s.in_bed;
+        const allBedSensors = (m.plan?.items ?? []).filter((it: Row) => it.type === 'bed_sensor');
+        const isOffline = (it: Row) => it.sim_fault === 'offline' || it.sim_fault === 'timeout';
+        const matchOne = (sample: { in_bed: boolean; stage: string }) => {
+          if (want === 'in_bed') return sample.in_bed;
+          if (want === 'asleep') return sample.in_bed && (sample.stage === '浅睡' || sample.stage === '深睡');
+          if (want === 'deep_sleep') return sample.in_bed && sample.stage === '深睡';
+          if (want === 'out_of_bed') return !sample.in_bed;
           return false;
         };
-        v = who === 'all' ? samples.length > 0 && samples.every(matchOne) : samples.some(matchOne);
+        const sensorForMember = (mb: Row) =>
+          allBedSensors.find(
+            (bs: Row) =>
+              bs.owner_member === mb.id ||
+              (mb.bedroom_id && room_for_item(m.plan, bs)?.id === mb.bedroom_id),
+          );
+        if (who === 'all') {
+          const members: Row[] = m.members ?? [];
+          if (members.length) {
+            v = members.every((mb) => {
+              const bs = sensorForMember(mb);
+              if (bs) {
+                if (isOffline(bs)) return false;
+                return matchOne({
+                  in_bed: Boolean(bs.in_bed ?? false),
+                  stage: String(bs.sleep_stage ?? '清醒'),
+                });
+              }
+              return matchOne(
+                mb.sleeping ? { in_bed: true, stage: '浅睡' } : { in_bed: false, stage: '清醒' },
+              );
+            });
+          } else {
+            const online = allBedSensors.filter((bs: Row) => !isOffline(bs));
+            v =
+              online.length > 0 &&
+              online.every((bs: Row) =>
+                matchOne({ in_bed: Boolean(bs.in_bed ?? false), stage: String(bs.sleep_stage ?? '清醒') }),
+              );
+          }
+        } else {
+          const memberObj = (m.members ?? []).find((mb: Row) => mb.id === who);
+          const targets =
+            who === 'any'
+              ? allBedSensors
+              : allBedSensors.filter(
+                  (bs: Row) =>
+                    bs.owner_member === who ||
+                    (memberObj?.bedroom_id && room_for_item(m.plan, bs)?.id === memberObj.bedroom_id),
+                );
+          if (targets.length) {
+            v = targets.some(
+              (bs: Row) =>
+                !isOffline(bs) &&
+                matchOne({ in_bed: Boolean(bs.in_bed ?? false), stage: String(bs.sleep_stage ?? '清醒') }),
+            );
+          } else {
+            const fallbackMembers = (m.members ?? []).filter(
+              (mb: Row) => who === 'any' || mb.id === who,
+            );
+            v = fallbackMembers.some((mb: Row) =>
+              matchOne(mb.sleeping ? { in_bed: true, stage: '浅睡' } : { in_bed: false, stage: '清醒' }),
+            );
+          }
+        }
         break;
       }
       case 'family_state':
@@ -676,6 +736,7 @@ export function advance(home: Home, key: string, m: Row, s: Row, time: number, m
           ? match || s.forceTrigger === true
           : match && (pulse || !get(s.edges, root.id)) && time - last >= (s.workspace.cooldown ?? 0) * 1000;
         if (shouldFire) {
+          if (match) s.matched = true;
           if (s.workspace.policy === 'restart') jobs.length = 0;
           if (s.workspace.policy !== 'single' || !jobs.length) {
             if (isSceneFlow && !root.next?.block) {

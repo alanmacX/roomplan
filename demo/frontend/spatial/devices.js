@@ -346,7 +346,8 @@ export function createDevicePanel({ el, esc, getState, selection, reduced, busyD
         const dom = caps[ck], meta = capMeta[ck] || {};
         const label = meta.label || ck, unit = meta.unit || '', val = item[ck];
         if (typeof dom[0] === 'number') {
-          const pct = Math.round(((Number(val) - dom[0]) / Math.max(1, dom[1] - dom[0])) * 100);
+          const cur = Number(val ?? dom[0]);
+          const pct = Math.round(((cur - dom[0]) / Math.max(1, dom[1] - dom[0])) * 100);
           const ro = meta.readonly_when;
           const locked = ro && Object.entries(ro).some(([gk, gv]) => item[gk] === gv);
           return `
@@ -354,7 +355,7 @@ export function createDevicePanel({ el, esc, getState, selection, reduced, busyD
               <div class="thick-slider-fill"></div>
               <div class="thick-slider-overlay">
                 <span class="thick-slider-label">${esc(label)}</span>
-                <span class="thick-slider-val" id="val-${esc(ck)}">${esc(val)}${esc(unit)}</span>
+                <span class="thick-slider-val" id="val-${esc(ck)}">${esc(cur)}${esc(unit)}</span>
               </div>
             </div>`;
         }
@@ -508,7 +509,7 @@ export function createDevicePanel({ el, esc, getState, selection, reduced, busyD
             batchBtn.textContent = batchLabel;
           }
           activeCat.items.forEach(it => {
-            const row = box.querySelector(`.cat-dev-row[data-cat-dev="${it.id}"]`);
+            const row = box.querySelector(`.cat-dev-row[data-cat-dev="${CSS.escape(it.id)}"]`);
             if (!row) return;
             const on = isItemOn(it);
             row.classList.toggle('is-on', on);

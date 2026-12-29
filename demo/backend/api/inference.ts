@@ -10,7 +10,7 @@ import { member_event, apply_member_comfort } from '../strategy/household.ts';
 import { run_home_inspection } from '../strategy/scheduler.ts';
 import { update_environment } from '../strategy/engine.ts';
 import { upsert_automation, delete_automation } from '../strategy/rule_schema.ts';
-import { studio, readEnergyConfig, saveEnergyConfig } from '../studio/service.ts';
+import { studio, readEnergyConfig, saveEnergyConfig, readMeasuredStudio } from '../studio/service.ts';
 import { compileWorkspace } from '../studio/compiler.ts';
 import { fromRecord } from '../../shared/binding.ts';
 import { update_device } from '../control/assets.ts';
@@ -111,10 +111,11 @@ function invoke(home: Home, key: string, role: string, m: Row, call: Row) {
           : repo.read_automations(key).find((r) => r.id === targetId);
       if (!rec) return { ok: false, error: '未找到指定场景或自动化规则' };
       const workspace = rec.program ?? fromRecord(kind, rec);
+      const studioState = readMeasuredStudio(home, key, m);
       return compileWorkspace(
         home,
         key,
-        {},
+        studioState,
         { kind, id: targetId, workspace, name: rec.name, runDynamic: true },
       );
     }

@@ -166,9 +166,7 @@ const sceneTitle = computed({
     name.value = val;
     const manualRoot = ed?.roots.value.find((r) => r.type === 'manual');
     if (manualRoot) {
-      ed.commit(() => {
-        (manualRoot.fields ??= {}).NAME = val;
-      });
+      (manualRoot.fields ??= {}).NAME = val;
     }
   },
 });
@@ -224,12 +222,19 @@ function buildSimPayload() {
 
 async function act(op: string, extra: Record<string, any> = {}) {
   if (busy.value) return;
-  if (op === 'save' && kind && compileReport.value?.errorCount > 0) {
-    diagOpen.value = true;
-    const firstErr = compileReport.value.diagnostics.find((d: any) => d.severity === 'error');
-    if (firstErr?.nodeId) focus(firstErr.nodeId);
-    notifyToast('编译未通过，请先修复标红错误', true);
-    return;
+  if (op === 'save' && kind) {
+    if (compileTimer) {
+      clearTimeout(compileTimer);
+      compileTimer = 0;
+    }
+    await runCompile(true);
+    if (compileReport.value?.errorCount > 0) {
+      diagOpen.value = true;
+      const firstErr = compileReport.value.diagnostics.find((d: any) => d.severity === 'error');
+      if (firstErr?.nodeId) focus(firstErr.nodeId);
+      notifyToast('编译未通过，请先修复标红错误', true);
+      return;
+    }
   }
   busy.value = true;
   message.value = '';
@@ -370,11 +375,14 @@ function closeOptionsOnOutside(e: PointerEvent) {
   if (!el.closest('.opt-wrap')) optionsOpen.value = false;
 }
 
+let disposed = false;
+
 onMounted(async () => {
   window.addEventListener('keydown', onKeydown);
   document.addEventListener('pointerdown', closeOptionsOnOutside);
   try {
     data.value = await api(kind ? { op: 'load' } : undefined);
+    if (disposed) return;
     const record = data.value.record ?? {};
     name.value = record.name ?? (scene ? '新场景' : '');
     description.value = record.description ?? '';
@@ -385,11 +393,17 @@ onMounted(async () => {
     trace.value = data.value.trace ?? [];
     if (!energy) {
       await nextTick();
+      if (disposed) return;
       data.value.isScene = scene;
       initialSettings = JSON.stringify(settings());
       ed = flow(data.value, changed);
       model.value = ed;
-      const unsaved = JSON.parse(sessionStorage.getItem(draft) ?? 'null');
+      let unsaved: any = null;
+      try {
+        unsaved = JSON.parse(sessionStorage.getItem(draft) ?? 'null');
+      } catch {
+        sessionStorage.removeItem(draft);
+      }
       if (unsaved?.version === version && unsaved.settings) {
         const x = unsaved.settings;
         name.value = x.name;
@@ -404,11 +418,12 @@ onMounted(async () => {
       if (unsaved?.version !== version) data.value.workspace = ed.save();
       changed();
     }
+    if (disposed) return;
     timer = window.setInterval(async () => {
-      if (document.hidden || busy.value) return;
+      if (disposed || document.hidden || busy.value) return;
       try {
         const res = await api(energy ? undefined : { op: 'poll', version });
-        if (busy.value) return;
+        if (disposed || busy.value) return;
         if (energy) data.value = res;
         else if (res.version === version) {
           data.value.jobs = res.jobs;
@@ -419,17 +434,19 @@ onMounted(async () => {
           data.value.trace = res.trace;
         }
       } catch (e: any) {
-        notifyToast(e.message, true);
+        if (!disposed) notifyToast(e.message, true);
       }
     }, 3000);
   } catch (e: any) {
-    notifyToast(e.message, true);
+    if (!disposed) notifyToast(e.message, true);
   }
 });
 
 onBeforeUnmount(() => {
+  disposed = true;
   clearInterval(timer);
   if (compileTimer) clearTimeout(compileTimer);
+  if (id === '__new__') sessionStorage.removeItem(draft);
   window.removeEventListener('keydown', onKeydown);
   document.removeEventListener('pointerdown', closeOptionsOnOutside);
 });

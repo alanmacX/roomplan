@@ -1,4 +1,4 @@
-export function createNotifications({ el, esc, getState, selection, roomOfPlanItem, activeResidentRoom, shortRoomLabel }) {
+export function createNotifications({ el, esc, getState, selection }) {
   let lastNotifSig = '';
 
   function renderOsNotif(bar, { tone = 'amber', title, body, actionsHTML }) {
@@ -33,11 +33,9 @@ export function createNotifications({ el, esc, getState, selection, roomOfPlanIt
   }
 
   function renderTakeoverBar() {
-    const { snapshot, localPlan, selectedRoom } = getState();
+    const { snapshot, localPlan } = getState();
     const bar = el('takeoverBar');
     if (!bar || !snapshot || !localPlan) return;
-    const activeItem = localPlan.items.find(x => x.id === selection.active);
-    const focusRid = selectedRoom || (activeItem && roomOfPlanItem(activeItem)?.id) || activeResidentRoom();
 
     // Priority 0: Family Member Review & Grant for Pending Guest Requests
     const pendingGuestReq = (snapshot.role !== 'guest')

@@ -90,11 +90,18 @@ import { SHORT_ROOM, categories, ICONS } from './frontend/spatial/icons.js';
   window.addEventListener('resize', closeMenu);
 
   const toastHome = el('stageToast')?.parentNode;
+  const manageDialogEl = el('manageModal');
+  if (manageDialogEl) {
+    manageDialogEl.addEventListener('close', () => {
+      const node = el('stageToast');
+      if (node && toastHome && node.parentNode !== toastHome) toastHome.append(node);
+    });
+  }
   let toastTimer = 0;
   function showToast(msg, bad = false) {
     const node = el('stageToast');
     if (!node || !msg) return;
-    const host = document.querySelector('dialog[open]') || toastHome;
+    const host = (manageDialogEl?.open ? manageDialogEl : null) || toastHome;
     if (host && host !== node.parentNode) host.append(node);
     node.textContent = msg;
     node.classList.toggle('is-bad', Boolean(bad));
@@ -919,7 +926,7 @@ import { SHORT_ROOM, categories, ICONS } from './frontend/spatial/icons.js';
       const overheadFactor = (1 - T.MathUtils.smoothstep(polar, 0.12, 0.44)) * (1 - T.MathUtils.smoothstep(detail, 0.04, 0.35));
       const lblW = metersPerPixel * 96;
       for (const { sprite } of roomLabelSprites) {
-        sprite.visible = bubbleLayer.hidden && overheadFactor > 0.05;
+        sprite.visible = isScanMode() && bubbleLayer.hidden && overheadFactor > 0.05;
         sprite.material.opacity = overheadFactor * 0.96;
         sprite.scale.set(lblW, lblW * (80 / 256), 1);
       }
@@ -2519,10 +2526,11 @@ import { SHORT_ROOM, categories, ICONS } from './frontend/spatial/icons.js';
       roomOfPlanItem,
       shortStateText,
       focusDevice: did => {
-        selection.active = did;
         const it = localPlan?.items.find(x => x.id === did);
         const rm = it ? roomOfPlanItem(it) : null;
         if (rm && !rm.restricted) lookAtRoom(rm.id);
+        selection.active = did;
+        selection.device = did;
         updateSelectionRing();
         renderDevices();
         repaint();
@@ -2626,6 +2634,8 @@ import { SHORT_ROOM, categories, ICONS } from './frontend/spatial/icons.js';
       if (nextKey === currentKey) return;
       clearWasdWalk();
       unfocusBulb();
+      const rb = el('replyBubble');
+      if (rb) { rb.hidden = true; rb.innerHTML = ''; }
       currentKey = nextKey;
       selectedRoom = null;
       const snap = await api.get(currentKey);
@@ -2900,6 +2910,7 @@ import { SHORT_ROOM, categories, ICONS } from './frontend/spatial/icons.js';
 
     document.addEventListener('keydown', e => {
       if (e.key === 'Escape') {
+        if (e.defaultPrevented || document.querySelector('dialog[open]') || !el('slashMenu')?.hidden) return;
         closeMenu();
         closeAllHudPops();
         setMemberDockOpen(false);
@@ -3282,17 +3293,6 @@ import { SHORT_ROOM, categories, ICONS } from './frontend/spatial/icons.js';
         } catch (err) { showToast(err.message, true); }
         return;
       }
-      const holdBtn = e.target.closest('[data-hold-room]');
-      if (holdBtn) {
-        try { applySnapshot(await api.environment(currentKey, { hold_override: holdBtn.dataset.holdRoom }), false); }
-        catch (err) { showToast(err.message, true); }
-        return;
-      }
-      const relBtn = e.target.closest('[data-rel-room]');
-      if (relBtn) {
-        try { applySnapshot(await api.environment(currentKey, { release_override: relBtn.dataset.relRoom }), false); }
-        catch (err) { showToast(err.message, true); }
-      }
     };
 
     el('roomLinks').onclick = e => {
@@ -3304,6 +3304,13 @@ import { SHORT_ROOM, categories, ICONS } from './frontend/spatial/icons.js';
     };
 
     let expandRepaintTimer = 0;
+    el('deviceChips').addEventListener('keydown', e => {
+      if (e.key !== 'Enter' && e.key !== ' ') return;
+      const tile = e.target.closest('.acc-tile');
+      if (!tile || e.target.closest('button, input, select')) return;
+      e.preventDefault();
+      tile.click();
+    });
     el('deviceChips').onclick = e => {
       if (e.target.closest('#deviceControls')) return;
       const toggleBtn = e.target.closest('[data-tile-toggle]');
@@ -3429,7 +3436,11 @@ import { SHORT_ROOM, categories, ICONS } from './frontend/spatial/icons.js';
       const stepBtn = e.target.closest('[data-step-cap]');
       if (stepBtn) {
         const ck = stepBtn.dataset.stepCap;
-        const nextVal = Math.max(16, Math.min(30, Number(item[ck] ?? 26) + Number(stepBtn.dataset.stepDelta)));
+        const bounds = snapshot?.role === 'guest' && Array.isArray(snapshot?.guest_pass?.temp_bounds)
+          ? snapshot.guest_pass.temp_bounds
+          : [16, 30];
+        const minT = Number(bounds[0] ?? 16), maxT = Number(bounds[1] ?? 30);
+        const nextVal = Math.max(minT, Math.min(maxT, Number(item[ck] ?? 26) + Number(stepBtn.dataset.stepDelta)));
         if (!item.power) await sendCmd(item.id, 'power', true);
         return sendCmd(item.id, ck, nextVal);
       }
@@ -3634,6 +3645,7 @@ import { SHORT_ROOM, categories, ICONS } from './frontend/spatial/icons.js';
       const prevSelVis = selRing.visible;
       const prevCurVis = cursorGroup.visible;
       const prevPassVis = passage.visible;
+      const prevLabelsVis = roomLabelsGroup.visible;
       const prevSky = sky.intensity;
       const prevSun = sun.intensity;
       const prevDevVis = new Map();
@@ -3649,68 +3661,71 @@ import { SHORT_ROOM, categories, ICONS } from './frontend/spatial/icons.js';
         }
       }
 
-      // Configure authentic enclosed indoor room lighting
-      scanHome.visible = isScanMode();
-      customHome.visible = !isScanMode();
-      base.visible = true;
-      selRing.visible = false;
-      cursorGroup.visible = false;
-      passage.visible = false;
-      indoorCeiling.position.set(pose.cx, pose.ceilY - 0.01, pose.cz);
-      indoorCeiling.visible = true;
+      try {
+        // Configure authentic enclosed indoor room lighting
+        scanHome.visible = isScanMode();
+        customHome.visible = !isScanMode();
+        base.visible = true;
+        selRing.visible = false;
+        cursorGroup.visible = false;
+        passage.visible = false;
+        roomLabelsGroup.visible = false;
+        indoorCeiling.position.set(pose.cx, pose.ceilY - 0.01, pose.cz);
+        indoorCeiling.visible = true;
 
-      const roomLamps = (localPlan.items || []).filter(it =>
-        (it.type === 'lamp' || it.type === 'switch') &&
-        (roomOfPlanItem(it)?.id === rid || (rid === 'living' && it.mount === 'ceiling'))
-      );
-      const activeLamp = roomLamps.find(it => it.power);
-      const lampLvl = activeLamp ? (Number(activeLamp.level ?? 70) / 100) : 0;
-      const envLux = Number(snapshot?.climate?.lux ?? 95);
-      const daylight = activeLamp ? 0.42 : Math.max(0.06, Math.min(0.48, (envLux - 40) / 360));
-      const nvMode = camItem?.night_vision || '自动';
-      const irBoost = nvMode === '开启' ? 0.42 : (nvMode === '自动' && !activeLamp && daylight < 0.2 ? 0.25 : 0);
+        const roomLamps = (localPlan.items || []).filter(it =>
+          (it.type === 'lamp' || it.type === 'switch') &&
+          (roomOfPlanItem(it)?.id === rid || (rid === 'living' && it.mount === 'ceiling'))
+        );
+        const activeLamp = roomLamps.find(it => it.power);
+        const lampLvl = activeLamp ? (Number(activeLamp.level ?? 70) / 100) : 0;
+        const envLux = Number(snapshot?.climate?.lux ?? 95);
+        const daylight = activeLamp ? 0.42 : Math.max(0.06, Math.min(0.48, (envLux - 40) / 360));
+        const nvMode = camItem?.night_vision || '自动';
+        const irBoost = nvMode === '开启' ? 0.42 : (nvMode === '自动' && !activeLamp && daylight < 0.2 ? 0.25 : 0);
 
-      sky.intensity = 0.18 + daylight * 0.65 + lampLvl * 0.95 + irBoost;
-      sun.intensity = 0.08 + daylight * 0.45 + irBoost * 0.5;
+        sky.intensity = 0.18 + daylight * 0.65 + lampLvl * 0.95 + irBoost;
+        sun.intensity = 0.08 + daylight * 0.45 + irBoost * 0.5;
 
-      if (activeLamp) {
-        const tintMap = { '暖白': '#ffd6a1', '自然光': '#fff4e0', '冷白': '#e0f0ff' };
-        indoorBounceLight.color.set(tintMap[activeLamp.color_temp] || '#ffd6a1');
-        indoorBounceLight.position.set(pose.cx, pose.ceilY - 0.26, pose.cz);
-        indoorBounceLight.intensity = 0.8 + lampLvl * 3.1;
-        indoorBounceLight.visible = true;
-      } else {
-        indoorBounceLight.visible = false;
-        indoorBounceLight.intensity = 0;
-      }
-
-      // Render synchronous 560x350 indoor camera frame & immediately restore main viewport
-      renderer.setPixelRatio(1);
-      renderer.setSize(560, 350, false);
-      renderer.render(scene, indoorCam);
-      snapCtx.drawImage(canvas, 0, 0, 560, 350);
-
-      indoorCeiling.visible = false;
-      indoorBounceLight.visible = false;
-      sky.intensity = prevSky;
-      sun.intensity = prevSun;
-      scanHome.visible = prevScanVis;
-      customHome.visible = prevCustVis;
-      base.visible = prevBaseVis;
-      selRing.visible = prevSelVis;
-      cursorGroup.visible = prevCurVis;
-      passage.visible = prevPassVis;
-      for (const [did, v] of deviceVisuals) {
-        v.node.visible = prevDevVis.get(did);
-        if (v.coneMesh) {
-          const dObj = localPlan.items.find(x => x.id === did);
-          v.coneMesh.visible = Boolean(dObj && dObj.power && dObj.mode !== '隐私遮蔽');
+        if (activeLamp) {
+          const tintMap = { '暖白': '#ffd6a1', '自然光': '#fff4e0', '冷白': '#e0f0ff' };
+          indoorBounceLight.color.set(tintMap[activeLamp.color_temp] || '#ffd6a1');
+          indoorBounceLight.position.set(pose.cx, pose.ceilY - 0.26, pose.cz);
+          indoorBounceLight.intensity = 0.8 + lampLvl * 3.1;
+          indoorBounceLight.visible = true;
+        } else {
+          indoorBounceLight.visible = false;
+          indoorBounceLight.intensity = 0;
         }
-        if (v.marker) v.marker.visible = prevMarkerVis.get(did);
+
+        renderer.setPixelRatio(1);
+        renderer.setSize(560, 350, false);
+        renderer.render(scene, indoorCam);
+        snapCtx.drawImage(canvas, 0, 0, 560, 350);
+      } finally {
+        indoorCeiling.visible = false;
+        indoorBounceLight.visible = false;
+        sky.intensity = prevSky;
+        sun.intensity = prevSun;
+        scanHome.visible = prevScanVis;
+        customHome.visible = prevCustVis;
+        base.visible = prevBaseVis;
+        selRing.visible = prevSelVis;
+        cursorGroup.visible = prevCurVis;
+        passage.visible = prevPassVis;
+        roomLabelsGroup.visible = prevLabelsVis;
+        for (const [did, v] of deviceVisuals) {
+          v.node.visible = prevDevVis.get(did);
+          if (v.coneMesh) {
+            const dObj = localPlan.items.find(x => x.id === did);
+            v.coneMesh.visible = Boolean(dObj && dObj.power && dObj.mode !== '隐私遮蔽');
+          }
+          if (v.marker) v.marker.visible = prevMarkerVis.get(did);
+        }
+        renderer.setPixelRatio(prevPR);
+        renderer.setSize(prevSize.x, prevSize.y, false);
+        renderer.render(scene, camera);
       }
-      renderer.setPixelRatio(prevPR);
-      renderer.setSize(prevSize.x, prevSize.y, false);
-      renderer.render(scene, camera);
 
       const dataUrl = snapCanvas.toDataURL('image/jpeg', 0.86);
       const out = { dataUrl, room: rid, label: camItem?.name || `${rLabel}镜头`, deviceId: camItem?.id || null, isUpload: false };
@@ -3749,21 +3764,36 @@ import { SHORT_ROOM, categories, ICONS } from './frontend/spatial/icons.js';
     });
 
     const SLASH_COMMANDS = [
-      { cmd: '/llm', desc: '强制 LLM 推理', arg: '<指令>', instant: false },
-      { cmd: '/old', desc: '强制本地规则匹配', arg: '<指令>', instant: false },
-      { cmd: '/scene', desc: '快速切换场景', arg: '[场景名]', instant: true },
-      { cmd: '/status', desc: '全屋状态速览', arg: '', instant: true },
-      { cmd: '/energy', desc: '实时功耗与今日用电', arg: '', instant: true },
-      { cmd: '/inspect', desc: '全屋忘关巡检', arg: '', instant: true },
-      { cmd: '/undo', desc: '撤回最近一次操作', arg: '', instant: true },
-      { cmd: '/model', desc: '打开 AI 模型配置', arg: '', instant: true },
-      { cmd: '/clear', desc: '清空当前对话', arg: '', instant: true },
+      { cmd: '/llm', desc: '强制 LLM 推理', arg: '<指令>', instant: false, guest: true },
+      { cmd: '/old', desc: '强制本地规则匹配', arg: '<指令>', instant: false, guest: true },
+      { cmd: '/scene', desc: '快速切换场景', arg: '[场景名]', instant: true, guest: false },
+      { cmd: '/status', desc: '全屋状态速览', arg: '', instant: true, guest: true },
+      { cmd: '/energy', desc: '实时功耗与今日用电', arg: '', instant: true, guest: false },
+      { cmd: '/inspect', desc: '全屋忘关巡检', arg: '', instant: true, guest: false },
+      { cmd: '/undo', desc: '撤回最近一次操作', arg: '', instant: true, guest: false },
+      { cmd: '/model', desc: '打开 AI 模型配置', arg: '', instant: true, guest: false },
+      { cmd: '/clear', desc: '清空当前对话', arg: '', instant: true, guest: true },
     ];
+    const visibleSlashCommands = () => {
+      const canManage = Boolean(snapshot?.permissions?.canEditLayout);
+      return SLASH_COMMANDS.filter(c => canManage || c.guest);
+    };
     let slashIdx = 0;
     let slashFiltered = [];
     let activeRouterMode = null; // null | 'force_llm' | 'force_offline'
-    const DEFAULT_ASK_PLACEHOLDER = '你好！输入 / 查看快捷命令';
     const CHIP_CLOSE_SVG = '<svg width="10" height="10" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M3 3l6 6M9 3l-6 6"/></svg>';
+
+    function defaultAskPlaceholder() {
+      const isGuest = snapshot?.role === 'guest';
+      if (isGuest) return '你好，可以帮你控制公共区设备';
+      const member = (snapshot?.members || []).find(mb => mb.id === snapshot?.active_member_id) || null;
+      const h = getEffectiveHour();
+      const greet = (h >= 5 && h < 11) ? '早上好'
+        : (h >= 11 && h < 14) ? '中午好'
+        : (h >= 14 && h < 18) ? '下午好'
+        : '晚上好';
+      return member?.name ? `${member.name}，${greet}！` : `${greet}！`;
+    }
 
     function setAskRouterMode(mode) {
       activeRouterMode = mode || null;
@@ -3787,7 +3817,7 @@ import { SHORT_ROOM, categories, ICONS } from './frontend/spatial/icons.js';
       } else {
         chip.hidden = true;
         chip.innerHTML = '';
-        if (inp) inp.placeholder = DEFAULT_ASK_PLACEHOLDER;
+        if (inp) inp.placeholder = defaultAskPlaceholder();
       }
     }
 
@@ -3812,7 +3842,7 @@ import { SHORT_ROOM, categories, ICONS } from './frontend/spatial/icons.js';
         return;
       }
       const q = raw.toLowerCase();
-      slashFiltered = SLASH_COMMANDS.filter(c => c.cmd.startsWith(q) || c.desc.includes(q.slice(1)));
+      slashFiltered = visibleSlashCommands().filter(c => c.cmd.startsWith(q) || c.desc.includes(q.slice(1)));
       if (!slashFiltered.length) {
         hideSlashMenu();
         return;
@@ -3857,6 +3887,11 @@ import { SHORT_ROOM, categories, ICONS } from './frontend/spatial/icons.js';
 
     async function runSlashUtility(cmd, rest) {
       const quote = rest ? `${cmd} ${rest}` : cmd;
+      const isGuest = snapshot?.role === 'guest';
+      if (isGuest && ['/model', '/undo', '/energy', '/inspect', '/scene'].includes(cmd)) {
+        showToast('访客模式不可使用此命令', true);
+        return true;
+      }
       if (cmd === '/clear') {
         const box = el('replyBubble');
         if (box) box.hidden = true;
@@ -3886,8 +3921,15 @@ import { SHORT_ROOM, categories, ICONS } from './frontend/spatial/icons.js';
         return true;
       }
       if (cmd === '/status') {
-        const items = localPlan?.items || [];
-        const onCnt = items.filter(i => i.power || i.running).length;
+        const items = (localPlan?.items || []).filter(i => {
+          const spec = types[i.type];
+          return Object.keys(spec?.caps || {}).length > 0 || Boolean(spec?.readonly) || i.type === 'sensor';
+        });
+        const onCnt = items.filter(i => {
+          const spec = types[i.type];
+          if (spec?.readonly || i.type === 'sensor') return false;
+          return Boolean(i.power ?? (i.position != null ? i.position > 0 : i.running));
+        }).length;
         const offCnt = items.filter(i => i.sim_fault === 'offline' || i.sim_fault === 'timeout').length;
         const clim = snapshot?.climate || {};
         const modeMap = { normal: '在家', away: '离家', sleep: '睡眠', arriving: '归途中' };
@@ -4149,6 +4191,8 @@ import { SHORT_ROOM, categories, ICONS } from './frontend/spatial/icons.js';
             pickSlashCommand(chosen.cmd);
           }
         } else if (e.key === 'Escape') {
+          e.preventDefault();
+          e.stopPropagation();
           hideSlashMenu();
         }
       });

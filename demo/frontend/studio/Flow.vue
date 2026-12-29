@@ -118,18 +118,8 @@ function addLocalVar(varId: string) {
     flashHint('请将变量拖到左侧条件或数值位置');
     return;
   }
-  f.insert('variables_get', slotAt);
-  f.commit(() => {
-    const patch = (b: any) => {
-      if (!b) return;
-      if (b.id === f.active.value) {
-        (b.fields ??= {}).VAR = { id: varId };
-        return;
-      }
-      for (const k of Object.keys(b.inputs ?? {})) patch(child(b, k));
-      patch(b.next?.block);
-    };
-    f.roots.value.forEach(patch);
+  f.insert('variables_get', slotAt, undefined, (b) => {
+    (b.fields ??= {}).VAR = { id: varId };
   });
 }
 
@@ -150,18 +140,8 @@ function addSharedVar(name: string) {
     flashHint('请拖到左侧条件或数值位置');
     return;
   }
-  f.insert(t, at);
-  f.commit(() => {
-    const patch = (b: any) => {
-      if (!b) return;
-      if (b.id === f.active.value) {
-        (b.fields ??= {}).NAME = name;
-        return;
-      }
-      for (const k of Object.keys(b.inputs ?? {})) patch(child(b, k));
-      patch(b.next?.block);
-    };
-    f.roots.value.forEach(patch);
+  f.insert(t, at, undefined, (b) => {
+    (b.fields ??= {}).NAME = name;
   });
 }
 

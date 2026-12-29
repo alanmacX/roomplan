@@ -13,7 +13,6 @@
       <div class="viewport" id="viewport" aria-label="2D 与 3D 连续视图">
         <img id="fallback" src="/assets/apple-roomplan/original-perspective.png" alt="客厅预览" hidden>
         <p id="renderError" class="render-error" role="status" hidden>无法启动 3D 渲染</p>
-        <div id="stageToast" class="stage-toast" role="status" hidden></div>
       </div>
 
       <!-- Top-Left Viewport & Circular Watch Complications -->
@@ -211,4 +210,5 @@
     </section>
   </div>
 </dialog>
+<div id="stageToast" class="stage-toast" role="status" hidden></div>
 </template>

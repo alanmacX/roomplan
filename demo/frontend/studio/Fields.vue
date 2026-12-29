@@ -112,20 +112,22 @@ function smartSpec(slotName: string) {
   return null;
 }
 
+function previewSmartVal(slotName: string, specInfo: any, raw: any) {
+  let block: any;
+  if (specInfo.kind === 'bool') {
+    block = { id: uid(), type: 'logic_boolean', fields: { BOOL: raw ? 'TRUE' : 'FALSE' } };
+  } else if (specInfo.kind === 'range') {
+    const num = Number(raw);
+    if (!Number.isFinite(num)) return;
+    block = { id: uid(), type: 'math_number', fields: { NUM: num } };
+  } else {
+    block = { id: uid(), type: 'text', fields: { TEXT: String(raw) } };
+  }
+  f.put({ parent: n, key: slotName }, block);
+}
+
 function updateSmartVal(slotName: string, specInfo: any, raw: any) {
-  f.commit(() => {
-    let block: any;
-    if (specInfo.kind === 'bool') {
-      block = { id: uid(), type: 'logic_boolean', fields: { BOOL: raw ? 'TRUE' : 'FALSE' } };
-    } else if (specInfo.kind === 'range') {
-      const num = Number(raw);
-      if (!Number.isFinite(num)) return;
-      block = { id: uid(), type: 'math_number', fields: { NUM: num } };
-    } else {
-      block = { id: uid(), type: 'text', fields: { TEXT: String(raw) } };
-    }
-    f.put({ parent: n, key: slotName }, block);
-  });
+  f.commit(() => previewSmartVal(slotName, specInfo, raw));
 }
 
 function smartLiteralValue(slotName: string, specInfo: any) {
@@ -194,7 +196,7 @@ function options(a) {
         return Object.keys(rc).map((k) => [rm?.[k]?.label ?? d.meta?.[k]?.label ?? k, k]);
       }
       const keys =
-        n.type === 'step_device'
+        ['step_device', 'ramp_device'].includes(n.type)
           ? Object.keys(d.caps).filter((k) => typeof d.caps[k]?.[0] === 'number')
           : Object.keys(d.caps);
       return keys.map((k) => [d.meta?.[k]?.label ?? k, k]);
@@ -269,7 +271,7 @@ function change(a, e) {
       n.extraState = { caps: firstCap ? [firstCap] : [] };
       n.inputs = firstCap ? { ['VAL_' + firstCap]: { block: f.makeLiteralForCap(d.caps[firstCap]) } } : {};
     }
-    if (n.type === 'step_device' && a.name === 'ID') {
+    if (['step_device', 'ramp_device'].includes(n.type) && a.name === 'ID') {
       const d = deviceFor(v);
       const numCap = Object.keys(d?.caps ?? {}).find((k) => typeof d.caps[k]?.[0] === 'number');
       if (numCap) n.fields.CAP = numCap;
@@ -374,7 +376,8 @@ const size = (v: any) =>
             :max="smartSpec(a.name)!.max"
             :step="smartSpec(a.name)!.step"
             :value="smartLiteralValue(a.name, smartSpec(a.name))"
-            @input="updateSmartVal(a.name, smartSpec(a.name), ($event.target as HTMLInputElement).value)"
+            @input="previewSmartVal(a.name, smartSpec(a.name), ($event.target as HTMLInputElement).value)"
+            @change="updateSmartVal(a.name, smartSpec(a.name), ($event.target as HTMLInputElement).value)"
           />
           <input
             type="number"
@@ -422,7 +425,7 @@ const size = (v: any) =>
               :depth="depth + (isCompound(child(n, a.name)) ? 1 : 0)"
             />
             <button
-              v-if="child(n, a.name)?.type !== 'logic_operation'"
+              v-if="child(n, a.name)?.type !== 'logic_operation' || (!child(child(n, a.name)!, 'A') && !child(child(n, a.name)!, 'B'))"
               type="button"
               class="expr-del-btn"
               title="移除此项"
@@ -540,7 +543,8 @@ const size = (v: any) =>
               :max="smartSpec('VAL_' + cap)!.max"
               :step="smartSpec('VAL_' + cap)!.step"
               :value="smartLiteralValue('VAL_' + cap, smartSpec('VAL_' + cap))"
-              @input="updateSmartVal('VAL_' + cap, smartSpec('VAL_' + cap), ($event.target as HTMLInputElement).value)"
+              @input="previewSmartVal('VAL_' + cap, smartSpec('VAL_' + cap), ($event.target as HTMLInputElement).value)"
+              @change="updateSmartVal('VAL_' + cap, smartSpec('VAL_' + cap), ($event.target as HTMLInputElement).value)"
             />
             <input
               type="number"
@@ -558,7 +562,15 @@ const size = (v: any) =>
         <span
           v-else
           class="operand"
-          :class="{ empty: !child(n, 'VAL_' + cap), 'is-nested-group': isCompound(child(n, 'VAL_' + cap)) }"
+          :class="{
+            empty: !child(n, 'VAL_' + cap),
+            'is-nested-group': isCompound(child(n, 'VAL_' + cap)),
+            'drag-over': f.hoverSlot.value === n.id + ':VAL_' + cap,
+            'drop-ready': f.isDraggingExpr.value && !child(n, 'VAL_' + cap),
+          }"
+          @dragover.stop.prevent="f.hoverSlot.value = n.id + ':VAL_' + cap"
+          @dragleave.stop="f.hoverSlot.value === n.id + ':VAL_' + cap && (f.hoverSlot.value = '')"
+          @drop.stop.prevent="f.drop({ parent: n, key: 'VAL_' + cap, value: true })"
         >
           <Fields
             v-if="child(n, 'VAL_' + cap)"
@@ -567,6 +579,14 @@ const size = (v: any) =>
             :slot-target="{ parent: n, key: 'VAL_' + cap, value: true }"
             :depth="1"
           />
+          <button
+            v-else
+            type="button"
+            class="slotpick-empty"
+            @click.stop="f.choose({ parent: n, key: 'VAL_' + cap, value: true })"
+          >
+            <Plus :size="12" />{{ emptyLabel('VAL_' + cap) }}
+          </button>
           <button type="button" class="fx-btn active" title="切回快捷控件" @click.stop="toggleExprMode('VAL_' + cap)">#</button>
         </span>
         <button v-if="multiCaps.length > 1" type="button" class="chip-x" title="移除此属性" @click="f.removeMultiCap(n, cap)">

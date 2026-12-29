@@ -147,6 +147,7 @@ export function replace_plan(
     if (hasValue(prev)) {
       if (contains(prev, 'sim_fault')) obj.sim_fault = prev.sim_fault;
       if (contains(prev, 'power_on_behavior')) obj.power_on_behavior = prev.power_on_behavior;
+      if (prev.type === v.type && contains(prev, 'owner_member')) obj.owner_member = prev.owner_member;
     }
     const tspec = types[v.type];
     if (hasValue(tspec)) {
@@ -155,6 +156,15 @@ export function replace_plan(
           obj[ck] = prev[ck];
         } else if (contains(v, ck) && valid_cap_value(domain, v[ck])) {
           obj[ck] = v[ck];
+        }
+      }
+      if (hasValue(prev) && prev.type === v.type) {
+        const teleKeys = new Set([
+          ...Object.keys(tspec.read_caps ?? {}),
+          ...Object.keys(tspec.telemetry_defaults ?? {}),
+        ]);
+        for (const tk of teleKeys) {
+          if (tk !== 'online' && contains(prev, tk)) obj[tk] = prev[tk];
         }
       }
       ensure_defaults(obj, tspec);
@@ -538,6 +548,7 @@ export function update_device(
     const defaults: Row = tspec.telemetry_defaults ?? {};
     const prevDist = Number(obj.distance_m ?? defaults.distance_m ?? 20);
     const prevToward = Boolean(obj.moving_toward_home ?? defaults.moving_toward_home ?? false);
+    const prevInBed = Boolean(obj.in_bed ?? defaults.in_bed ?? false);
     const prevStage = String(obj.sleep_stage ?? defaults.sleep_stage ?? '清醒');
     if (contains(patch, 'owner_member')) {
       const nextOwner = patch.owner_member ? String(patch.owner_member) : '';
@@ -551,7 +562,9 @@ export function update_device(
       if (!Object.hasOwn(readCaps, tk) && !Object.hasOwn(defaults, tk)) continue;
       const dom = readCaps[tk];
       let val: any = rawVal;
-      if (Array.isArray(dom) && dom.length >= 2) {
+      if (tk === 'last_unlock_member') {
+        val = String(rawVal ?? '').slice(0, 64);
+      } else if (Array.isArray(dom) && dom.length >= 2) {
         if (typeof dom[0] === 'boolean') {
           val = Boolean(rawVal);
         } else if (typeof dom[0] === 'number') {
@@ -559,13 +572,10 @@ export function update_device(
           if (!Number.isFinite(n)) continue;
           val = Math.min(dom[1], Math.max(dom[0], Math.round(n * 10) / 10));
         } else if (typeof dom[0] === 'string') {
-          if (tk === 'last_unlock_member') {
-            val = String(rawVal ?? '').slice(0, 64);
-          } else if (!dom.includes(String(rawVal))) {
+          if (!dom.includes(String(rawVal))) {
             continue;
-          } else {
-            val = String(rawVal);
           }
+          val = String(rawVal);
         }
       }
       obj[tk] = val;
@@ -579,9 +589,9 @@ export function update_device(
       if (ownerId && (m.members ?? []).some((mb: Row) => mb.id === ownerId)) {
         if (prevDist > 80 && dist <= 80) {
           deferredMemberEvents.push({ memberId: ownerId, event: 'arrive' });
-        } else if ((prevDist > 1500 || !prevToward) && dist <= 1500 && dist > 80 && toward) {
+        } else if (prevDist > 80 && (prevDist > 1500 || !prevToward) && dist <= 1500 && dist > 80 && toward) {
           deferredMemberEvents.push({ memberId: ownerId, event: 'arriving' });
-        } else if (prevDist < 300 && dist >= 300 && !toward) {
+        } else if ((prevDist < 300 || prevToward) && dist >= 300 && !toward) {
           deferredMemberEvents.push({ memberId: ownerId, event: 'leave' });
         }
       }
@@ -591,13 +601,17 @@ export function update_device(
       } else if (['浅睡', '深睡'].includes(String(patch.sleep_stage ?? ''))) {
         obj.in_bed = true;
       }
+      const nextInBed = Boolean(obj.in_bed ?? false);
       const nextStage = String(obj.sleep_stage ?? '清醒');
       const ownerId = obj.owner_member;
       if (ownerId && (m.members ?? []).some((mb: Row) => mb.id === ownerId)) {
         if (prevStage === '清醒' && ['浅睡', '深睡'].includes(nextStage)) {
           deferredMemberEvents.push({ memberId: ownerId, event: 'sleep' });
-        } else if (prevStage !== '清醒' && nextStage === '清醒' && patch.in_bed === false) {
-          deferredMemberEvents.push({ memberId: ownerId, event: 'wake' });
+        } else if ((prevStage !== '清醒' && nextStage === '清醒') || (prevInBed && !nextInBed)) {
+          const owner = (m.members ?? []).find((mb: Row) => mb.id === ownerId);
+          if (owner?.sleeping || (prevStage !== '清醒' && nextStage === '清醒')) {
+            deferredMemberEvents.push({ memberId: ownerId, event: 'wake' });
+          }
         }
       }
     }

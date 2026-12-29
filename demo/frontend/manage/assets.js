@@ -57,7 +57,7 @@ export function createAssetsView({ ctx, state, esc, getItems, getRooms, NEARBY_D
           <path d="${pathD}" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
           ${coords.map(c => `<circle cx="${c[0]}" cy="${c[1]}" r="2.2" fill="currentColor"/>`).join('')}
         </svg>
-        <span class="mg-spark-meta">${minV}${last.unit} – ${maxV}${last.unit} · ${last.t}</span>
+        <span class="mg-spark-meta">${minV}${esc(last.unit)} – ${maxV}${esc(last.unit)} · ${esc(last.t)}</span>
       </div>`;
   }
 
@@ -87,7 +87,17 @@ export function createAssetsView({ ctx, state, esc, getItems, getRooms, NEARBY_D
     if (!statusKey || statusKey === '__all__') return true;
     const fault = it.sim_fault || 'ok';
     const isPinned = devOvs[it.id]?.kind === 'pinned';
-    const isOn = Boolean(it.power ?? (it.position != null ? it.position > 0 : it.running));
+    const types = ctx.getTypes() || {};
+    const isReadonly = Boolean(types[it.type]?.readonly || it.type === 'sensor');
+    const isOn = isReadonly
+      ? Boolean(
+          it.leak ||
+            it.smoke_alarm ||
+            it.open ||
+            it.in_bed ||
+            (it.type === 'phone_tracker' && Number(it.distance_m ?? 20) <= 80),
+        )
+      : Boolean(it.power ?? (it.position != null ? it.position > 0 : it.running));
     if (statusKey === 'on') return fault === 'ok' && isOn;
     if (statusKey === 'off') return fault === 'ok' && !isOn;
     if (statusKey === 'issue') return fault !== 'ok' || isPinned;

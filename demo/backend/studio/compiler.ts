@@ -407,6 +407,16 @@ function arePredsMutuallyExclusive(a: PredSummary, b: PredSummary): boolean {
   )
     return true;
   if (
+    a.sleepDetect &&
+    b.sleepDetect &&
+    (a.sleepDetect.who === b.sleepDetect.who || a.sleepDetect.who === 'all' || b.sleepDetect.who === 'all')
+  ) {
+    const aIn = ['in_bed', 'asleep', 'deep_sleep'].includes(a.sleepDetect.state);
+    const bIn = ['in_bed', 'asleep', 'deep_sleep'].includes(b.sleepDetect.state);
+    if ((aIn && b.sleepDetect.state === 'out_of_bed') || (bIn && a.sleepDetect.state === 'out_of_bed'))
+      return true;
+  }
+  if (
     a.buttonPress &&
     b.buttonPress &&
     a.buttonPress.id === b.buttonPress.id &&
@@ -425,7 +435,19 @@ interface RuleWrite {
 }
 
 interface RuleBranchSig {
-  triggerKind: 'metric' | 'occupancy' | 'time' | 'sun_event' | 'window' | 'read_device' | 'member_event' | 'always';
+  triggerKind:
+    | 'metric'
+    | 'occupancy'
+    | 'time'
+    | 'sun_event'
+    | 'window'
+    | 'read_device'
+    | 'member_event'
+    | 'geofence'
+    | 'lock_unlock'
+    | 'button_press'
+    | 'sleep_detect'
+    | 'always';
   triggerMetric?: string;
   pred: PredSummary;
   writes: RuleWrite[];
@@ -705,8 +727,11 @@ function extractRuleSig(
       let triggerMetric: string | undefined;
       if (trigPred.atTime != null) triggerKind = 'time';
       else if (trigPred.sunEvent) triggerKind = 'sun_event';
-      else if (trigPred.memberEvent || trigPred.geofences.length || trigPred.lockUnlock || trigPred.buttonPress || trigPred.sleepDetect)
-        triggerKind = 'member_event';
+      else if (trigPred.memberEvent) triggerKind = 'member_event';
+      else if (trigPred.geofences.length) triggerKind = 'geofence';
+      else if (trigPred.lockUnlock) triggerKind = 'lock_unlock';
+      else if (trigPred.buttonPress) triggerKind = 'button_press';
+      else if (trigPred.sleepDetect) triggerKind = 'sleep_detect';
       else if (trigPred.deviceReads.length > 0) triggerKind = 'read_device';
       else if (trigPred.presence.size > 0) triggerKind = 'occupancy';
       else if (trigPred.metrics.size > 0) {
@@ -1562,7 +1587,33 @@ export function compileWorkspace(
           } else if (
             b1.triggerKind === 'member_event' &&
             b2.triggerKind === 'member_event' &&
+            Boolean(b1.pred.memberEvent) &&
             b1.pred.memberEvent === b2.pred.memberEvent
+          ) {
+            sameTrigger = true;
+          } else if (
+            b1.triggerKind === 'geofence' &&
+            b2.triggerKind === 'geofence' &&
+            !arePredsMutuallyExclusive(b1.pred, b2.pred)
+          ) {
+            sameTrigger = true;
+          } else if (b1.triggerKind === 'lock_unlock' && b2.triggerKind === 'lock_unlock') {
+            sameTrigger = true;
+          } else if (
+            b1.triggerKind === 'button_press' &&
+            b2.triggerKind === 'button_press' &&
+            b1.pred.buttonPress &&
+            b2.pred.buttonPress &&
+            b1.pred.buttonPress.action === b2.pred.buttonPress.action &&
+            (b1.pred.buttonPress.id === b2.pred.buttonPress.id ||
+              b1.pred.buttonPress.id === 'any' ||
+              b2.pred.buttonPress.id === 'any')
+          ) {
+            sameTrigger = true;
+          } else if (
+            b1.triggerKind === 'sleep_detect' &&
+            b2.triggerKind === 'sleep_detect' &&
+            !arePredsMutuallyExclusive(b1.pred, b2.pred)
           ) {
             sameTrigger = true;
           } else if (b1.triggerKind === 'window' && b2.triggerKind === 'window') {

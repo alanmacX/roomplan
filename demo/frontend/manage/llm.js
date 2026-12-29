@@ -13,12 +13,15 @@ const BUDGET_PRESETS = [
 ];
 
 export function createLlmView({ ctx, state, esc, render }) {
+  let loadSeq = 0;
   async function loadLlmConfig() {
+    const seq = ++loadSeq;
     state.llmLoading = true;
     state.llmErr = '';
     if (state.tab === 'llm') render();
     try {
       const res = await ctx.api.getLlmConfig();
+      if (seq !== loadSeq) return;
       state.llmConfig = res;
       state.llmDraft = {
         base_url: res.base_url || '',
@@ -28,10 +31,13 @@ export function createLlmView({ ctx, state, esc, render }) {
         clear_key: false,
       };
     } catch (err) {
+      if (seq !== loadSeq) return;
       state.llmErr = err?.message || '加载失败';
     } finally {
-      state.llmLoading = false;
-      if (state.tab === 'llm') render();
+      if (seq === loadSeq) {
+        state.llmLoading = false;
+        if (state.tab === 'llm') render();
+      }
     }
   }
 

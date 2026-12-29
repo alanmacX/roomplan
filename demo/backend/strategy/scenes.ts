@@ -604,50 +604,10 @@ export function trigger_scene(
           skipped: [],
         };
       }
-    } else if (mode === 'normal') {
-      let res: any;
-      if (actor_mb.presence !== 'home') {
-        res = member_event(home, key, m, actor_mb.id, 'arrive', role);
-        return {
-          mode: m.mode ?? 'normal',
-          scoped_to_member: actor_mb.id,
-          explanation: res.explanation,
-          skipped: [],
-        };
-      }
-      if (hasValue(actor_mb.sleeping)) {
-        res = member_event(home, key, m, actor_mb.id, 'wake', role);
-        return {
-          mode: m.mode ?? 'normal',
-          scoped_to_member: actor_mb.id,
-          explanation: res.explanation,
-          skipped: [],
-        };
-      }
     } else if (mode === 'home') {
       const other_home = members_list.some((x) => x.id !== actor_mb.id && x.presence === 'home');
       if (hasValue(other_home)) {
         const res = member_event(home, key, m, actor_mb.id, 'arrive', role);
-        return {
-          mode: m.mode ?? 'normal',
-          scoped_to_member: actor_mb.id,
-          explanation: res.explanation,
-          skipped: [],
-        };
-      }
-    } else if (mode === 'normal') {
-      let res: any;
-      if (actor_mb.presence !== 'home') {
-        res = member_event(home, key, m, actor_mb.id, 'arrive', role);
-        return {
-          mode: m.mode ?? 'normal',
-          scoped_to_member: actor_mb.id,
-          explanation: res.explanation,
-          skipped: [],
-        };
-      }
-      if (hasValue(actor_mb.sleeping)) {
-        res = member_event(home, key, m, actor_mb.id, 'wake', role);
         return {
           mode: m.mode ?? 'normal',
           scoped_to_member: actor_mb.id,
@@ -940,7 +900,9 @@ export function trigger_scene(
     expl = `已${hasValue(preview) ? '预览' : '开启'}「${scene_cfg.name}」${skip_note}${delay_note}。`.trim();
   }
   if (!hasValue(preview)) {
-    if (scene_cfg.program) (m.studioStarts ??= []).push(mode);
+    const hasInlineActions =
+      Boolean(scene_cfg.actions?.length) || Boolean(scene_cfg.group_actions?.length);
+    if (scene_cfg.program && !hasInlineActions) (m.studioStarts ??= []).push(mode);
     m.last_explanation = expl;
     home.repo.record_event(key, null, 'ok', expl, undefined, 'scene');
     home.repo.write_model(key, m);

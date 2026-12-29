@@ -90,8 +90,15 @@ export async function createApp(path: string, timers = false) {
   app.addHook('onRequest', async (req, res) => {
     res.header('cache-control', 'no-store');
     const origin = req.headers.origin;
-    if (req.method !== 'GET' && origin && new URL(origin).host !== req.headers.host)
-      throw new Problem('无效的跨站请求来源。', 403);
+    if (req.method !== 'GET' && origin) {
+      let originHost = '';
+      try {
+        originHost = new URL(origin).host;
+      } catch {
+        throw new Problem('无效的跨站请求来源。', 403);
+      }
+      if (originHost !== req.headers.host) throw new Problem('无效的跨站请求来源。', 403);
+    }
   });
   app.all('/api/*', async (req, res) => {
     const method = req.method,
@@ -115,8 +122,14 @@ export async function createApp(path: string, timers = false) {
       };
     }
     if (path === 'pairing/devices' && post) {
+      if (!signed || session.role === 'guest') throw new Problem('请先以家庭成员身份登录。', 403);
       const name = String(body.name ?? '').trim();
       if (!name) throw new Problem('请填写设备名称。');
+      const pairKeys = Object.keys(pairs);
+      if (pairKeys.length >= 64) {
+        const oldest = pairKeys.sort((a, b) => (pairs[a]?.ts ?? 0) - (pairs[b]?.ts ?? 0))[0];
+        if (oldest) delete pairs[oldest];
+      }
       latest = String(randomInt(10000000, 100000000));
       return (pairs[latest] = {
         setup_code: latest.slice(0, 4) + '-' + latest.slice(4),
@@ -275,6 +288,10 @@ export async function createApp(path: string, timers = false) {
     const model = repo.read_model(key);
     let actor = guest ? null : (session.actors[key] ?? model.active_member_id);
     if (!guest && !model.members.some((m) => m.id === actor)) actor = model.active_member_id;
+    const explicitActor = !guest && (body.actor_id || body.active_member_id);
+    if (explicitActor && model.members.some((m) => m.id === explicitActor)) {
+      actor = explicitActor;
+    }
     body.actor_id = actor;
     body.active_member_id = actor;
     if (action === 'studio') {

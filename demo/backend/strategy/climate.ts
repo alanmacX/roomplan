@@ -36,7 +36,9 @@ export function sync_live_weather(
   clim.weather_live = w.live;
   clim.stale_sim = false;
   clim.updated_ts = Date.now() / 1000;
-  clim.season = out_t <= 14.0 ? '冬' : out_t >= 27.0 ? '夏' : '春秋';
+  const month = new Date().getMonth() + 1;
+  const fallbackSeason = month >= 3 && month <= 5 ? '春' : '秋';
+  clim.season = out_t <= 14.0 ? '冬' : out_t >= 27.0 ? '夏' : fallbackSeason;
   const any_hvac = ((m.plan ?? {}).items ?? []).some(
     (it) => hasValue(it.power) && ['ac', 'floor_heat'].includes(it.type),
   );

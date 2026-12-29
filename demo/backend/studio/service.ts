@@ -29,6 +29,11 @@ function read(home: Home, key: string): Row {
         serial: 0,
       };
 }
+export function readMeasuredStudio(home: Home, key: string, m: Row) {
+  const s = read(home, key);
+  measure(home, key, m, s, Date.now());
+  return s;
+}
 export function readEnergyConfig(home: Home, key: string, m: Row) {
   const s = read(home, key);
   const now = Date.now();

@@ -235,6 +235,8 @@ class HomeToolset:
         for it in self.vis_plan["items"]:
             tspec = types_map.get(it["type"], {})
             is_readonly_sensor = bool(tspec.get("readonly")) or it["type"] == "sensor"
+            if self.role == "guest" and (is_readonly_sensor or tspec.get("hide_in_main") or tspec.get("non_spatial")):
+                continue
             caps = tspec.get("caps") or {}
             if not caps and not is_readonly_sensor:
                 continue
@@ -526,11 +528,12 @@ class HomeToolset:
         return report
 
     def update_energy_config(self, **kwargs) -> dict:
-        """Update electricity pricing, power threshold, daily kWh budget, or long-running hours."""
+        """Update power threshold, daily kWh budget, or long-running hours."""
         self.control.check_edit_permission(self.role)
         patch = {k: v for k, v in kwargs.items() if v is not None}
         res = self.control.update_energy_config(self.key, **patch)
-        self.add_trace("act", "更新用电配置", f"上限 {res.get('threshold')}W · 预算 {res.get('daily_budget')}kWh")
+        cfg = res.get("config") or res
+        self.add_trace("act", "更新用电配置", f"上限 {cfg.get('threshold')}W · 预算 {cfg.get('daily_budget')}kWh")
         return res
 
     def update_device_settings(
@@ -579,6 +582,24 @@ class HomeToolset:
         """Create or update a persisted Scene built from group_actions (with optional `when`), device actions, and optional auto_trigger."""
         import time as _t
         sid = (scene_id or f"sc_ai_{int(_t.time() * 1000) % 100000}").strip()
+        flat_actions: list[dict] = []
+        for a in actions or []:
+            if not isinstance(a, dict):
+                continue
+            dev_id = a.get("deviceId") or a.get("device_id")
+            if not dev_id:
+                continue
+            delay = int(a.get("delay_sec") or 0)
+            if isinstance(a.get("caps"), dict):
+                for ck, cv in a["caps"].items():
+                    flat_actions.append({"deviceId": dev_id, "capability": ck, "value": cv, "delay_sec": delay})
+            elif a.get("capability") is not None:
+                flat_actions.append({
+                    "deviceId": dev_id,
+                    "capability": str(a["capability"]),
+                    "value": a.get("value"),
+                    "delay_sec": delay,
+                })
         body: dict = {
             "id": sid,
             "name": str(name).strip()[:24],
@@ -586,7 +607,7 @@ class HomeToolset:
             "kind": kind if kind in ("stage", "activity") else "stage",
             "pinned": bool(pinned),
             "group_actions": list(group_actions or []),
-            "actions": list(actions or []),
+            "actions": flat_actions,
         }
         if auto_trigger is not None:
             body["auto_trigger"] = dict(auto_trigger) if isinstance(auto_trigger, dict) else auto_trigger
@@ -659,7 +680,7 @@ class HomeToolset:
         return {"ok": True, "rule_id": spec["id"], "name": spec["name"], "enabled": spec["enabled"]}
 
     def delete_automation(self, rule_id: str) -> dict:
-        """Delete a user-created automation rule (builtins are protected)."""
+        """Delete an automation rule."""
         rules = self.strategy.repo.read_automations(self.key)
         existing = next((r for r in rules if r["id"] == rule_id), None)
         if not existing:
@@ -1188,6 +1209,31 @@ class HomeAgentHarness:
                     tools.add_trace("act", f"开启{lp['name']}", f"亮度 → {lvl}%", room_id=target_rid, device_id=lp["id"])
                     return f"已开启{lp['name']}（{lvl}%）", {"room_id": target_rid, "name": lp["room_name"]}
 
+        if any(k in c for k in ("距离", "围栏", "门磁", "水浸", "漏水", "烟雾", "燃气", "睡眠带", "无线开关", "二氧化碳", "CO2", "co2")):
+            sensors = tools.query_devices(category="sensor")
+            if sensors:
+                matched = []
+                for s_it in sensors:
+                    st = s_it.get("state") or {}
+                    t = s_it.get("type")
+                    if t == "phone_tracker" and any(k in c for k in ("距离", "围栏")):
+                        matched.append(f"{s_it['name']} {st.get('zone', '')} {int(st.get('distance_m') or 0)}m")
+                    elif t == "contact_sensor" and "门磁" in c:
+                        matched.append(f"{s_it['name']} {'已打开' if st.get('open') else '已闭合'}")
+                    elif t == "water_leak" and any(k in c for k in ("水浸", "漏水")):
+                        matched.append(f"{s_it['name']} {'检测到漏水' if st.get('leak') else '干燥正常'}")
+                    elif t == "smoke_gas" and any(k in c for k in ("烟雾", "燃气")):
+                        matched.append(f"{s_it['name']} {'烟雾告警' if st.get('smoke_alarm') else '正常'} · 燃气 {st.get('gas_ppm', 0)} ppm")
+                    elif t == "bed_sensor" and "睡眠带" in c:
+                        matched.append(f"{s_it['name']} {'在床' if st.get('in_bed') else '离床'} · {st.get('sleep_stage', '清醒')}")
+                    elif t == "wireless_button" and "无线开关" in c:
+                        matched.append(f"{s_it['name']} 最近{st.get('last_action', '无')}")
+                    elif t == "air_sensor" and any(k in c for k in ("二氧化碳", "CO2", "co2")):
+                        matched.append(f"{s_it['name']} CO₂ {st.get('co2_ppm', 0)} ppm · TVOC {st.get('voc', '优')}")
+                if matched:
+                    tools.add_trace("probe", "读取传感器遥测", f"{len(matched)} 项")
+                    return "；".join(matched) + "。", prev_room
+
         return None, prev_room
 
     @staticmethod
@@ -1224,7 +1270,7 @@ class HomeAgentHarness:
             or os.environ.get("OPENAI_API_KEY")
             or "ollama"
         ).strip()
-        model = os.environ.get("HOME_LLM_MODEL", "deepseek-flash").strip() or "deepseek-flash"
+        model = os.environ.get("HOME_LLM_MODEL", "deepseek-chat").strip() or "deepseek-chat"
         tool_schemas = [
             {
                 "type": "function",
@@ -1526,7 +1572,7 @@ class HomeAgentHarness:
                 "type": "function",
                 "function": {
                     "name": "delete_automation",
-                    "description": "删除用户创建的自定义自动化规则（内置默认规则受保护，应改用 toggle_automation 停用）",
+                    "description": "删除指定的自动化规则（包含默认规则；如需恢复可在设置中恢复默认）",
                     "parameters": {
                         "type": "object",
                         "properties": {"rule_id": {"type": "string"}},
@@ -1550,7 +1596,7 @@ class HomeAgentHarness:
                 "type": "function",
                 "function": {
                     "name": "get_energy_report",
-                    "description": "获取实时功率(W)、今日耗电(kWh)与电费、设备空转/长时间运行/低电量/过功率告警及近7日用电历史。回答用电分析、节能省电建议前必须先调用此工具",
+                    "description": "获取实时功率(W)、今日耗电(kWh)、设备空转/长时间运行/低电量/过功率告警及近7日用电历史。回答用电分析、节能省电建议前必须先调用此工具",
                     "parameters": {
                         "type": "object",
                         "properties": {
@@ -1751,104 +1797,107 @@ class HomeAgentHarness:
                         args = {}
                     if not isinstance(args, dict):
                         args = {}
-                    if fn == "get_home_environment":
-                        envs = tools.get_home_environment()
-                        hh = tools.get_household_state()
-                        obs = {"rooms": envs, **hh}
-                        tools.add_trace("probe", "读取各房与家庭状态", f"共 {len(envs)} 个房间 · 模式 {hh['mode']}")
-                    elif fn == "query_devices":
-                        obs = tools.query_devices(
-                            room_id=args.get("room_id"),
-                            category=args.get("category"),
-                            only_on=bool(args.get("only_on", False)),
-                        )
-                        tools.add_trace("probe", "检索家庭设备", f"匹配 {len(obs)} 台设备")
-                    elif fn == "inspect_room_camera":
-                        obs = tools.inspect_room_camera(args.get("room_id", "living"), camera_b64)
-                        tools.add_trace("probe", f"巡检{obs['room_name']}镜头", f"亮度 {obs['luma']} ({obs['perceived']})", room_id=obs["room_id"])
-                    elif fn == "control_device":
-                        obs = tools.control_device(args["device_id"], args["capability"], args["value"])
-                        if obs.get("ok"):
-                            tools.add_trace("act", f"调节{obs['name']}", f"{args['capability']} → {args['value']}", room_id=obs["room_id"], device_id=obs["device_id"])
-                    elif fn == "trigger_scene":
-                        obs = tools.trigger_scene(args.get("mode", "normal"), force_whole_home=bool(args.get("force_whole_home", False)))
-                    elif fn == "member_event":
-                        obs = tools.member_event(args.get("member_name_or_id", ""), args.get("event", "arrive"))
-                    elif fn == "release_manual":
-                        obs = tools.release_manual(device_id=args.get("device_id"), room_id=args.get("room_id"))
-                    elif fn == "query_logs_sql":
-                        obs = tools.query_logs_sql(str(args.get("sql", "")))
-                    elif fn == "present_ui_card":
-                        obs = tools.present_ui_card(
-                            kind=str(args.get("kind", "")),
-                            title=str(args.get("title", "")),
-                            items=args.get("items"),
-                        )
-                    elif fn == "list_scenes_and_automations":
-                        obs = tools.list_scenes_and_automations()
-                        tools.add_trace("probe", "读取现有场景与自动化", f"{len(obs['scenes'])} 个场景 · {len(obs['automations'])} 条规则")
-                    elif fn == "set_room_privacy":
-                        obs = tools.set_room_privacy(
-                            room_id=str(args.get("room_id", "")),
-                            private=bool(args.get("private", True)),
-                        )
-                    elif fn == "compose_scene":
-                        obs = tools.compose_scene(
-                            name=str(args.get("name", "自定义场景")),
-                            description=str(args.get("description", "")),
-                            kind=str(args.get("kind", "stage")),
-                            pinned=bool(args.get("pinned", True)),
-                            group_actions=args.get("group_actions"),
-                            actions=args.get("actions"),
-                            security=str(args.get("security", "none")),
-                            scene_id=args.get("scene_id"),
-                            auto_trigger=args.get("auto_trigger"),
-                        )
-                    elif fn == "compose_automation":
-                        obs = tools.compose_automation(
-                            name=str(args.get("name", "自定义自动化")),
-                            trigger=args.get("trigger") if isinstance(args.get("trigger"), dict) else {},
-                            action_type=str(args.get("action_type", "cluster_role")),
-                            conditions=args.get("conditions"),
-                            condition_logic=str(args.get("condition_logic", "all")),
-                            scope=str(args.get("scope", "whole_home")),
-                            target_role=args.get("target_role"),
-                            device_id=args.get("device_id"),
-                            scene_id=args.get("scene_id"),
-                            actions=args.get("actions"),
-                            else_actions=args.get("else_actions"),
-                            rule_id=args.get("rule_id"),
-                            manual_policy=str(args.get("manual_policy", "yield")),
-                        )
-                    elif fn == "toggle_automation":
-                        obs = tools.toggle_automation(
-                            rule_id=str(args.get("rule_id", "")),
-                            enabled=bool(args.get("enabled", True)),
-                        )
-                    elif fn == "delete_automation":
-                        obs = tools.delete_automation(rule_id=str(args.get("rule_id", "")))
-                    elif fn == "delete_scene":
-                        obs = tools.delete_scene(scene_id=str(args.get("scene_id", "")))
-                    elif fn == "get_energy_report":
-                        obs = tools.get_energy_report(
-                            room_id=args.get("room_id"),
-                            only_active=bool(args.get("only_active", False)),
-                        )
-                    elif fn == "diagnose_automation":
-                        obs = tools.diagnose_automation(
-                            kind=str(args.get("kind", "automations")),
-                            target_id=str(args.get("target_id", "")),
-                        )
-                    elif fn == "update_energy_config":
-                        obs = tools.update_energy_config(**args)
-                    elif fn == "update_device_settings":
-                        obs = tools.update_device_settings(
-                            device_id=str(args.get("device_id", "")),
-                            power_on_behavior=args.get("power_on_behavior"),
-                            sim_fault=args.get("sim_fault"),
-                        )
-                    else:
-                        obs = {"error": "unknown_tool"}
+                    try:
+                        if fn == "get_home_environment":
+                            envs = tools.get_home_environment()
+                            hh = tools.get_household_state()
+                            obs = {"rooms": envs, **hh}
+                            tools.add_trace("probe", "读取各房与家庭状态", f"共 {len(envs)} 个房间 · 模式 {hh['mode']}")
+                        elif fn == "query_devices":
+                            obs = tools.query_devices(
+                                room_id=args.get("room_id"),
+                                category=args.get("category"),
+                                only_on=bool(args.get("only_on", False)),
+                            )
+                            tools.add_trace("probe", "检索家庭设备", f"匹配 {len(obs)} 台设备")
+                        elif fn == "inspect_room_camera":
+                            obs = tools.inspect_room_camera(args.get("room_id", "living"), camera_b64)
+                            tools.add_trace("probe", f"巡检{obs['room_name']}镜头", f"亮度 {obs['luma']} ({obs['perceived']})", room_id=obs["room_id"])
+                        elif fn == "control_device":
+                            obs = tools.control_device(args["device_id"], args["capability"], args["value"])
+                            if obs.get("ok"):
+                                tools.add_trace("act", f"调节{obs['name']}", f"{args['capability']} → {args['value']}", room_id=obs["room_id"], device_id=obs["device_id"])
+                        elif fn == "trigger_scene":
+                            obs = tools.trigger_scene(args.get("mode", "normal"), force_whole_home=bool(args.get("force_whole_home", False)))
+                        elif fn == "member_event":
+                            obs = tools.member_event(args.get("member_name_or_id", ""), args.get("event", "arrive"))
+                        elif fn == "release_manual":
+                            obs = tools.release_manual(device_id=args.get("device_id"), room_id=args.get("room_id"))
+                        elif fn == "query_logs_sql":
+                            obs = tools.query_logs_sql(str(args.get("sql", "")))
+                        elif fn == "present_ui_card":
+                            obs = tools.present_ui_card(
+                                kind=str(args.get("kind", "")),
+                                title=str(args.get("title", "")),
+                                items=args.get("items"),
+                            )
+                        elif fn == "list_scenes_and_automations":
+                            obs = tools.list_scenes_and_automations()
+                            tools.add_trace("probe", "读取现有场景与自动化", f"{len(obs['scenes'])} 个场景 · {len(obs['automations'])} 条规则")
+                        elif fn == "set_room_privacy":
+                            obs = tools.set_room_privacy(
+                                room_id=str(args.get("room_id", "")),
+                                private=bool(args.get("private", True)),
+                            )
+                        elif fn == "compose_scene":
+                            obs = tools.compose_scene(
+                                name=str(args.get("name", "自定义场景")),
+                                description=str(args.get("description", "")),
+                                kind=str(args.get("kind", "stage")),
+                                pinned=bool(args.get("pinned", True)),
+                                group_actions=args.get("group_actions"),
+                                actions=args.get("actions"),
+                                security=str(args.get("security", "none")),
+                                scene_id=args.get("scene_id"),
+                                auto_trigger=args.get("auto_trigger"),
+                            )
+                        elif fn == "compose_automation":
+                            obs = tools.compose_automation(
+                                name=str(args.get("name", "自定义自动化")),
+                                trigger=args.get("trigger") if isinstance(args.get("trigger"), dict) else {},
+                                action_type=str(args.get("action_type", "cluster_role")),
+                                conditions=args.get("conditions"),
+                                condition_logic=str(args.get("condition_logic", "all")),
+                                scope=str(args.get("scope", "whole_home")),
+                                target_role=args.get("target_role"),
+                                device_id=args.get("device_id"),
+                                scene_id=args.get("scene_id"),
+                                actions=args.get("actions"),
+                                else_actions=args.get("else_actions"),
+                                rule_id=args.get("rule_id"),
+                                manual_policy=str(args.get("manual_policy", "yield")),
+                            )
+                        elif fn == "toggle_automation":
+                            obs = tools.toggle_automation(
+                                rule_id=str(args.get("rule_id", "")),
+                                enabled=bool(args.get("enabled", True)),
+                            )
+                        elif fn == "delete_automation":
+                            obs = tools.delete_automation(rule_id=str(args.get("rule_id", "")))
+                        elif fn == "delete_scene":
+                            obs = tools.delete_scene(scene_id=str(args.get("scene_id", "")))
+                        elif fn == "get_energy_report":
+                            obs = tools.get_energy_report(
+                                room_id=args.get("room_id"),
+                                only_active=bool(args.get("only_active", False)),
+                            )
+                        elif fn == "diagnose_automation":
+                            obs = tools.diagnose_automation(
+                                kind=str(args.get("kind", "automations")),
+                                target_id=str(args.get("target_id", "")),
+                            )
+                        elif fn == "update_energy_config":
+                            obs = tools.update_energy_config(**args)
+                        elif fn == "update_device_settings":
+                            obs = tools.update_device_settings(
+                                device_id=str(args.get("device_id", "")),
+                                power_on_behavior=args.get("power_on_behavior"),
+                                sim_fault=args.get("sim_fault"),
+                            )
+                        else:
+                            obs = {"error": "unknown_tool"}
+                    except Problem as exc:
+                        obs = {"ok": False, "error": str(exc)}
                     messages.append({"role": "tool", "tool_call_id": tc["id"], "content": json.dumps(obs, ensure_ascii=False)})
             if tools.trace or tools.applied_actions or tools.pending_high_risk or tools.pending_scene_requests:
                 return {

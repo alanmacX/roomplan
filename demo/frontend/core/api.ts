@@ -45,13 +45,13 @@ export const api = (() => {
           </div>
         </form>`;
       document.body.append(d);
+      const onClose = () => {
+        d.remove();
+        dialog = null;
+        resolve(false);
+      };
       if (!allowClose) d.addEventListener('cancel', (e) => e.preventDefault());
-      else
-        d.addEventListener('close', () => {
-          d.remove();
-          dialog = null;
-          resolve(false);
-        });
+      else d.addEventListener('close', onClose);
 
       const form = d.querySelector('form')!;
       const pinBox = d.querySelector<HTMLElement>('#guestPinBox')!;
@@ -82,6 +82,7 @@ export const api = (() => {
           const payload =
             chosenMode === 'guest' ? { pin: pinInput.value.trim() || '0000' } : { role: 'admin' };
           const res = await request('/login', 'POST', payload);
+          d.removeEventListener('close', onClose);
           d.close();
           d.remove();
           dialog = null;

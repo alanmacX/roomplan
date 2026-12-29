@@ -111,12 +111,32 @@ export function createHomeManageStudio(ctx) {
     return ctx.getSnapshot()?.plan?.items || [];
   }
 
+  let lastPlanKey = '';
+  function syncPlanScope() {
+    const k = ctx.getKey();
+    if (k === lastPlanKey) return;
+    lastPlanKey = k;
+    state.logsList = null;
+    state.logsLoading = false;
+    state.logsErr = '';
+    state.historyCache.clear();
+    state.editingId = null;
+    state.editingRoomId = null;
+    state.confirmDeleteId = null;
+    state.expandedHistoryId = null;
+    state.roomFilter = '__all__';
+    state.pairStep = 'discover';
+    state.pairTarget = null;
+    state.pairErr = '';
+  }
+
   function open(initialTab = 'assets') {
     const snap = ctx.getSnapshot();
     if (!snap?.permissions?.canEditLayout) {
       ctx.showToast('访客模式不可编辑', true);
       return;
     }
+    syncPlanScope();
     state.binding = null;
     previousView = null;
     listOffset = 0;
@@ -132,8 +152,10 @@ export function createHomeManageStudio(ctx) {
 
   function refresh() {
     if (!modal.open || state.binding || state.tab === 'energy'
+        || (state.tab === 'pair' && scanStream)
         || (state.tab === 'members' && state.memberDraft)
         || stage.querySelector('input:focus, select:focus, textarea:focus')) return;
+    syncPlanScope();
     render();
   }
 
@@ -332,8 +354,9 @@ export function createHomeManageStudio(ctx) {
     state.pairRoom = rObj?.id || '';
     state.pairName = rObj ? `${ctx.shortRoomLabel(rObj)}${target.name}` : target.name;
     render();
+    const pairToken = state.pairTarget?.setupCode;
     setTimeout(() => {
-      if (state.pairStep === 'connecting') {
+      if (modal.open && state.tab === 'pair' && state.pairStep === 'connecting' && state.pairTarget?.setupCode === pairToken) {
         state.pairStep = 'configure';
         render();
       }
@@ -370,7 +393,11 @@ export function createHomeManageStudio(ctx) {
     if (scanStream) { scanStream.getTracks().forEach(tr => tr.stop()); scanStream = null; }
   }
 
-  modal.addEventListener('close', stopCameraScan);
+  modal.addEventListener('close', () => {
+    stopCameraScan();
+    unmountStudio();
+    state.binding = null;
+  });
 
   async function resolveScannedRaw(rawText) {
     const m = String(rawText || '').match(/(\d{4}-?\d{4})/);
@@ -460,6 +487,7 @@ export function createHomeManageStudio(ctx) {
   nav.onclick = e => {
     const b = e.target.closest('[data-tab]');
     if (!b || state.ruleBusy) return;
+    if (state.tab === 'pair' && b.dataset.tab !== 'pair') stopCameraScan();
     state.binding = null;
     state.tab = b.dataset.tab;
     if (state.tab === 'pair') { state.pairStep = 'discover'; state.pairErr = ''; }
@@ -961,10 +989,10 @@ export function createHomeManageStudio(ctx) {
         }
         const devName = state.pairName.trim() || target.name;
         const devRoom = state.pairRoom;
-        state.pairStep = 'discover';
-        state.pairTarget = null;
-        state.pairCodeInput = '';
         if (pickInSpace && ctx.startDevicePlacement) {
+          state.pairStep = 'discover';
+          state.pairTarget = null;
+          state.pairCodeInput = '';
           modal.close();
           ctx.startDevicePlacement({ type: target.code, name: devName, room_id: devRoom });
           return;
@@ -974,6 +1002,9 @@ export function createHomeManageStudio(ctx) {
           type: target.code,
           name: devName
         });
+        state.pairStep = 'discover';
+        state.pairTarget = null;
+        state.pairCodeInput = '';
         state.tab = 'assets';
         ctx.applySnapshot(res.snapshot, false);
         ctx.showToast(`已添加「${res.item.name}」`);
@@ -1207,6 +1238,8 @@ export function createHomeManageStudio(ctx) {
         state.llmDraft = state.llmDraft || { base_url: '', model: '', thinking_budget: 0, api_key: '', clear_key: false };
         state.llmDraft.base_url = p.base_url;
         state.llmDraft.model = p.model;
+        state.llmModels = null;
+        state.llmModelsErr = '';
         state.llmTestResult = null;
         render();
       }

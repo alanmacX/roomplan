@@ -11,8 +11,15 @@ import { advance } from '../backend/studio/runtime.ts';
 import { member_event } from '../backend/strategy/household.ts';
 import { fromRecord } from '../shared/binding.ts';
 import { type NodeBlock } from '../shared/program.ts';
-import { update_device } from '../backend/control/assets.ts';
+import { update_device, replace_plan } from '../backend/control/assets.ts';
+import { project_snapshot } from '../backend/control/projection.ts';
+import { submit_guest_request } from '../backend/control/guests.ts';
+import { sync_live_weather } from '../backend/strategy/climate.ts';
 import { get_types } from '../backend/device/registry.ts';
+import { delete_automation, reset_automations } from '../backend/strategy/rule_schema.ts';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 function home(): Home {
   const repo = new Repository(':memory:');
@@ -1113,4 +1120,128 @@ test('pure sensors/triggers, observable trigger blocks, telemetry simulation and
       assert.equal(rep.errorCount, 0, `${planKey}/${sid}: ${JSON.stringify(rep.diagnostics)}`);
     }
   }
+});
+
+test('default builtin automations can be deleted, stay deleted across restart, and restore on reset', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'smarthome-del-rule-'));
+  const dbPath = join(dir, 'test.sqlite3');
+  try {
+    const repo1 = new Repository(dbPath);
+    const h1: Home = { repo: repo1, mount_origin: repo1.mount_origin, pending_confirms: {}, _catalog: null };
+    const before = repo1.read_automations('house');
+    const target = before.find((r) => r.builtin);
+    assert.ok(target, 'expected at least one builtin automation');
+    delete_automation(h1, 'house', target.id, 'admin');
+    assert.ok(!repo1.read_automations('house').some((r) => r.id === target.id));
+    repo1.db.close();
+
+    // Re-open on same DB: deleted default rule must NOT resurrect
+    const repo2 = new Repository(dbPath);
+    const h2: Home = { repo: repo2, mount_origin: repo2.mount_origin, pending_confirms: {}, _catalog: null };
+    assert.ok(!repo2.read_automations('house').some((r) => r.id === target.id));
+
+    // Reset restores all default rules cleanly
+    reset_automations(h2, 'house', 'admin');
+    assert.ok(repo2.read_automations('house').some((r) => r.id === target.id));
+    repo2.db.close();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('audit regressions: guest privacy/auth, replace_plan telemetry, distinct trigger conflicts, WHO=all, telemetry bridge, weather season', (t) => {
+  const h = home();
+  t.after(() => h.repo.db.close());
+  const key = 'apartment';
+
+  // 1) Guest projection hides phone_tracker & readonly sensors even inside public entry room
+  const guestSnap = project_snapshot(h, key, 'guest');
+  assert.ok(!guestSnap.plan.items.some((i: any) => i.type === 'phone_tracker' || i.type === 'contact_sensor'));
+
+  // 2) Guest request rejects lock / camera / readonly sensor actions
+  const m = h.repo.read_model(key);
+  const phone = m.plan.items.find((i: any) => i.type === 'phone_tracker');
+  const bed = m.plan.items.find((i: any) => i.type === 'bed_sensor');
+  const lamp = m.plan.items.find((i: any) => i.type === 'lamp');
+  assert.ok(phone && bed && lamp);
+  assert.throws(
+    () =>
+      submit_guest_request(h, key, m, {
+        summary: '开灯',
+        actions: [{ deviceId: phone.id, capability: 'power', value: true }],
+      }),
+    /不可申请控制/,
+  );
+  const okReq = submit_guest_request(h, key, m, {
+    summary: '客厅开灯',
+    actions: [{ deviceId: lamp.id, capability: 'power', value: true }],
+  });
+  assert.equal(okReq.actions[0].deviceId, lamp.id);
+
+  // 3) replace_plan preserves owner_member and sensor telemetry
+  update_device(h, key, m, phone.id, { telemetry: { distance_m: 800, moving_toward_home: true } }, 'admin');
+  const mBeforeSave = h.repo.read_model(key);
+  replace_plan(h, key, mBeforeSave, { rev: mBeforeSave.rev, plan: structuredClone(mBeforeSave.plan) }, 'admin');
+  const phoneAfter = h.repo.read_model(key).plan.items.find((i: any) => i.id === phone.id);
+  assert.equal(phoneAfter.owner_member, 'dad');
+  assert.equal(phoneAfter.distance_m, 800);
+  assert.equal(phoneAfter.zone, '归途');
+
+  // 4) Distinct new trigger blocks do NOT produce false E_RULE_CONFLICT
+  const ruleLock = {
+    id: 'r_lock_on',
+    name: '开锁开灯',
+    enabled: true,
+    builtin: false,
+    trigger: { kind: 'program' },
+    action_type: 'program',
+    actions: [],
+    conditions: [],
+    programId: 'p_lock',
+    program: ws(
+      block('when', {}, { IF: block('lock_unlock', { WHO: 'any', METHOD: 'any' }) }, block('set_device', { ID: lamp.id, CAP: 'power' }, { VALUE: bool(true) })),
+    ),
+  };
+  h.repo.save_automation(key, ruleLock.id, ruleLock);
+  const sleepOffWs = ws(
+    block('when', {}, { IF: block('sleep_detect', { WHO: 'any', STATE: 'asleep' }) }, block('set_device', { ID: lamp.id, CAP: 'power' }, { VALUE: bool(false) })),
+  );
+  const rep = compileWorkspace(h, key, {}, { kind: 'automations', id: '__new__', workspace: sleepOffWs, runDynamic: false });
+  assert.equal(rep.errorCount, 0, JSON.stringify(rep.diagnostics));
+
+  // 5) WHO='all' checks all 4 members in apartment (not just the 2 with trackers)
+  const mAll = h.repo.read_model(key);
+  for (const it of mAll.plan.items) {
+    if (it.type === 'phone_tracker') {
+      it.distance_m = 600;
+      it.moving_toward_home = false;
+      it.zone = '外出';
+    }
+  }
+  h.repo.write_model(key, mAll);
+  const allAwayWs = ws(
+    block('when', {}, { IF: block('geofence_distance', { WHO: 'all', OP: 'GTE', METERS: 300, DIR: 'leaving' }) }, block('set_device', { ID: lamp.id, CAP: 'power' }, { VALUE: bool(false) })),
+  );
+  const partialLeave = runSandboxScenario(h, key, {}, { workspace: allAwayWs, isScene: false });
+  assert.equal(partialLeave.matched, false, 'grandma and son are still home');
+
+  // 6) bed_sensor wake bridge: 深睡 -> 清醒 -> 离床 sets owner sleeping=false
+  const mBed = h.repo.read_model(key);
+  update_device(h, key, mBed, bed.id, { telemetry: { in_bed: true, sleep_stage: '深睡' } }, 'admin');
+  assert.equal(h.repo.read_model(key).members.find((mb: any) => mb.id === 'dad').sleeping, true);
+  update_device(h, key, h.repo.read_model(key), bed.id, { telemetry: { sleep_stage: '清醒' } }, 'admin');
+  update_device(h, key, h.repo.read_model(key), bed.id, { telemetry: { in_bed: false } }, 'admin');
+  assert.equal(h.repo.read_model(key).members.find((mb: any) => mb.id === 'dad').sleeping, false);
+
+  // 7) sync_live_weather always picks a valid season from ['春','夏','秋','冬']
+  const mW = h.repo.read_model(key);
+  sync_live_weather(h, key, mW, '上海', {
+    outdoor: 20,
+    outdoor_humidity: 55,
+    weather: '晴',
+    pm25: 18,
+    city: '上海',
+    live: true,
+  });
+  assert.ok(['春', '夏', '秋', '冬'].includes(mW.climate.season), `invalid season: ${mW.climate.season}`);
 });

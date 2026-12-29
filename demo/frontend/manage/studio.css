@@ -27,50 +27,16 @@
   width: 100%;
   height: 100%;
 }
-/* Editor layout; color and control tokens come from the home theme. */
-.manage-modal {
-  width: min(1320px, 94vw);
-  height: min(860px, 92dvh);
-  border-radius: var(--r-shell);
-  background-color: rgba(25, 37, 54, .88);
-}
-:root[data-theme="day"] .manage-modal { background-color: rgba(245, 248, 253, .92); }
-dialog > .stage-toast { left: 50%; bottom: 18px; max-width: 86%; width: max-content; }
+/* Native Studio modal sizing tweaks; theme tokens live in room.css. */
 .manage-scroll {
   scrollbar-gutter: stable;
 }
 .manage-toolbar { padding-bottom: 4px; }
-.manage-heading, .mg-sc-flow, .mg-rule-fields > *, .mg-sc-block > * { min-width: 0; }
+.manage-heading { min-width: 0; }
 .mg-rule-card > :first-child { flex: 1 1 260px; min-width: 0; }
-.mg-rule-card .mg-head-links, .mg-sc-head .mg-head-links { margin-left: auto; }
+.mg-rule-card .mg-head-links { margin-left: auto; }
 .mg-rule-card p { line-height: 1.55; }
-#mgRuleForm {
-  border: 0;
-  padding: 0;
-  background: none;
-  box-shadow: none;
-  gap: 12px;
-}
-.mg-sc-summary span { overflow-wrap: anywhere; }
-.mg-sc-head { flex-wrap: wrap; }
-.mg-rule-fields { grid-template-columns: repeat(auto-fit, minmax(min(100%, 154px), 1fr)); }
-.mg-rule-fields :is(input, select) { max-width: 100%; }
-.condition-row { display: flex; gap: 10px; align-items: end; }
-.condition-row .mg-rule-fields { flex: 1; min-width: 0; }
-.manage-main [data-remove-condition] { padding: 0; width: 36px; height: 36px; flex: none; }
-.branch-option { justify-self: start; cursor: pointer; }
-[data-branch]:empty { display: none; }
-[data-branch] strong { font-size: .84rem; }
-[data-branch] + [data-branch] { padding-top: 10px; border-top: 1px solid var(--glass-border); }
-.mg-rule-group-fields { margin-top: 4px; }
-.mg-rule-fields .mg-cap-heading { flex-wrap: wrap; }
 @media (max-width: 680px) {
   .manage-modal { border-radius: var(--r-pop); height: 94dvh; }
   .manage-toolbar .mg-head, .manage-toolbar .mg-head-links { flex-wrap: wrap; }
-  .mg-sc-tpl-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .mg-sc-tpl-btn { white-space: normal; }
-  .mg-sc-block { padding: 10px; }
-  .mg-rule-fields { grid-template-columns: repeat(auto-fit, minmax(min(100%, 128px), 1fr)); }
-  .mg-sc-head .mg-head-links { flex-wrap: wrap; }
-  .mg-sc-summary { flex-wrap: wrap; }
 }

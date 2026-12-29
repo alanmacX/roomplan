@@ -182,6 +182,8 @@ onBeforeUnmount(() => close());
 .studio-options {
   width: max-content;
   max-width: min(320px, calc(100vw - 16px));
+  padding: 6px;
+  box-sizing: border-box;
   overflow: auto;
   overscroll-behavior: contain;
   scrollbar-width: thin;

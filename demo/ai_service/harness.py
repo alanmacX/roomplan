@@ -54,6 +54,7 @@ HARNESS_TRIGGER_CUES: tuple[str, ...] = (
     "落地扇", "风扇", "净化器", "除湿机", "加湿器", "地暖", "音箱", "扫拖", "扫地", "插座",
     "创建场景", "新建场景", "做一个场景", "做个场景", "设计场景", "创建自动化", "新建自动化",
     "新建规则", "创建规则", "建一条规则", "编排场景", "编排自动化", "以后只要",
+    "用电", "耗电", "省电", "节能", "电费", "功率", "最费电", "浪费", "冲突", "震荡", "诊断", "编译", "断电恢复",
 )
 
 
@@ -478,6 +479,43 @@ class HomeToolset:
                 for r in rules
             ],
         }
+
+    def get_energy_report(self, room_id: str | None = None, only_active: bool = False) -> dict:
+        """Fetch real-time power, daily kWh/cost, waste alerts, and 7-day history from the studio energy meter."""
+        self.control.check_edit_permission(self.role)
+        report = self.control.get_energy_report(self.key, room_id=room_id, only_active=bool(only_active))
+        total_w = report.get("total", {}).get("watts", 0)
+        dev_cnt = len(report.get("devices") or [])
+        self.add_trace("probe", "读取用电遥测报表", f"当前 {round(float(total_w), 1)} W · {dev_cnt} 台设备")
+        return report
+
+    def diagnose_automation(self, kind: str, target_id: str) -> dict:
+        """Run static + dynamic sandbox compiler on a scene or automation rule to check errors, conflicts, and oscillations."""
+        self.control.check_edit_permission(self.role)
+        k = "scenes" if kind == "scenes" else "automations"
+        report = self.control.diagnose_automation(self.key, kind=k, target_id=target_id)
+        err_c = report.get("errorCount", 0)
+        warn_c = report.get("warningCount", 0)
+        self.add_trace("probe", f"编译诊断 {target_id}", f"{err_c} 错误 / {warn_c} 提示")
+        return report
+
+    def update_device_settings(
+        self,
+        device_id: str,
+        power_on_behavior: str | None = None,
+        sim_fault: str | None = None,
+    ) -> dict:
+        """Update device power-on recovery behavior or simulated fault state."""
+        self.control.check_edit_permission(self.role)
+        res = self.control.update_device_settings(
+            self.key,
+            device_id=device_id,
+            power_on_behavior=power_on_behavior,
+            sim_fault=sim_fault,
+        )
+        self._sync_vis()
+        self.add_trace("act", f"更新设备设置 · {device_id}", f"断电恢复={power_on_behavior or '未变'} 故障={sim_fault or '未变'}", device_id=device_id)
+        return {"ok": True, "device_id": device_id, "result": res}
 
     def set_room_privacy(self, room_id: str, private: bool) -> dict:
         """Toggle guest privacy protection for a room."""
@@ -1139,7 +1177,7 @@ class HomeAgentHarness:
                 "type": "function",
                 "function": {
                     "name": "query_devices",
-                    "description": "按房间或类别查询全部已接入设备（灯具、空调、窗帘、摄像头、门锁、插座、净化器、除湿加湿、地暖、风扇、音箱、扫地机器人及自定义设备）状态",
+                    "description": "按房间或类别查询全部已接入设备（灯具、空调、窗帘、摄像头、门锁、插座、净化器、除湿加湿、地暖、风扇、音箱、扫地机器人、物理存在/温湿光照传感器 sensor（只读）及自定义设备）状态",
                     "parameters": {
                         "type": "object",
                         "properties": {
@@ -1447,6 +1485,51 @@ class HomeAgentHarness:
                     },
                 },
             },
+            {
+                "type": "function",
+                "function": {
+                    "name": "get_energy_report",
+                    "description": "获取实时功率(W)、今日耗电(kWh)与电费、设备空转/长时间运行/低电量/过功率告警及近7日用电历史。回答用电分析、节能省电建议前必须先调用此工具",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "room_id": {"type": "string"},
+                            "only_active": {"type": "boolean"},
+                        },
+                    },
+                },
+            },
+            {
+                "type": "function",
+                "function": {
+                    "name": "diagnose_automation",
+                    "description": "对指定场景或自动化规则执行静态+动态沙盒编译器诊断，检测只读传感器写入、越界值、死循环、递归环、跨规则震荡/冲突与运行时异常",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "kind": {"type": "string", "enum": ["automations", "scenes"]},
+                            "target_id": {"type": "string"},
+                        },
+                        "required": ["kind", "target_id"],
+                    },
+                },
+            },
+            {
+                "type": "function",
+                "function": {
+                    "name": "update_device_settings",
+                    "description": "调整设备底层模拟设置：断电来电恢复策略（off/restore/on）或故障模拟（none/offline/timeout）",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "device_id": {"type": "string"},
+                            "power_on_behavior": {"type": "string", "enum": ["off", "restore", "on"]},
+                            "sim_fault": {"type": "string", "enum": ["none", "offline", "timeout"]},
+                        },
+                        "required": ["device_id"],
+                    },
+                },
+            },
         ]
 
         user_prompt = text
@@ -1642,6 +1725,22 @@ class HomeAgentHarness:
                         obs = tools.delete_automation(rule_id=str(args.get("rule_id", "")))
                     elif fn == "delete_scene":
                         obs = tools.delete_scene(scene_id=str(args.get("scene_id", "")))
+                    elif fn == "get_energy_report":
+                        obs = tools.get_energy_report(
+                            room_id=args.get("room_id"),
+                            only_active=bool(args.get("only_active", False)),
+                        )
+                    elif fn == "diagnose_automation":
+                        obs = tools.diagnose_automation(
+                            kind=str(args.get("kind", "automations")),
+                            target_id=str(args.get("target_id", "")),
+                        )
+                    elif fn == "update_device_settings":
+                        obs = tools.update_device_settings(
+                            device_id=str(args.get("device_id", "")),
+                            power_on_behavior=args.get("power_on_behavior"),
+                            sim_fault=args.get("sim_fault"),
+                        )
                     else:
                         obs = {"error": "unknown_tool"}
                     messages.append({"role": "tool", "tool_call_id": tc["id"], "content": json.dumps(obs, ensure_ascii=False)})

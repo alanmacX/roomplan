@@ -76,6 +76,14 @@
 .step.eval-fail {
   border-color: rgba(244, 63, 94, 0.45);
 }
+.step.diag-error {
+  border-color: rgba(239, 68, 68, 0.78);
+  box-shadow: 0 0 0 1px rgba(239, 68, 68, 0.35), 0 4px 16px rgba(239, 68, 68, 0.16);
+}
+.step.diag-warn {
+  border-color: rgba(245, 158, 11, 0.7);
+  box-shadow: 0 0 0 1px rgba(245, 158, 11, 0.25), 0 4px 14px rgba(245, 158, 11, 0.12);
+}
 .step.is-disabled {
   opacity: 0.48;
   border-style: dashed;

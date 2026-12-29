@@ -184,10 +184,7 @@ export async function createApp(path: string, timers = false) {
     body.active_member_id = actor;
     if (action === 'studio') {
       check_edit_permission(home, role);
-      const data = repo.transaction(() => studio(home, key, model, post ? body : {}));
-      if (post && body.op === 'advice')
-        return ai.run({ energy: { devices: Object.values(data.devices), history: data.history } });
-      return data;
+      return repo.transaction(() => studio(home, key, model, post ? body : {}));
     }
     const args = Object.fromEntries(Object.entries(query).map(([k, v]) => [k, [v]]));
     const run = () => planAction(home, key, model, action, method, body, args, role);

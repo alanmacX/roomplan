@@ -1,8 +1,10 @@
-import { child, indexWorkspace, validateProgram } from '../../shared/program.ts';
+import { indexWorkspace, validateProgram } from '../../shared/program.ts';
 import { fromRecord, nativeRule, nativeScene } from '../../shared/binding.ts';
 import { type Row, type Home, good_id, good_name, Problem, token } from '../domain.ts';
 import { upsert_automation } from '../strategy/rule_schema.ts';
 import { reset_scene, upsert_scene } from '../strategy/scenes.ts';
+import { compileWorkspace } from './compiler.ts';
+import { runSandboxScenario } from './sandbox.ts';
 import { advance } from './runtime.ts';
 
 export function binding(home: Home, key: string, s: Row, b: Row) {
@@ -28,6 +30,17 @@ export function binding(home: Home, key: string, s: Row, b: Row) {
       });
     return { record, version, workspace: fromRecord(b.kind, record), trace, library, sharedVars: s.sharedVars ?? {} };
   }
+  if (b.op === 'compile') {
+    const workspace = b.workspace;
+    if (!workspace || JSON.stringify(workspace).length > 160000) throw new Problem('工作区过大');
+    return compileWorkspace(home, key, s, {
+      kind: b.kind,
+      id: old?.id ?? b.id,
+      workspace,
+      name: b.name,
+      runDynamic: b.runDynamic !== false,
+    });
+  }
   if (b.version !== version) throw new Problem('版本已更新', 409);
   if (b.op === 'poll') return { version, trace, sharedVars: s.sharedVars ?? {} };
   if (b.op === 'reset' && scene) {
@@ -37,70 +50,68 @@ export function binding(home: Home, key: string, s: Row, b: Row) {
   if (b.op !== 'save' && b.op !== 'preview') throw new Problem('找不到流程');
   const workspace = b.workspace;
   if (!workspace || JSON.stringify(workspace).length > 160000) throw new Problem('工作区过大');
+  if (b.op === 'preview') {
+    const scenario =
+      b.sim && typeof b.sim === 'object'
+        ? { ...b.sim, forceTrigger: Boolean(b.forceTrigger) }
+        : b.forceTrigger
+          ? { forceTrigger: true }
+          : undefined;
+    const simResult = runSandboxScenario(home, key, s, {
+      workspace,
+      isScene: scene,
+      scenario,
+    });
+    const compile = compileWorkspace(home, key, s, {
+      kind: b.kind,
+      id: old?.id ?? b.id,
+      workspace,
+      name: b.name,
+      runDynamic: false,
+    });
+    if (!simResult.ok && simResult.error) {
+      throw new Problem(
+        JSON.stringify({
+          id: simResult.error.id,
+          message: simResult.error.message,
+          trace: simResult.trace,
+          diagnostics: compile.diagnostics,
+        }),
+        400,
+      );
+    }
+    return { ...simResult, compile };
+  }
+  const roots = workspace.blocks?.blocks ?? [];
+  const starts = roots.filter((r) => ['manual', 'when'].includes(r.type));
+  const manualRoots = roots.filter((r) => r.type === 'manual');
+  const whenRoots = roots.filter((r) => r.type === 'when');
+  const root = scene ? manualRoots[0] : whenRoots[0];
+  const name = String(scene ? (root?.fields?.NAME ?? '') : (b.name ?? '')).trim();
+  const report = compileWorkspace(home, key, s, {
+    kind: b.kind,
+    id: old?.id ?? b.id,
+    workspace,
+    name,
+    runDynamic: true,
+  });
+  if (!report.ok) {
+    const firstErr = report.diagnostics.find((d) => d.severity === 'error') ?? report.diagnostics[0];
+    throw new Problem(
+      JSON.stringify({
+        id: firstErr?.nodeId,
+        message: firstErr?.message ?? '编译未通过',
+        diagnostics: report.diagnostics,
+      }),
+      400,
+    );
+  }
   let nodes: ReturnType<typeof indexWorkspace>;
   try {
     nodes = validateProgram(workspace);
   } catch (e: any) {
     throw new Problem(e.message);
   }
-  const roots = workspace.blocks?.blocks ?? [];
-  const starts = roots.filter((r) => ['manual', 'when'].includes(r.type));
-  const manualRoots = roots.filter((r) => r.type === 'manual');
-  const whenRoots = roots.filter((r) => r.type === 'when');
-  if (scene) {
-    if (manualRoots.length < 1 || manualRoots.some((r) => !r.next?.block))
-      throw new Problem('场景至少需要一个执行动作');
-    if (whenRoots.some((r) => !child(r, 'IF')))
-      throw new Problem('场景的自动触发条件不能为空');
-  } else {
-    if (
-      whenRoots.length < 1 ||
-      manualRoots.length > 0 ||
-      whenRoots.some((r) => !r.next?.block || !child(r, 'IF'))
-    )
-      throw new Problem('每条触发流程都需要填写条件和至少一个动作');
-  }
-  if (
-    b.op === 'save' &&
-    roots.some((r) => !['manual', 'when', 'procedures_defnoreturn', 'procedures_defreturn'].includes(r.type))
-  )
-    throw new Problem('流程包含不支持的顶层节点');
-  const root = scene ? manualRoots[0] : whenRoots[0];
-  if (b.op === 'preview') {
-    const m = home.repo.read_model(key);
-    if (b.sim && typeof b.sim === 'object') {
-      m.climate = { ...m.climate };
-      if (b.sim.hour != null && Number.isFinite(Number(b.sim.hour))) m.climate.sim_hour = Number(b.sim.hour);
-      if (b.sim.indoor != null && Number.isFinite(Number(b.sim.indoor))) m.climate.indoor = Number(b.sim.indoor);
-      if (b.sim.humidity != null && Number.isFinite(Number(b.sim.humidity)))
-        m.climate.humidity = Number(b.sim.humidity);
-      if (b.sim.pm25 != null && Number.isFinite(Number(b.sim.pm25))) m.climate.pm25 = Number(b.sim.pm25);
-      if (b.sim.lux != null && Number.isFinite(Number(b.sim.lux))) m.climate.lux = Number(b.sim.lux);
-      if (typeof b.sim.weather === 'string' && b.sim.weather) m.climate.weather = b.sim.weather;
-      if (b.sim.occupied && typeof b.sim.occupied === 'object')
-        m.occupied = { ...(m.occupied ?? {}), ...b.sim.occupied };
-    }
-    const rev = home.repo.revisions[key];
-    home.repo.db.exec('SAVEPOINT trial');
-    try {
-      const run: Row = {
-        ...s,
-        workspace,
-        edges: {},
-        jobs: [],
-        vars: {},
-        sharedVars: structuredClone(s.sharedVars ?? {}),
-        trace: [],
-        evals: {},
-      };
-      advance(home, key, m, run, Date.now(), scene ? '__all__' : '', true);
-      return { trace: run.trace, evals: run.evals };
-    } finally {
-      home.repo.db.exec('ROLLBACK TO trial; RELEASE trial');
-      home.repo.revisions[key] = rev;
-    }
-  }
-  const name = String(scene ? (root.fields?.NAME ?? '') : (b.name ?? '')).trim();
   if (!good_name(name))
     throw new Problem(scene ? '请输入合法的场景标识 ID 与场景中文名称。' : '请输入合法的自动化规则名称。');
   const id = old?.id ?? (scene ? 'scene_' : 'rule_') + token(6);
@@ -118,22 +129,6 @@ export function binding(home: Home, key: string, s: Row, b: Row) {
       : null;
   let saved: Row;
   if (scene) {
-    if (!native) {
-      const all = home.repo.read_scenes(key);
-      const callsSelf = (graph, seen = new Set<string>()) => {
-        for (const n of indexWorkspace(graph).values()) {
-          if (n.type !== 'scene') continue;
-          const target = n.fields?.ID;
-          if (target === id) return true;
-          if (all[target]?.program && !seen.has(target)) {
-            seen.add(target);
-            if (callsSelf(all[target].program, seen)) return true;
-          }
-        }
-        return false;
-      };
-      if (callsSelf(workspace)) throw new Problem('场景不能循环调用自身');
-    }
     saved = upsert_scene(
       home,
       key,
@@ -179,7 +174,7 @@ export function binding(home: Home, key: string, s: Row, b: Row) {
   home.repo.db
     .prepare("UPDATE studio SET state=json_set(state,'$.active',json('true')) WHERE plan=?")
     .run(key);
-  return { saved: id };
+  return { saved: id, compile: report };
 }
 
 export function runBindings(home: Home, key: string, s: Row, now: number) {

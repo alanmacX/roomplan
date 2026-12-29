@@ -1292,14 +1292,30 @@ import { SHORT_ROOM, categories, ICONS } from './frontend/spatial/icons.js';
       if (textKey !== lastAtmosTextKey) {
         lastAtmosTextKey = textKey;
         const clk = fmtHourClock(h);
-        if (el('clockText')) el('clockText').textContent = isSimPinned ? `模拟 ${clk}` : clk;
+        if (el('clockText')) el('clockText').textContent = clk;
+        if (el('timePillBtn')) el('timePillBtn').classList.toggle('is-sim', isSimPinned);
         if (el('twClockBig')) el('twClockBig').textContent = clk;
-        const outT = clim.outdoor !== undefined ? `${Math.round(Number(clim.outdoor))}°` : '24°';
-        if (el('weatherText')) el('weatherText').textContent = `${weather} ${outT}`;
+        const outNum = clim.outdoor !== undefined ? Number(clim.outdoor) : 24;
+        const shortWeather = Number(clim.pm25 || 0) >= 75 ? '雾霾' : String(weather).slice(0, 2);
+        if (el('outdoorTempVal')) el('outdoorTempVal').textContent = `${Math.round(outNum)}°`;
+        if (el('outdoorWeatherLbl')) el('outdoorWeatherLbl').textContent = shortWeather;
+        if (el('weatherPopTemp')) el('weatherPopTemp').textContent = `${shortWeather} ${Math.round(outNum)}°`;
+        const outDotEl = el('outdoorTempDot');
+        if (outDotEl) {
+          const outFrac = Math.max(0, Math.min(1, (outNum + 5) / 45));
+          const outAng = (140 + outFrac * 260) * Math.PI / 180;
+          outDotEl.setAttribute('cx', (20 + 16 * Math.cos(outAng)).toFixed(2));
+          outDotEl.setAttribute('cy', (20 + 16 * Math.sin(outAng)).toFixed(2));
+        }
         const inNum = Number(clim.indoor ?? 25);
         const inT = inNum.toFixed(1);
         const rh = Math.max(0, Math.min(100, Math.round(Number(clim.humidity ?? 55))));
-        if (el('twMeta')) el('twMeta').textContent = `室内 ${inT}° · 湿度 ${rh}% · PM2.5 ${clim.pm25 ?? 36}`;
+        const pmVal = Math.round(Number(clim.pm25 ?? 36));
+        const luxVal = Math.round(Number(clim.lux ?? 110));
+        if (el('inPopTemp')) el('inPopTemp').textContent = `${inT}°`;
+        if (el('inPopHum')) el('inPopHum').textContent = `${rh}%`;
+        if (el('inPopPm25')) el('inPopPm25').textContent = `${pmVal}`;
+        if (el('inPopLux')) el('inPopLux').textContent = `${luxVal} lx`;
         if (el('indoorTempVal')) el('indoorTempVal').textContent = `${Math.round(inNum)}°`;
         const dotEl = el('indoorTempDot');
         if (dotEl) {
@@ -2867,25 +2883,39 @@ import { SHORT_ROOM, categories, ICONS } from './frontend/spatial/icons.js';
     el('orbitView').onclick = () => setView2D(false);
     el('topView').onclick = () => setView2D(true);
 
-    if (el('weatherPillBtn')) {
-      const toggleWeatherPop = e => {
-        e.stopPropagation();
-        const pop = el('timeWeatherPop');
-        const opening = pop.hidden;
-        pop.hidden = !opening;
-        el('weatherPillBtn').setAttribute('aria-expanded', String(opening));
-      };
-      el('weatherPillBtn').onclick = toggleWeatherPop;
-      if (el('indoorTempComp')) el('indoorTempComp').onclick = toggleWeatherPop;
-      if (el('indoorHumComp')) el('indoorHumComp').onclick = toggleWeatherPop;
-      document.addEventListener('pointerdown', e => {
-        const pop = el('timeWeatherPop');
-        if (pop && !pop.hidden && !e.target.closest('.time-weather-wrap') && !e.target.closest('.watch-comp')) {
-          pop.hidden = true;
-          el('weatherPillBtn').setAttribute('aria-expanded', 'false');
-        }
-      });
+    const hudPopDefs = [
+      { pop: 'timePop', triggers: ['timePillBtn'] },
+      { pop: 'weatherPop', triggers: ['outdoorWeatherComp'] },
+      { pop: 'indoorPop', triggers: ['indoorTempComp', 'indoorHumComp'] },
+    ];
+    function closeAllHudPops(exceptPopId = '') {
+      for (const def of hudPopDefs) {
+        if (def.pop === exceptPopId) continue;
+        const p = el(def.pop);
+        if (p) p.hidden = true;
+        for (const tid of def.triggers) el(tid)?.setAttribute('aria-expanded', 'false');
+      }
     }
+    function toggleHudPop(popId, triggerId) {
+      const p = el(popId);
+      if (!p) return;
+      const opening = p.hidden;
+      closeAllHudPops(opening ? popId : '');
+      p.hidden = !opening;
+      for (const def of hudPopDefs) {
+        if (def.pop === popId) {
+          for (const tid of def.triggers) el(tid)?.setAttribute('aria-expanded', String(opening));
+        }
+      }
+      if (opening && triggerId) el(triggerId)?.setAttribute('aria-expanded', 'true');
+    }
+    if (el('timePillBtn')) el('timePillBtn').onclick = e => { e.stopPropagation(); toggleHudPop('timePop', 'timePillBtn'); };
+    if (el('outdoorWeatherComp')) el('outdoorWeatherComp').onclick = e => { e.stopPropagation(); toggleHudPop('weatherPop', 'outdoorWeatherComp'); };
+    if (el('indoorTempComp')) el('indoorTempComp').onclick = e => { e.stopPropagation(); toggleHudPop('indoorPop', 'indoorTempComp'); };
+    if (el('indoorHumComp')) el('indoorHumComp').onclick = e => { e.stopPropagation(); toggleHudPop('indoorPop', 'indoorHumComp'); };
+    document.addEventListener('pointerdown', e => {
+      if (!e.target.closest('.hud-pop-wrap')) closeAllHudPops();
+    });
     if (el('twHourRange')) {
       let hourCommitTimer = null;
       el('twHourRange').oninput = e => {

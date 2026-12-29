@@ -154,6 +154,8 @@ function canDeleteRoot(n: any) {
             'is-disabled': !!n.disabledReasons?.length,
             'eval-ok': f.evals.value[n.id]?.ok === true,
             'eval-fail': f.evals.value[n.id]?.ok === false,
+            'diag-error': f.diagnostics.value[n.id] === 'error',
+            'diag-warn': f.diagnostics.value[n.id] === 'warning',
           },
         ]"
         @click.self="active = n.id"

@@ -16,7 +16,7 @@
         <div id="stageToast" class="stage-toast" role="status" hidden></div>
       </div>
 
-      <!-- Top-Left Viewport & Time-of-Day Pills -->
+      <!-- Top-Left Viewport & Circular Watch Complications -->
       <div class="stage-top-left">
         <div class="view-tools glass" role="toolbar" aria-label="视角">
           <div class="view-switch" role="group" aria-label="维度">
@@ -24,55 +24,70 @@
             <button id="topView" type="button" aria-pressed="false">2D</button>
           </div>
         </div>
-        <div class="time-weather-wrap">
-          <button type="button" class="weather-pill glass" id="weatherPillBtn" aria-expanded="false">
-            <span id="clockText">15:30</span>
-            <span class="wp-sep">·</span>
-            <span id="weatherText">多云 24°</span>
+        <div class="hud-pop-wrap">
+          <button type="button" class="watch-comp glass" id="outdoorWeatherComp" aria-label="室外天气" aria-expanded="false">
+            <svg viewBox="0 0 40 40" aria-hidden="true">
+              <defs>
+                <linearGradient id="outArcGrad" x1="0%" y1="100%" x2="100%" y2="100%">
+                  <stop offset="0%" stop-color="#38bdf8"/>
+                  <stop offset="100%" stop-color="#fbbf24"/>
+                </linearGradient>
+              </defs>
+              <path class="watch-track" d="M 7.74 30.28 A 16 16 0 1 1 32.26 30.28"/>
+              <path class="watch-out-arc" d="M 7.74 30.28 A 16 16 0 1 1 32.26 30.28" stroke="url(#outArcGrad)"/>
+              <circle id="outdoorTempDot" class="watch-dot" cx="20.0" cy="4.0" r="2.5"/>
+            </svg>
+            <span id="outdoorTempVal" class="watch-comp-val">24°</span>
+            <span id="outdoorWeatherLbl" class="watch-comp-lbl">多云</span>
           </button>
-          <div id="timeWeatherPop" class="tw-pop glass" hidden>
-            <div class="tw-row">
-              <strong id="twClockBig">15:30</strong>
-              <span id="twMeta" class="tw-meta">室内 16.2° · 湿度 61% · PM2.5 36</span>
+          <div id="weatherPop" class="hud-pop glass" hidden>
+            <div class="hud-pop-head">
+              <span class="hud-pop-title">室外</span>
+              <strong id="weatherPopTemp" class="hud-pop-val">多云 24°</strong>
+              <button type="button" id="twSyncWeatherBtn" class="hud-mini-btn">同步</button>
             </div>
-            <input id="twHourRange" class="tw-slider" type="range" min="0" max="23.9" step="0.1" value="15.5" aria-label="24 小时时间轴">
-            <div class="tw-marks"><span>00:00</span><span>06:00</span><span>12:00</span><span>18:00</span><span>24:00</span></div>
             <div class="tw-pills" id="twWeatherBtns">
               <button type="button" data-w="晴">晴</button>
               <button type="button" data-w="多云">多云</button>
               <button type="button" data-w="雨">雨</button>
               <button type="button" data-w="雾霾">雾霾</button>
             </div>
-            <div class="tw-foot">
-              <button type="button" id="twLiveBtn">跟随实时</button>
-              <button type="button" id="twSyncWeatherBtn">同步实时天气</button>
+          </div>
+        </div>
+        <div class="hud-pop-wrap indoor-comp-group">
+          <button type="button" class="watch-comp glass" id="indoorTempComp" aria-label="室内温度" aria-expanded="false">
+            <svg viewBox="0 0 40 40" aria-hidden="true">
+              <defs>
+                <linearGradient id="tempArcGrad" x1="0%" y1="100%" x2="100%" y2="100%">
+                  <stop offset="0%" stop-color="#38bdf8"/>
+                  <stop offset="50%" stop-color="#34d399"/>
+                  <stop offset="100%" stop-color="#f97316"/>
+                </linearGradient>
+              </defs>
+              <path class="watch-track" d="M 7.74 30.28 A 16 16 0 1 1 32.26 30.28"/>
+              <path class="watch-temp-arc" d="M 7.74 30.28 A 16 16 0 1 1 32.26 30.28" stroke="url(#tempArcGrad)"/>
+              <circle id="indoorTempDot" class="watch-dot" cx="12.0" cy="14.0" r="2.5"/>
+            </svg>
+            <span id="indoorTempVal" class="watch-comp-val">16°</span>
+            <span class="watch-comp-lbl">室内</span>
+          </button>
+          <button type="button" class="watch-comp glass" id="indoorHumComp" aria-label="室内湿度" aria-expanded="false">
+            <svg viewBox="0 0 40 40" aria-hidden="true">
+              <path class="watch-track" d="M 7.74 30.28 A 16 16 0 1 1 32.26 30.28"/>
+              <path id="indoorHumArc" class="watch-hum-arc" d="M 7.74 30.28 A 16 16 0 1 1 32.26 30.28" stroke-dasharray="72.61" stroke-dashoffset="28.32"/>
+            </svg>
+            <span id="indoorHumVal" class="watch-comp-val">61%</span>
+            <span class="watch-comp-lbl">湿度</span>
+          </button>
+          <div id="indoorPop" class="hud-pop glass" hidden>
+            <div class="in-pop-grid">
+              <div class="in-pop-cell"><span>室温</span><strong id="inPopTemp">16.2°</strong></div>
+              <div class="in-pop-cell"><span>湿度</span><strong id="inPopHum">61%</strong></div>
+              <div class="in-pop-cell"><span>PM2.5</span><strong id="inPopPm25">36</strong></div>
+              <div class="in-pop-cell"><span>照度</span><strong id="inPopLux">110 lx</strong></div>
             </div>
           </div>
         </div>
-        <button type="button" class="watch-comp glass" id="indoorTempComp" aria-label="室内温度" title="室内温度">
-          <svg viewBox="0 0 40 40" aria-hidden="true">
-            <defs>
-              <linearGradient id="tempArcGrad" x1="0%" y1="100%" x2="100%" y2="100%">
-                <stop offset="0%" stop-color="#38bdf8"/>
-                <stop offset="50%" stop-color="#34d399"/>
-                <stop offset="100%" stop-color="#f97316"/>
-              </linearGradient>
-            </defs>
-            <path class="watch-track" d="M 7.74 30.28 A 16 16 0 1 1 32.26 30.28"/>
-            <path class="watch-temp-arc" d="M 7.74 30.28 A 16 16 0 1 1 32.26 30.28" stroke="url(#tempArcGrad)"/>
-            <circle id="indoorTempDot" class="watch-dot" cx="12.0" cy="14.0" r="2.5"/>
-          </svg>
-          <span id="indoorTempVal" class="watch-comp-val">16°</span>
-          <span class="watch-comp-lbl">室内</span>
-        </button>
-        <button type="button" class="watch-comp glass" id="indoorHumComp" aria-label="室内湿度" title="室内湿度">
-          <svg viewBox="0 0 40 40" aria-hidden="true">
-            <path class="watch-track" d="M 7.74 30.28 A 16 16 0 1 1 32.26 30.28"/>
-            <path id="indoorHumArc" class="watch-hum-arc" d="M 7.74 30.28 A 16 16 0 1 1 32.26 30.28" stroke-dasharray="72.61" stroke-dashoffset="28.32"/>
-          </svg>
-          <span id="indoorHumVal" class="watch-comp-val">61%</span>
-          <span class="watch-comp-lbl">湿度</span>
-        </button>
       </div>
 
       <!-- Bottom-Center Floating Assistant Island -->
@@ -88,12 +103,27 @@
       </div>
     </section>
 
-    <!-- Right Rail: Horizontal Inline Avatar + Floating Apple Home Control + Notification Dock -->
+    <!-- Right Rail: Avatar + Time Top Bar + Floating Apple Home Control + Notification Dock -->
     <div class="right-rail">
-      <div id="userHeroDock" class="user-hero-dock" hidden>
-        <div id="userHeroPeers" class="user-hero-peers" role="listbox" aria-label="家庭成员"></div>
-        <div id="userHeroStrip" class="user-hero-strip" role="group" aria-label="切换家庭成员">
-          <button id="activeUserBtn" type="button" class="user-hero-btn" aria-haspopup="listbox" aria-expanded="false"></button>
+      <div class="rail-top-bar">
+        <div id="userHeroDock" class="user-hero-dock" hidden>
+          <div id="userHeroPeers" class="user-hero-peers" role="listbox" aria-label="家庭成员"></div>
+          <div id="userHeroStrip" class="user-hero-strip" role="group" aria-label="切换家庭成员">
+            <button id="activeUserBtn" type="button" class="user-hero-btn" aria-haspopup="listbox" aria-expanded="false"></button>
+          </div>
+        </div>
+        <div class="time-dock-wrap hud-pop-wrap">
+          <button type="button" class="time-pill glass" id="timePillBtn" aria-label="时间" aria-expanded="false">
+            <span id="clockText">15:30</span>
+          </button>
+          <div id="timePop" class="hud-pop hud-pop-right glass" hidden>
+            <div class="hud-pop-head">
+              <strong id="twClockBig" class="hud-pop-clock">15:30</strong>
+              <button type="button" id="twLiveBtn" class="hud-mini-btn">实时</button>
+            </div>
+            <input id="twHourRange" class="tw-slider" type="range" min="0" max="23.9" step="0.1" value="15.5" aria-label="时间">
+            <div class="tw-marks"><span>00</span><span>06</span><span>12</span><span>18</span><span>24</span></div>
+          </div>
         </div>
       </div>
       <aside class="details glass" aria-label="家庭控制">
@@ -166,7 +196,7 @@
       <div id="manageStage" class="manage-stage">
         <div class="manage-toolbar">
           <div class="manage-heading"></div>
-          <button type="button" class="close-circle manage-close" data-close="manageModal" aria-label="关闭">✕</button>
+          <button type="button" class="close-circle manage-close" data-close="manageModal" aria-label="关闭"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M18 6L6 18M6 6l12 12"/></svg></button>
         </div>
         <div class="manage-scroll"></div>
       </div>

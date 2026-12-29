@@ -1,6 +1,6 @@
-import { room_for_item, type Home, type Row, Problem } from '../domain.ts';
+import { type Home, type Row, Problem } from '../domain.ts';
 import { indexWorkspace } from '../../shared/program.ts';
-import { get_types } from '../device/registry.ts';
+import { listStudioDevices } from '../device/contract.ts';
 import { measure, history } from './energy.ts';
 import { binding, runBindings } from './binding.ts';
 import { advance } from './runtime.ts';
@@ -125,48 +125,7 @@ export function studio(home: Home, key: string, m: Row, body: Row): Row {
   write(home, key, s);
   if (body.op === 'poll')
     return { jobs: s.jobs.length, version: s.version, trace: s.trace, enabled: s.enabled };
-  const catalog = get_types(home);
-  const SENSOR_CAPS: Row = {
-    occupied: [true, false],
-    temperature: [-5, 48],
-    humidity: [5, 100],
-    lux: [0, 2000],
-    online: [true, false],
-  };
-  const SENSOR_META: Row = {
-    occupied: { label: '人体存在', kind: 'bool', readonly: true },
-    temperature: { label: '室内温度', kind: 'range', min: -5, max: 48, unit: '°C', readonly: true },
-    humidity: { label: '相对湿度', kind: 'range', min: 5, max: 100, unit: '%', readonly: true },
-    lux: { label: '环境照度', kind: 'range', min: 0, max: 2000, unit: ' lx', readonly: true },
-    online: { label: '在线状态', kind: 'bool', readonly: true },
-  };
-  const devices = m.plan.items
-    .filter((i) => i.type === 'sensor' || (catalog[i.type]?.caps && Object.keys(catalog[i.type].caps).length > 0))
-    .map((i) =>
-      i.type === 'sensor'
-        ? {
-            id: i.id,
-            name: i.name,
-            room: room_for_item(m.plan, i)?.id,
-            roles: catalog[i.type]?.automation_roles ?? ['sensor'],
-            type: i.type,
-            caps: SENSOR_CAPS,
-            meta: SENSOR_META,
-            readonly: true,
-            high: false,
-          }
-        : {
-            id: i.id,
-            name: i.name,
-            room: room_for_item(m.plan, i)?.id,
-            roles: catalog[i.type].automation_roles,
-            type: i.type,
-            caps: catalog[i.type].caps,
-            meta: catalog[i.type].cap_meta,
-            readonly: false,
-            high: catalog[i.type].risk_level === 'high',
-          },
-    );
+  const devices = listStudioDevices(home, m);
   return {
     ...s,
     sharedVars: s.sharedVars ?? {},

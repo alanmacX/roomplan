@@ -305,7 +305,8 @@ export function flow(data: any, notify: () => void) {
     hoverSlot = ref(''),
     query = ref(''),
     collapsed = reactive(new Set<string>()),
-    evals = ref<Record<string, EvalBadge>>({});
+    evals = ref<Record<string, EvalBadge>>({}),
+    diagnostics = ref<Record<string, 'error' | 'warning'>>({});
   const history: string[] = [],
     redo: string[] = [];
   const save = () => copy(doc.value);
@@ -798,6 +799,7 @@ export function flow(data: any, notify: () => void) {
     findEmptyExprTarget,
     collapsed,
     evals,
+    diagnostics,
     save,
     load,
     commit,

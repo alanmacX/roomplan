@@ -11,10 +11,7 @@ router = HomeHubButlerRouter(tools, tools)
 for line in sys.stdin:
     try:
         req = json.loads(line)
-        if req.get('energy'):
-            from ai_service.energy import recommend
-            send(value=recommend(**req['energy']))
-        elif req.get('status'):
+        if req.get('status'):
             send(value=router.get_router_status())
         else:
             tools.model = req['model']

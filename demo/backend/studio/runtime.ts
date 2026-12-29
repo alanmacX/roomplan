@@ -2,6 +2,7 @@ import { type NodeBlock as Block, child, indexWorkspace } from '../../shared/pro
 import { type Row, type Home, Problem, room_for_item } from '../domain.ts';
 import { is_room_private } from '../control/projection.ts';
 import { get_types, valid_cap_value } from '../device/registry.ts';
+import { readDeviceCapability } from '../device/contract.ts';
 import { execute_action_batch } from '../control/service.ts';
 import { _conditions_match } from '../strategy/automation.ts';
 import { _current_hour } from '../strategy/climate.ts';
@@ -11,7 +12,10 @@ const operations: Record<string, (a: any, b: any) => any> = {
   ADD: (a, b) => Number(a) + Number(b),
   MINUS: (a, b) => a - b,
   MULTIPLY: (a, b) => a * b,
-  DIVIDE: (a, b) => a / b,
+  DIVIDE: (a, b) => {
+    if (Number(b) === 0) throw Error('除数不能为 0');
+    return Number(a) / Number(b);
+  },
   POWER: (a, b) => a ** b,
   EQ: (a, b) => a === b,
   NEQ: (a, b) => a !== b,
@@ -206,23 +210,7 @@ export function advance(home: Home, key: string, m: Row, s: Row, time: number, m
         break;
       case 'read_device': {
         const item = m.plan.items.find((i) => i.id === f.ID);
-        if (item?.type === 'sensor') {
-          const offline = item.sim_fault === 'offline' || item.sim_fault === 'timeout';
-          if (f.CAP === 'online') v = !offline;
-          else if (offline) {
-            if (f.CAP === 'occupied') v = false;
-            else throw Error(`${item.name}离线，无法读取传感数据`);
-          } else {
-            const rm = room_for_item(m.plan, item);
-            if (f.CAP === 'occupied') v = Boolean(rm && m.occupied?.[rm.id]);
-            else if (f.CAP === 'temperature') v = Number(m.climate?.indoor ?? 24);
-            else if (f.CAP === 'humidity') v = Number(m.climate?.humidity ?? 55);
-            else if (f.CAP === 'lux') v = Number(m.climate?.lux ?? 110);
-            else throw Error(`传感器不支持读取属性：${f.CAP}`);
-          }
-        } else {
-          v = item?.[f.CAP];
-        }
+        v = readDeviceCapability(home, m, item, f.CAP);
         break;
       }
       case 'meter':
@@ -328,6 +316,19 @@ export function advance(home: Home, key: string, m: Row, s: Row, time: number, m
   }
   const isSceneFlow = roots.some((r) => r.type === 'manual');
   const manualPolicy: 'yield' | 'takeover' = s.workspace.manual_policy === 'takeover' ? 'takeover' : 'yield';
+  const blocked: Row[] | null = debug ? (s.blocked ??= []) : null;
+  function recordBlocked(item: Row, act: Row, reason: string, detail: string) {
+    if (blocked) {
+      blocked.push({
+        deviceId: item.id,
+        name: item.name,
+        capability: act.capability,
+        value: act.value,
+        reason,
+        detail,
+      });
+    }
+  }
   function filterActionsForPolicy(actions: Row[], isGroup = false): Row[] {
     const types = get_types(home);
     const out: Row[] = [];
@@ -337,6 +338,12 @@ export function advance(home: Home, key: string, m: Row, s: Row, time: number, m
       const spec = types[item.type];
       const room = room_for_item(m.plan, item);
       let nextVal = act.value;
+      if (item.sim_fault === 'offline' || item.sim_fault === 'timeout') {
+        const msg = `设备故障/离线，已跳过 · ${item.name}`;
+        note(msg);
+        recordBlocked(item, act, 'sim_fault', msg);
+        continue;
+      }
       const ov = m.device_overrides?.[item.id];
       if (!isSceneFlow) {
         if (ov) {
@@ -345,27 +352,42 @@ export function advance(home: Home, key: string, m: Row, s: Row, time: number, m
             dirty = true;
             note(`接管手动设定 · ${item.name}`);
           } else {
-            note(`尊重手动设定，已跳过 ${item.name}`);
+            const msg = ov.kind === 'pinned' ? `设备已锁定手动，已跳过 · ${item.name}` : `尊重手动设定，已跳过 ${item.name}`;
+            note(msg);
+            recordBlocked(item, act, ov.kind === 'pinned' ? 'pinned' : 'manual_override', msg);
             continue;
           }
         }
       } else if (ov && ov.kind !== 'pinned') {
         delete m.device_overrides[item.id];
         dirty = true;
+      } else if (ov?.kind === 'pinned') {
+        const msg = `设备已锁定手动，已跳过 · ${item.name}`;
+        note(msg);
+        recordBlocked(item, act, 'pinned', msg);
+        continue;
       }
       if (room?.sleep && (!isSceneFlow || isGroup)) {
         if (act.capability === 'power' && nextVal === true && ['lamp', 'switch'].includes(item.type)) {
-          note(`卧室免打扰，已跳过开灯 · ${item.name}`);
+          const msg = `卧室免打扰，已跳过开灯 · ${item.name}`;
+          note(msg);
+          recordBlocked(item, act, 'sleep_dnd', msg);
           continue;
         }
         if (act.capability === 'position' && Number(nextVal) > Number(item.position ?? 0)) {
-          note(`卧室免打扰，已跳过开帘 · ${item.name}`);
+          const msg = `卧室免打扰，已跳过开帘 · ${item.name}`;
+          note(msg);
+          recordBlocked(item, act, 'sleep_dnd', msg);
           continue;
         }
         if (['mode', 'fan_speed'].includes(act.capability) && nextVal === '强力') {
           if (spec?.caps?.[act.capability] && valid_cap_value(spec.caps[act.capability], '静音')) {
             nextVal = '静音';
+            recordBlocked(item, act, 'dnd_downgraded', `卧室免打扰，已将「强力」降为「静音」 · ${item.name}`);
           } else {
+            const msg = `卧室免打扰，已跳过强力档 · ${item.name}`;
+            note(msg);
+            recordBlocked(item, act, 'sleep_dnd', msg);
             continue;
           }
         }
@@ -382,19 +404,25 @@ export function advance(home: Home, key: string, m: Row, s: Row, time: number, m
   try {
     for (const root of roots) {
       if (root.disabledReasons?.length) continue;
-      if (root.type === 'manual' && (manual === '__all__' || manual === root.id)) queue(root.id);
+      if (root.type === 'manual' && (manual === '__all__' || manual === root.id)) {
+        if (debug) s.matched = true;
+        queue(root.id);
+      }
       if (root.type === 'when' && !manual) {
         current = root.id;
         pulse = false;
         const match = !!value(child(root, 'IF'), {});
         current = root.id;
         recordEval(root.id, match ? '已满足' : '未满足', match);
-        if (debug) note('当 · ' + (match ? '✓' : '✕'));
+        if (debug) {
+          note('当 · ' + (match ? '✓' : '✕'));
+          if (match) s.matched = true;
+        }
         const last = memory.fired ?? -Infinity;
-        if (
-          debug ||
-          (match && (pulse || !get(s.edges, root.id)) && time - last >= (s.workspace.cooldown ?? 0) * 1000)
-        ) {
+        const shouldFire = debug
+          ? match || s.forceTrigger === true
+          : match && (pulse || !get(s.edges, root.id)) && time - last >= (s.workspace.cooldown ?? 0) * 1000;
+        if (shouldFire) {
           if (s.workspace.policy === 'restart') jobs.length = 0;
           if (s.workspace.policy !== 'single' || !jobs.length) {
             if (isSceneFlow && !root.next?.block) {

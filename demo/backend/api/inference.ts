@@ -10,6 +10,10 @@ import { member_event, apply_member_comfort } from '../strategy/household.ts';
 import { run_home_inspection } from '../strategy/scheduler.ts';
 import { update_environment } from '../strategy/engine.ts';
 import { upsert_automation, delete_automation } from '../strategy/rule_schema.ts';
+import { studio } from '../studio/service.ts';
+import { compileWorkspace } from '../studio/compiler.ts';
+import { fromRecord } from '../../shared/binding.ts';
+import { update_device } from '../control/assets.ts';
 
 function invoke(home: Home, key: string, role: string, m: Row, call: Row) {
   const { repo } = home,
@@ -52,9 +56,69 @@ function invoke(home: Home, key: string, role: string, m: Row, call: Row) {
     case 'explain':
       m.last_explanation = a[0];
       return repo.write_model(key, m);
+    case 'get_energy_report': {
+      check_edit_permission(home, role);
+      const data = studio(home, key, m, {});
+      const roomFilter = k.room_id ?? null;
+      const onlyActive = Boolean(k.only_active);
+      const devices = Object.values<Row>(data.devices ?? {})
+        .filter((d) => (!roomFilter || d.room === roomFilter) && (!onlyActive || d.on))
+        .sort((a, b) => Number(b.watts ?? 0) - Number(a.watts ?? 0))
+        .map((d) => ({
+          id: d.id,
+          name: d.name,
+          type: d.type,
+          room: d.room,
+          room_name: d.roomName,
+          on: Boolean(d.on),
+          watts: Number((d.watts ?? 0).toFixed(2)),
+          idle_watts: Number((d.idle ?? 0).toFixed(2)),
+          kwh: Number((d.kwh ?? 0).toFixed(4)),
+          cost: Number((d.cost ?? 0).toFixed(4)),
+          battery: d.capacity ? Number((d.battery ?? 100).toFixed(1)) : null,
+          waste: Boolean(d.waste),
+          alerts: d.alerts ?? [],
+        }));
+      const byDay = new Map<string, { day: string; kwh: number; cost: number }>();
+      for (const row of data.history ?? []) {
+        if (roomFilter && row.room !== roomFilter) continue;
+        const entry = byDay.get(row.day) ?? { day: row.day, kwh: 0, cost: 0 };
+        entry.kwh += Number(row.kwh ?? 0);
+        entry.cost += Number(row.cost ?? 0);
+        byDay.set(row.day, entry);
+      }
+      const daily_history = [...byDay.values()]
+        .sort((a, b) => a.day.localeCompare(b.day))
+        .slice(-7)
+        .map((d) => ({ day: d.day, kwh: Number(d.kwh.toFixed(4)), cost: Number(d.cost.toFixed(4)) }));
+      return { total: data.total, alerts: data.alerts ?? [], devices, daily_history };
+    }
+    case 'diagnose_automation': {
+      check_edit_permission(home, role);
+      const kind: 'automations' | 'scenes' = k.kind === 'scenes' ? 'scenes' : 'automations';
+      const targetId = String(k.target_id ?? '');
+      const rec =
+        kind === 'scenes'
+          ? repo.read_scenes(key)[targetId]
+          : repo.read_automations(key).find((r) => r.id === targetId);
+      if (!rec) return { ok: false, error: '未找到指定场景或自动化规则' };
+      const workspace = rec.program ?? fromRecord(kind, rec);
+      return compileWorkspace(
+        home,
+        key,
+        {},
+        { kind, id: targetId, workspace, name: rec.name, runDynamic: true },
+      );
+    }
   }
   check_edit_permission(home, role);
   switch (call.tool) {
+    case 'update_device_settings': {
+      const patch: Row = {};
+      if (k.power_on_behavior != null) patch.power_on_behavior = String(k.power_on_behavior);
+      if (k.sim_fault !== undefined) patch.sim_fault = k.sim_fault === 'none' ? null : k.sim_fault;
+      return update_device(home, key, m, String(k.device_id ?? ''), patch, role);
+    }
     case 'trigger_scene':
       return trigger_scene(
         home,

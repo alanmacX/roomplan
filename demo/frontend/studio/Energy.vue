@@ -14,8 +14,7 @@ const vHint = {
 };
 import GlassSelect from './GlassSelect.vue';
 import { ref, computed } from 'vue';
-const props = defineProps<{ data: any; advice?: any[] }>();
-const emit = defineEmits(['act']);
+const props = defineProps<{ data: any }>();
 const filter = ref('*'),
   period = ref(0);
 const all = computed(() => Object.values<any>(props.data.devices));
@@ -66,7 +65,6 @@ import {
   Camera,
   LockKeyhole,
   BatteryMedium,
-  Sparkles,
   TriangleAlert,
 } from 'lucide-vue-next';
 const icons = {
@@ -114,16 +112,7 @@ const format = (v: number) =>
           ...all.map((d) => [d.name, 'd:' + d.id]),
         ]"
       />
-      <button class="ai" @click="emit('act', 'advice')"><Sparkles :size="15" />AI 节能建议</button>
     </header>
-    <section v-if="advice" class="mg-card tips">
-      <p v-if="!advice.length">—</p>
-      <p v-for="a in advice">
-        {{ a.name }} · {{ a.waste ? '无人运行 · ' : '' }}{{ a.excess ? '高于历史水平 · ' : '' }}少开 1 h ≈
-        {{ format(a.saving) }} kWh
-        <small v-if="a.samples">参考 {{ a.samples }} 日 · {{ format(a.baseline) }} kWh/日</small>
-      </p>
-    </section>
     <div class="overview">
       <section class="mg-card live">
         <div class="ring">
@@ -224,7 +213,6 @@ header,
 .period,
 .amount,
 .identity,
-.ai,
 .legend div,
 .alert,
 .period div {
@@ -237,8 +225,21 @@ header,
   justify-content: space-between;
 }
 header :deep(.glass-choice) {
-  width: min(176px, 45%);
+  height: 34px;
+  min-width: 112px;
   max-width: 50%;
+  padding: 0 12px 0 14px;
+  border-radius: var(--r-pill);
+  background: var(--glass-header-btn);
+  border: 1px solid var(--glass-border-strong);
+  box-shadow: var(--glass-header-btn-shadow);
+  color: var(--glass-strong);
+  font-size: 0.84rem;
+  font-weight: 600;
+  transition: background-color 0.16s ease, border-color 0.16s ease;
+}
+header :deep(.glass-choice:hover) {
+  background: var(--glass-header-btn-hover);
 }
 .overview {
   display: grid;

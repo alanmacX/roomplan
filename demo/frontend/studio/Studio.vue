@@ -64,10 +64,49 @@ const data = ref<any>(),
   dirty = ref(false),
   busy = ref(false),
   example = ref(''),
-  advice = ref<any[]>(),
   optionsOpen = ref(false),
   debugOpen = ref(false),
-  traceOpen = ref(false);
+  traceOpen = ref(false),
+  diagOpen = ref(false),
+  compileReport = ref<any>(null),
+  sandboxResult = ref<any>(null),
+  simForceTrigger = ref(false);
+
+let compileTimer: number | undefined;
+let compileSeq = 0;
+
+function syncDiagMap(report: any) {
+  if (!ed) return;
+  const map: Record<string, 'error' | 'warning'> = {};
+  for (const d of report?.diagnostics ?? []) {
+    if (!d.nodeId) continue;
+    if (d.severity === 'error') map[d.nodeId] = 'error';
+    else if (d.severity === 'warning' && map[d.nodeId] !== 'error') map[d.nodeId] = 'warning';
+  }
+  ed.diagnostics.value = map;
+}
+
+async function runCompile(runDynamic = true) {
+  if (!ed || !kind || energy) return;
+  const seq = ++compileSeq;
+  try {
+    const result = await api({
+      op: 'compile',
+      workspace: ed.save(),
+      name: name.value,
+      runDynamic,
+    });
+    if (seq !== compileSeq) return;
+    compileReport.value = result;
+    syncDiagMap(result);
+  } catch {}
+}
+
+function scheduleCompile() {
+  if (!ed || !kind || energy) return;
+  if (compileTimer) clearTimeout(compileTimer);
+  compileTimer = window.setTimeout(() => runCompile(true), 450);
+}
 
 const simHour = ref('22:30');
 const simIndoor = ref(26);
@@ -166,6 +205,7 @@ function changed() {
   if (dirty.value)
     sessionStorage.setItem(draft, JSON.stringify({ version, workspace, settings: settings() }));
   else sessionStorage.removeItem(draft);
+  scheduleCompile();
 }
 
 function focus(stepId: string) {
@@ -191,18 +231,26 @@ function buildSimPayload() {
 
 async function act(op: string, extra: Record<string, any> = {}) {
   if (busy.value) return;
+  if (op === 'save' && kind && compileReport.value?.errorCount > 0) {
+    diagOpen.value = true;
+    const firstErr = compileReport.value.diagnostics.find((d: any) => d.severity === 'error');
+    if (firstErr?.nodeId) focus(firstErr.nodeId);
+    notifyToast('编译未通过，请先修复标红错误', true);
+    return;
+  }
   busy.value = true;
   message.value = '';
   optionsOpen.value = false;
   try {
     const workspace = ed?.save();
-    if (workspace && ['save', 'preview'].includes(op)) validateProgram(workspace);
+    if (workspace && op === 'save') validateProgram(workspace);
     const sim = op === 'preview' && debugOpen.value ? buildSimPayload() : undefined;
     const result = await api({
       op,
       workspace,
       version,
       sim,
+      forceTrigger: op === 'preview' ? simForceTrigger.value : undefined,
       name: name.value,
       description: description.value,
       pinned: pinned.value,
@@ -216,15 +264,26 @@ async function act(op: string, extra: Record<string, any> = {}) {
       props.onSaved?.(result.saved);
       return;
     }
-    if (op === 'advice') {
-      advice.value = result.advice;
-      return;
-    }
     trace.value = result.trace ?? [];
     if (op === 'preview') {
       if (ed && result.evals) ed.evals.value = result.evals;
-      traceOpen.value = true;
-      notifyToast('调试验算完成，已标注求值结果');
+      sandboxResult.value = result;
+      if (result.compile) {
+        compileReport.value = result.compile;
+        syncDiagMap(result.compile);
+      }
+      traceOpen.value = false;
+      if (!result.ok && result.error) {
+        notifyToast('沙盒运行异常：' + result.error.message, true);
+        if (result.error.id) focus(result.error.id);
+      } else {
+        const msg = result.forced
+          ? '已强制探测动作路径，查看下方变更预览'
+          : result.matched
+            ? `条件已满足，预计产生 ${result.diffs?.length ?? 0} 项设备变更`
+            : '当前条件未满足，未触发动作';
+        notifyToast(msg);
+      }
       return;
     }
     data.value = result;
@@ -234,6 +293,16 @@ async function act(op: string, extra: Record<string, any> = {}) {
   } catch (e: any) {
     try {
       const error = JSON.parse(e.message);
+      if (Array.isArray(error.diagnostics)) {
+        compileReport.value = {
+          ok: false,
+          errorCount: error.diagnostics.filter((d: any) => d.severity === 'error').length,
+          warningCount: error.diagnostics.filter((d: any) => d.severity === 'warning').length,
+          diagnostics: error.diagnostics,
+        };
+        syncDiagMap(compileReport.value);
+        diagOpen.value = true;
+      }
       notifyToast(error.message, true);
       trace.value = error.trace ?? [];
       if (error.trace?.length) traceOpen.value = true;
@@ -367,6 +436,7 @@ onMounted(async () => {
 
 onBeforeUnmount(() => {
   clearInterval(timer);
+  if (compileTimer) clearTimeout(compileTimer);
   window.removeEventListener('keydown', onKeydown);
   document.removeEventListener('pointerdown', closeOptionsOnOutside);
 });
@@ -376,7 +446,7 @@ onBeforeUnmount(() => {
     <div v-if="message && !inline" class="studio-toast" :class="{ err: messageErr }" role="status" @click="message = ''">
       {{ message }}
     </div>
-    <Energy v-if="energy && data" :data="data" :advice="advice" @act="act" />
+    <Energy v-if="energy && data" :data="data" />
     <section v-else-if="!energy" class="program">
       <header class="studio-header">
         <div class="studio-head-left">
@@ -500,6 +570,25 @@ onBeforeUnmount(() => {
             </button>
           </div>
           <button
+            v-if="kind && compileReport"
+            type="button"
+            class="studio-btn compile-pill"
+            :class="{
+              err: compileReport.errorCount > 0,
+              warn: compileReport.errorCount === 0 && compileReport.warningCount > 0,
+              ok: compileReport.ok && compileReport.warningCount === 0,
+            }"
+            title="点击展开编译诊断结果"
+            @click="
+              diagOpen = !diagOpen;
+              runCompile(true);
+            "
+          >
+            <template v-if="compileReport.errorCount > 0">✕ {{ compileReport.errorCount }} 项错误</template>
+            <template v-else-if="compileReport.warningCount > 0">⚠ {{ compileReport.warningCount }} 项提示</template>
+            <template v-else>✓ 编译通过</template>
+          </button>
+          <button
             type="button"
             class="studio-btn"
             :class="{ active: debugOpen }"
@@ -508,7 +597,13 @@ onBeforeUnmount(() => {
           >
             <Bug :size="13" /><span>调试</span>
           </button>
-          <button type="button" class="studio-btn primary" :disabled="busy" @click="act('save')">
+          <button
+            type="button"
+            class="studio-btn primary"
+            :class="{ 'has-err': compileReport?.errorCount > 0 }"
+            :disabled="busy"
+            @click="act('save')"
+          >
             保存{{ dirty ? ' •' : '' }}
           </button>
         </div>
@@ -552,14 +647,21 @@ onBeforeUnmount(() => {
               ['雾霾', '雾霾'],
             ]"
           />
+          <label v-if="!scene" class="sim-force-check">
+            <input type="checkbox" v-model="simForceTrigger" />
+            <span>强制执行动作</span>
+          </label>
           <button type="button" class="studio-btn sim-run" :disabled="busy" @click="act('preview')">
             <Play :size="12" />运行验算
           </button>
           <button
-            v-if="model && Object.keys(model.evals.value).length"
+            v-if="model && (Object.keys(model.evals.value).length || sandboxResult)"
             type="button"
             class="studio-btn"
-            @click="model.evals.value = {}"
+            @click="
+              model.evals.value = {};
+              sandboxResult = null;
+            "
           >
             清除标注
           </button>
@@ -578,9 +680,82 @@ onBeforeUnmount(() => {
             <em>{{ simOccupied[rId] ? '有人' : '无人' }}</em>
           </button>
         </div>
+        <div v-if="sandboxResult" class="sim-result">
+          <div class="sim-result-head">
+            <span
+              class="sim-status-pill"
+              :class="{
+                err: !sandboxResult.ok,
+                ok: sandboxResult.ok && sandboxResult.matched,
+                idle: sandboxResult.ok && !sandboxResult.matched && !sandboxResult.forced,
+                force: sandboxResult.ok && sandboxResult.forced && !sandboxResult.matched,
+              }"
+            >
+              <template v-if="!sandboxResult.ok">运行时异常：{{ sandboxResult.error?.message }}</template>
+              <template v-else-if="sandboxResult.forced && !sandboxResult.matched">强制探测动作</template>
+              <template v-else-if="sandboxResult.matched">条件已满足</template>
+              <template v-else>条件未满足（未触发动作）</template>
+            </span>
+            <span v-if="sandboxResult.diffs?.length" class="sim-count">
+              {{ sandboxResult.diffs.length }} 项变更
+            </span>
+            <span v-if="sandboxResult.blocked?.length" class="sim-count warn">
+              {{ sandboxResult.blocked.length }} 项守卫拦截
+            </span>
+          </div>
+          <div
+            v-if="
+              sandboxResult.diffs?.length ||
+              sandboxResult.blocked?.length ||
+              sandboxResult.securityChange ||
+              sandboxResult.roomChanges?.length
+            "
+            class="sim-chips"
+          >
+            <span v-for="(d, idx) in sandboxResult.diffs" :key="'d' + idx" class="sim-diff-chip">
+              <b>{{ d.name }}</b> · {{ d.capLabel }}: {{ d.beforeText }} → <em>{{ d.afterText }}</em>
+            </span>
+            <span v-if="sandboxResult.securityChange" class="sim-diff-chip">
+              <b>安防</b>: {{ sandboxResult.securityChange.before }} → <em>{{ sandboxResult.securityChange.after }}</em>
+            </span>
+            <span v-for="(rc, idx) in sandboxResult.roomChanges" :key="'r' + idx" class="sim-diff-chip">
+              <b>{{ rc.roomName }}</b> · {{ rc.field === 'sleep' ? '免打扰' : '隐私' }}:
+              {{ rc.before ? '开启' : '关闭' }} → <em>{{ rc.after ? '开启' : '关闭' }}</em>
+            </span>
+            <span v-for="(b, idx) in sandboxResult.blocked" :key="'b' + idx" class="sim-block-chip">
+              已跳过 {{ b.name }}：{{ b.detail }}
+            </span>
+          </div>
+        </div>
       </div>
 
       <Flow v-if="model" :model="model" />
+
+      <!-- Collapsible Compiler Diagnostics Drawer (No AI Repair UI) -->
+      <footer v-if="diagOpen && compileReport?.diagnostics?.length" class="diag-drawer">
+        <div class="diag-head">
+          <span>
+            编译诊断 · {{ compileReport.errorCount }} 项错误 / {{ compileReport.warningCount }} 项提示
+          </span>
+          <button type="button" class="diag-close" @click="diagOpen = false"><X :size="13" /></button>
+        </div>
+        <div class="diag-list">
+          <button
+            v-for="(d, i) in compileReport.diagnostics"
+            :key="i"
+            type="button"
+            class="diag-row"
+            :class="d.severity"
+            @click="d.nodeId && focus(d.nodeId)"
+          >
+            <span class="diag-badge">{{ d.severity === 'error' ? '错误' : '提示' }}</span>
+            <span class="diag-body">
+              <span class="diag-msg">{{ d.message }}</span>
+              <small v-if="d.suggestion" class="diag-sug">{{ d.suggestion }}</small>
+            </span>
+          </button>
+        </div>
+      </footer>
 
       <!-- Collapsible Vertical Execution Timeline -->
       <footer v-if="trace.length" class="trace-drawer" :class="{ open: traceOpen }">
@@ -623,20 +798,15 @@ onBeforeUnmount(() => {
   scrollbar-width: thin;
 }
 .program {
-  display: grid;
-  grid-template-rows: auto minmax(0, 1fr) auto;
+  display: flex;
+  flex-direction: column;
   height: 100%;
   min-height: 0;
   gap: 10px;
 }
-.program:has(.scene-meta-bar) {
-  grid-template-rows: auto auto minmax(0, 1fr) auto;
-}
-.program:has(.sim-bar) {
-  grid-template-rows: auto auto minmax(0, 1fr) auto;
-}
-.program:has(.scene-meta-bar):has(.sim-bar) {
-  grid-template-rows: auto auto auto minmax(0, 1fr) auto;
+.program > .flow {
+  flex: 1 1 0;
+  min-height: 0;
 }
 .scene-meta-bar {
   display: flex;
@@ -970,6 +1140,7 @@ onBeforeUnmount(() => {
   background: var(--glass-card);
   border: 1px solid var(--glass-border);
   overflow: hidden;
+  flex: none;
 }
 .trace-head {
   width: 100%;
@@ -1032,5 +1203,187 @@ onBeforeUnmount(() => {
 }
 .studio-root.is-inline .studio-header {
   padding-right: 44px;
+}
+.compile-pill.ok {
+  background: color-mix(in srgb, #10b981 18%, var(--glass-pill));
+  border-color: rgba(16, 185, 129, 0.35);
+  color: #34d399;
+}
+.compile-pill.warn {
+  background: color-mix(in srgb, #f59e0b 20%, var(--glass-pill));
+  border-color: rgba(245, 158, 11, 0.45);
+  color: #fbbf24;
+}
+.compile-pill.err {
+  background: color-mix(in srgb, #ef4444 22%, var(--glass-pill));
+  border-color: rgba(239, 68, 68, 0.5);
+  color: #f87171;
+}
+:root[data-theme='day'] .compile-pill.ok { color: #059669; }
+:root[data-theme='day'] .compile-pill.warn { color: #b45309; }
+:root[data-theme='day'] .compile-pill.err { color: #dc2626; }
+.studio-btn.primary.has-err {
+  opacity: 0.72;
+}
+.sim-force-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 0.74rem;
+  color: var(--glass-sub);
+  cursor: pointer;
+  margin-left: auto;
+}
+.sim-force-check + .sim-run {
+  margin-left: 0;
+}
+.sim-result {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 7px;
+  border-top: 1px dashed var(--glass-border);
+}
+.sim-result-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.sim-status-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 600;
+}
+.sim-status-pill.ok {
+  background: rgba(16, 185, 129, 0.18);
+  color: #34d399;
+}
+.sim-status-pill.idle {
+  background: var(--glass-pill);
+  color: var(--glass-sub);
+}
+.sim-status-pill.force {
+  background: rgba(56, 189, 248, 0.18);
+  color: #38bdf8;
+}
+.sim-status-pill.err {
+  background: rgba(239, 68, 68, 0.22);
+  color: #f87171;
+}
+:root[data-theme='day'] .sim-status-pill.ok { color: #059669; }
+:root[data-theme='day'] .sim-status-pill.err { color: #dc2626; }
+.sim-count {
+  font-size: 0.72rem;
+  color: var(--glass-sub);
+}
+.sim-count.warn {
+  color: #fbbf24;
+}
+.sim-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.sim-diff-chip,
+.sim-block-chip {
+  font-size: 0.72rem;
+  padding: 2px 8px;
+  border-radius: 8px;
+  border: 1px solid var(--glass-border);
+  background: var(--glass-surface);
+  color: var(--glass-ink);
+}
+.sim-diff-chip em {
+  font-style: normal;
+  font-weight: 700;
+  color: #34d399;
+}
+:root[data-theme='day'] .sim-diff-chip em { color: #059669; }
+.sim-block-chip {
+  border-color: rgba(245, 158, 11, 0.35);
+  background: rgba(245, 158, 11, 0.12);
+  color: #fbbf24;
+}
+:root[data-theme='day'] .sim-block-chip { color: #b45309; }
+.diag-drawer {
+  border-radius: 14px;
+  background: var(--glass-card);
+  border: 1px solid var(--glass-border-strong);
+  overflow: hidden;
+  flex: none;
+}
+.diag-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 7px 12px;
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--glass-ink);
+  border-bottom: 1px solid var(--glass-border);
+}
+.diag-close {
+  display: inline-grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 999px;
+  color: var(--glass-sub);
+}
+.diag-close:hover {
+  background: var(--glass-pill);
+  color: var(--glass-strong);
+}
+.diag-list {
+  max-height: 150px;
+  overflow: auto;
+  scrollbar-width: thin;
+  display: flex;
+  flex-direction: column;
+  padding: 4px;
+  gap: 3px;
+}
+.diag-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 6px 9px;
+  border-radius: 9px;
+  text-align: left;
+  font-size: 0.75rem;
+  color: var(--glass-ink);
+}
+.diag-row:hover {
+  background: var(--glass-pill);
+}
+.diag-badge {
+  flex: none;
+  padding: 1px 6px;
+  border-radius: 6px;
+  font-size: 0.68rem;
+  font-weight: 700;
+}
+.diag-row.error .diag-badge {
+  background: rgba(239, 68, 68, 0.22);
+  color: #f87171;
+}
+.diag-row.warning .diag-badge {
+  background: rgba(245, 158, 11, 0.22);
+  color: #fbbf24;
+}
+:root[data-theme='day'] .diag-row.error .diag-badge { color: #dc2626; }
+:root[data-theme='day'] .diag-row.warning .diag-badge { color: #b45309; }
+.diag-body {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.diag-sug {
+  font-size: 0.7rem;
+  color: var(--glass-sub);
 }
 </style>

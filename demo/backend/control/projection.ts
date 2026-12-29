@@ -136,15 +136,25 @@ export function project_snapshot(
       }
     }
     plan_out.items = plan_out.items.filter(
-      (it) => it.type !== 'camera' && !contains(hidden_room_ids, (room_for_item(plan_out, it) || {}).id),
+      (it) =>
+        it.type !== 'camera' &&
+        it.type !== 'lock' &&
+        !contains(hidden_room_ids, (room_for_item(plan_out, it) || {}).id) &&
+        (!(isRow(g_pass) && hasValue(g_pass.active) && g_pass.preset === 'service') ||
+          ['lamp', 'switch', 'curtain'].includes(it.type)),
     );
     for (let rid of hidden_room_ids) {
       take(occupied_out, rid);
     }
-    g_reqs = [];
+    g_reqs = g_reqs.slice(0, 3).map((r) => ({
+      req_id: r.req_id,
+      summary: r.summary,
+      status: r.status,
+      created_at: r.created_at,
+    }));
     if (hasValue(g_pass)) {
       g_pass = Object.fromEntries(
-        ['active', 'expires_at', 'wifi_note', 'temp_bounds', 'allow_voice']
+        ['active', 'preset', 'label', 'expires_at', 'wifi_note', 'temp_bounds', 'allow_voice']
           .filter((k) => contains(g_pass, k))
           .map((k) => [k, g_pass[k]]),
       );

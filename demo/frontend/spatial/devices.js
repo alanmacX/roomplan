@@ -117,6 +117,11 @@ export function createDevicePanel({ el, esc, getState, selection, reduced, busyD
       if (item.type === 'ac') {
         const fanOnly = item.mode === '送风';
         const targetT = Number(item.target ?? 26);
+        const guestBounds = snapshot?.role === 'guest' && Array.isArray(snapshot?.guest_pass?.temp_bounds)
+          ? snapshot.guest_pass.temp_bounds
+          : null;
+        const minT = guestBounds ? Number(guestBounds[0]) : 16;
+        const maxT = guestBounds ? Number(guestBounds[1]) : 30;
         const tRow = targetEl.querySelector('.thermo-row');
         if (tRow) tRow.classList.toggle('is-locked', fanOnly);
         const numEl = targetEl.querySelector('#val-target');
@@ -130,8 +135,8 @@ export function createDevicePanel({ el, esc, getState, selection, reduced, busyD
         prevThermoVal = targetT;
         const minusBtn = targetEl.querySelector('[data-step-delta="-1"]');
         const plusBtn = targetEl.querySelector('[data-step-delta="1"]');
-        if (minusBtn) minusBtn.disabled = busy || fanOnly || targetT <= 16;
-        if (plusBtn) plusBtn.disabled = busy || fanOnly || targetT >= 30;
+        if (minusBtn) minusBtn.disabled = busy || fanOnly || targetT <= minT;
+        if (plusBtn) plusBtn.disabled = busy || fanOnly || targetT >= maxT;
         targetEl.querySelectorAll('[data-enum-cap="mode"]').forEach(b => {
           b.setAttribute('aria-pressed', String(item.mode === b.dataset.enumVal));
           b.disabled = busy;
@@ -259,14 +264,20 @@ export function createDevicePanel({ el, esc, getState, selection, reduced, busyD
     } else if (item.type === 'ac') {
       const fanOnly = item.mode === '送风';
       const targetT = Number(item.target ?? 26);
+      const guestBounds = snapshot?.role === 'guest' && Array.isArray(snapshot?.guest_pass?.temp_bounds)
+        ? snapshot.guest_pass.temp_bounds
+        : null;
+      const minT = guestBounds ? Number(guestBounds[0]) : 16;
+      const maxT = guestBounds ? Number(guestBounds[1]) : 30;
       const modes = caps.mode || ['制冷', '制热', '除湿', '送风'];
       const speeds = caps.fan_speed || ['静音', '自动', '强风'];
       targetEl.innerHTML = `
         <div class="thermo-row ${fanOnly ? 'is-locked' : ''}">
-          <button type="button" class="step-btn" data-step-cap="target" data-step-delta="-1" ${(busy || fanOnly || targetT <= 16) ? 'disabled' : ''}>−</button>
+          <button type="button" class="step-btn" data-step-cap="target" data-step-delta="-1" ${(busy || fanOnly || targetT <= minT) ? 'disabled' : ''}>−</button>
           <span class="thermo-num" id="val-target">${targetT}°</span>
-          <button type="button" class="step-btn" data-step-cap="target" data-step-delta="1" ${(busy || fanOnly || targetT >= 30) ? 'disabled' : ''}>+</button>
+          <button type="button" class="step-btn" data-step-cap="target" data-step-delta="1" ${(busy || fanOnly || targetT >= maxT) ? 'disabled' : ''}>+</button>
         </div>
+        ${guestBounds ? `<div class="thermo-bounds-hint">访客温度范围 ${minT}–${maxT}°C</div>` : ''}
         <div class="seg-bar">
           ${modes.map(m => `<button type="button" data-enum-cap="mode" data-enum-val="${esc(m)}" aria-pressed="${item.mode === m}" ${busy ? 'disabled' : ''}>${esc(m)}</button>`).join('')}
         </div>

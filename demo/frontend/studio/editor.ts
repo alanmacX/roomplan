@@ -283,7 +283,7 @@ export function catalog(data: Data) {
   add(
     'step_device',
     emerald,
-    '调整 %1 的 %2 %3 %4',
+    '将 %1 的 %2 %3 %4',
     [
       drop('ID', numericWritable.length ? numericWritable : writable),
       drop('CAP', caps),
@@ -292,11 +292,11 @@ export function catalog(data: Data) {
     ],
     action,
   );
-  add('scene', emerald, '执行场景 %1', [drop('ID', data.scenes)], action);
+  add('scene', emerald, '启动场景 %1', [drop('ID', data.scenes)], action);
   add(
     'set_security',
     emerald,
-    '安防切换为 %1',
+    '布防切换为 %1',
     [drop('STATE', labels({ disarmed: '撤防', armed: '离家警戒', night: '夜间警戒' }))],
     action,
   );
@@ -319,7 +319,7 @@ export function catalog(data: Data) {
     action,
   );
   add('notify', emerald, '发送提醒 %1', [input('VALUE')], action);
-  add('show', emerald, '调试记录 %1', [input('VALUE')], action);
+  add('show', emerald, '记录日志 %1', [input('VALUE')], action);
 
   // --- Flow Control ---
   add('controls_if', violet, '如果 %1', [input('IF0', 'Boolean')], action);
@@ -332,9 +332,9 @@ export function catalog(data: Data) {
     action,
   );
   add('wait', violet, '等待 %1 秒', [input('SECONDS', 'Number')], action);
-  add('wait_until', violet, '等待直到 %1 · 超时 %2 秒', [input('IF', 'Boolean'), seconds(300)], action);
+  add('wait_until', violet, '等到 %1 · 最多等 %2 秒', [input('IF', 'Boolean'), seconds(300)], action);
   add('guard', violet, '若 %1 不满足则停止', [input('IF', 'Boolean')], action);
-  add('parallel', violet, '并行执行 %1 %2', [slot('A'), slot('B')], action);
+  add('parallel', violet, '同时执行 %1 %2', [slot('A'), slot('B')], action);
 
   // --- Logic, Math & Text ---
   const choices = (name, items) =>
@@ -393,26 +393,26 @@ export function catalog(data: Data) {
   add('variables_get', rose, '%1', [variable], reporter);
   add('variables_set', rose, '设置 %1 为 %2', [variable, input('VALUE')], action);
   add('math_change', rose, '将 %1 增加 %2', [variable, input('DELTA', 'Number')], action);
-  add('shared_var_get', rose, '家庭变量 %1', [{ type: 'field_input', name: 'NAME', text: '状态' }], reporter);
+  add('shared_var_get', rose, '全屋共享值 %1', [{ type: 'field_input', name: 'NAME', text: '状态' }], reporter);
   add(
     'shared_var_set',
     rose,
-    '设置家庭变量 %1 为 %2',
+    '设置共享值 %1 为 %2',
     [{ type: 'field_input', name: 'NAME', text: '状态' }, input('VALUE')],
     action,
   );
   add(
     'procedures_defnoreturn',
     rose,
-    '子流程 %1',
-    [{ name: 'NAME', type: 'field_input', text: '子流程' }],
+    '复用步骤 %1',
+    [{ name: 'NAME', type: 'field_input', text: '复用步骤' }],
     {},
   );
   add(
     'procedures_defreturn',
     rose,
-    '函数 %1',
-    [{ name: 'NAME', type: 'field_input', text: '函数' }],
+    '自定义计算 %1',
+    [{ name: 'NAME', type: 'field_input', text: '自定义计算' }],
     {},
   );
   add('procedures_callnoreturn', rose, '运行 %1', [{ type: 'call', name: 'NAME' }], action);

@@ -1016,6 +1016,27 @@ export function createHomeManageStudio(ctx) {
       } catch (err) { ctx.showToast(err.message, true); }
       return;
     }
+    const gpCopy = t.closest('[data-gp-copy-pin]');
+    if (gpCopy) {
+      const pin = gpCopy.dataset.gpCopyPin;
+      try {
+        if (navigator.clipboard?.writeText) await navigator.clipboard.writeText(pin);
+      } catch {}
+      ctx.showToast(`已复制口令 ${pin}`);
+      return;
+    }
+    const gpTry = t.closest('[data-gp-try-pin]');
+    if (gpTry) {
+      const pin = gpTry.dataset.gpTryPin;
+      try {
+        await ctx.api.loginGuestPin(pin);
+        modal.close();
+        const snap = await ctx.api.get(ctx.getKey());
+        ctx.applySnapshot(snap, false);
+        ctx.showToast('已进入访客通行证视角');
+      } catch (err) { ctx.showToast(err.message, true); }
+      return;
+    }
     const gpRev = t.closest('[data-gp-review]');
     if (gpRev) {
       const [reqId, okStr] = gpRev.dataset.gpReview.split(':');

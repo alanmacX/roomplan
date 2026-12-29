@@ -200,15 +200,15 @@ export function createAssetsView({ ctx, state, esc, getItems, getRooms, NEARBY_D
     const activeTags = [];
     if (typeFilter !== '__all__') {
       const lbl = TYPE_GROUPS.find(([k]) => k === typeFilter)?.[1] || typeFilter;
-      activeTags.push(`<button type="button" class="mg-filter-tag" data-type-filter="__all__">${esc(lbl)} ✕</button>`);
+      activeTags.push(`<button type="button" class="mg-filter-tag" data-type-filter="__all__">${esc(lbl)}<svg width="9" height="9" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M3 3l6 6M9 3l-6 6"/></svg></button>`);
     }
     if (state.roomFilter !== '__all__') {
       const rm = rooms.find(r => r.id === state.roomFilter);
-      activeTags.push(`<button type="button" class="mg-filter-tag" data-room-filter="__all__">${esc(rm ? ctx.shortRoomLabel(rm) : state.roomFilter)} ✕</button>`);
+      activeTags.push(`<button type="button" class="mg-filter-tag" data-room-filter="__all__">${esc(rm ? ctx.shortRoomLabel(rm) : state.roomFilter)}<svg width="9" height="9" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M3 3l6 6M9 3l-6 6"/></svg></button>`);
     }
     if (statusFilter !== '__all__') {
       const sLbl = { on: '运行中', off: '已关闭', issue: '故障 / 锁定' }[statusFilter] || statusFilter;
-      activeTags.push(`<button type="button" class="mg-filter-tag" data-status-filter="__all__">${esc(sLbl)} ✕</button>`);
+      activeTags.push(`<button type="button" class="mg-filter-tag" data-status-filter="__all__">${esc(sLbl)}<svg width="9" height="9" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M3 3l6 6M9 3l-6 6"/></svg></button>`);
     }
 
     const pv = state.importPreview;

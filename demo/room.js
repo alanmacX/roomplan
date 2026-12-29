@@ -19,6 +19,7 @@ import { SHORT_ROOM, categories, ICONS } from './frontend/spatial/icons.js';
   let activePopover = null;
   let activeTrigger = null;
   let memberDockOpen = false;
+  let guestReqPickerOpen = false;
   let lastHeroSig = '';
 
   function setMemberDockOpen(open) {
@@ -1354,7 +1355,7 @@ import { SHORT_ROOM, categories, ICONS } from './frontend/spatial/icons.js';
         : '晚上好';
       butlerInp.placeholder = (!isGuest && member?.name)
         ? `${member.name}，${greet}！`
-        : `${greet}！`;
+        : (isGuest ? '你好，可以帮你控制公共区设备' : `${greet}！`);
     }
     let lastTopologySig = '';
 
@@ -2209,46 +2210,143 @@ import { SHORT_ROOM, categories, ICONS } from './frontend/spatial/icons.js';
       el('homeTitleText').textContent = titles[currentKey] || '我的家';
 
       const isGuest = snapshot?.role === 'guest';
+      const gp = snapshot?.guest_pass;
       const gBanner = el('guestBanner');
+      if (el('manageBtn')) el('manageBtn').hidden = isGuest;
+      if (el('guestExitTopBtn')) el('guestExitTopBtn').hidden = !isGuest;
+      const homeMenuBtn = el('homeMenuBtn');
+      if (homeMenuBtn) {
+        homeMenuBtn.disabled = isGuest;
+        homeMenuBtn.classList.toggle('is-guest-locked', isGuest);
+      }
+      const timePillBtn = el('timePillBtn');
+      if (timePillBtn) {
+        timePillBtn.disabled = isGuest;
+        timePillBtn.classList.toggle('is-readonly', isGuest);
+        if (isGuest) {
+          el('timeDock')?.classList.remove('is-open');
+          el('timeDock')?.setAttribute('aria-hidden', 'true');
+          timePillBtn.setAttribute('aria-expanded', 'false');
+        }
+      }
+      if (el('twWeatherBtns')) el('twWeatherBtns').hidden = isGuest;
+      if (el('twSyncWeatherBtn')) el('twSyncWeatherBtn').hidden = isGuest;
+      const voiceBlocked = isGuest && gp && gp.allow_voice === false;
+      if (el('butlerForm')) el('butlerForm').hidden = Boolean(voiceBlocked);
+      if (voiceBlocked && el('replyBubble')) { el('replyBubble').hidden = true; el('replyBubble').innerHTML = ''; }
+      if (!isGuest) guestReqPickerOpen = false;
+
       if (gBanner) {
         if (isGuest) {
-          const gp = snapshot?.guest_pass;
+          const passTitle = gp?.label || '访客模式';
           const expTxt = gp?.expires_at
-            ? `有效至 ${new Date(gp.expires_at * 1000).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}`
-            : '访客模式';
-          const wifiTxt = gp?.wifi_note ? ` · Wi-Fi ${gp.wifi_note}` : '';
+            ? `至 ${new Date(gp.expires_at * 1000).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}`
+            : '临时通行';
+          const metaChips = [];
+          if (gp?.wifi_note) {
+            metaChips.push(`<button type="button" class="guest-meta-chip is-copy" data-copy-wifi="${esc(gp.wifi_note)}" title="点击复制 Wi-Fi"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M1.42 9a16 16 0 0 1 21.16 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><circle cx="12" cy="20" r="1" fill="currentColor"/></svg><span>${esc(gp.wifi_note)}</span></button>`);
+          }
+          if (Array.isArray(gp?.temp_bounds) && gp.temp_bounds.length === 2) {
+            metaChips.push(`<span class="guest-meta-chip">空调 ${gp.temp_bounds[0]}–${gp.temp_bounds[1]}°C</span>`);
+          }
+          if (gp?.preset === 'service') {
+            metaChips.push('<span class="guest-meta-chip">仅照明与窗帘</span>');
+          }
+          if (gp && gp.allow_voice === false) {
+            metaChips.push('<span class="guest-meta-chip">语音已停用</span>');
+          }
+
+          const latestReq = (snapshot?.guest_requests || [])[0] || null;
+          const reqStatusLabel = latestReq
+            ? ({ pending: '等待确认', granted: '已放行', denied: '已婉拒' }[latestReq.status] || latestReq.status)
+            : '';
+
+          const reqOptions = [];
+          const visItems = localPlan?.items || [];
+          const livingAc = visItems.find(x => x.type === 'ac');
+          if (livingAc) {
+            if (Array.isArray(gp?.temp_bounds) && gp.temp_bounds.length === 2) {
+              const lo = Number(gp.temp_bounds[0]), hi = Number(gp.temp_bounds[1]);
+              const coolT = Math.max(16, lo - 2);
+              const warmT = Math.min(30, hi + 1);
+              reqOptions.push({
+                label: `空调调至 ${coolT}°C`,
+                body: { summary: `将${livingAc.name}临时调至 ${coolT}°C`, actions: [{ deviceId: livingAc.id, capability: 'power', value: true }, { deviceId: livingAc.id, capability: 'target', value: coolT }] },
+              });
+              reqOptions.push({
+                label: `空调调至 ${warmT}°C`,
+                body: { summary: `将${livingAc.name}临时调至 ${warmT}°C`, actions: [{ deviceId: livingAc.id, capability: 'power', value: true }, { deviceId: livingAc.id, capability: 'target', value: warmT }] },
+              });
+            } else {
+              reqOptions.push({
+                label: `空调调至 22°C`,
+                body: { summary: `将${livingAc.name}临时调至 22°C`, actions: [{ deviceId: livingAc.id, capability: 'power', value: true }, { deviceId: livingAc.id, capability: 'target', value: 22 }] },
+              });
+            }
+          }
+          const visLamps = visItems.filter(x => x.type === 'lamp').slice(0, 2);
+          if (visLamps.length) {
+            reqOptions.push({
+              label: '全亮照明',
+              body: { summary: '临时开启公共区全亮照明', actions: visLamps.map(x => ({ deviceId: x.id, capability: 'power', value: true })) },
+            });
+          }
+          const visCurtain = visItems.find(x => x.type === 'curtain');
+          if (visCurtain) {
+            reqOptions.push({
+              label: '拉开窗帘',
+              body: { summary: `临时拉开${visCurtain.name}`, actions: [{ deviceId: visCurtain.id, capability: 'position', value: 100 }] },
+            });
+          }
+
           gBanner.innerHTML = `
-            <span class="guest-banner-txt">欢迎来做客${esc(wifiTxt)} · ${esc(expTxt)}</span>
-            <div class="ctrl-sub-row" style="gap:5px">
-              <button type="button" class="guest-req-btn" id="guestQuickReqBtn">临时申请</button>
-              <button type="button" class="guest-req-btn" id="guestExitBtn">退出访客</button>
-            </div>`;
+            <div class="guest-banner-top">
+              <div class="guest-banner-id">
+                <span class="guest-banner-title">${esc(passTitle)}</span>
+                <span class="guest-banner-exp">${esc(expTxt)}</span>
+              </div>
+              <button type="button" class="guest-req-btn ${guestReqPickerOpen ? 'is-on' : ''}" id="guestQuickReqBtn">${guestReqPickerOpen ? '收起' : '临时申请'}</button>
+            </div>
+            ${metaChips.length ? `<div class="guest-meta-row">${metaChips.join('')}</div>` : ''}
+            ${latestReq ? `<div class="guest-req-status is-${esc(latestReq.status)}"><i class="guest-req-dot"></i><span><strong>${esc(reqStatusLabel)}</strong> · ${esc(latestReq.summary)}</span></div>` : ''}
+            ${guestReqPickerOpen && reqOptions.length ? `
+              <div class="guest-req-drawer">
+                <span class="guest-req-drawer-lbl">选择要向主人发起的申请</span>
+                <div class="guest-req-opts">
+                  ${reqOptions.map((opt, idx) => `<button type="button" class="guest-req-opt" data-guest-req-idx="${idx}">${esc(opt.label)}</button>`).join('')}
+                </div>
+              </div>` : ''}`;
           gBanner.hidden = false;
-          const exitBtn = el('guestExitBtn');
-          if (exitBtn) {
-            exitBtn.onclick = async () => {
-              const ok = await api.enterFamily();
-              if (ok) {
-                const rb = el('replyBubble');
-                if (rb) { rb.hidden = true; rb.innerHTML = ''; }
-                applySnapshot(await api.get(currentKey), false);
-              }
+
+          const wifiBtn = gBanner.querySelector('[data-copy-wifi]');
+          if (wifiBtn) {
+            wifiBtn.onclick = async () => {
+              const txt = wifiBtn.dataset.copyWifi || '';
+              try {
+                if (navigator.clipboard?.writeText) await navigator.clipboard.writeText(txt);
+              } catch {}
+              showToast(`已复制 Wi-Fi：${txt}`);
             };
           }
           const rqBtn = el('guestQuickReqBtn');
           if (rqBtn) {
-            rqBtn.onclick = async () => {
-              const livingAc = localPlan?.items.find(x => x.type === 'ac');
-              const reqBody = livingAc
-                ? { summary: `将${livingAc.name}临时调至 21°C`, actions: [{ deviceId: livingAc.id, capability: 'power', value: true }, { deviceId: livingAc.id, capability: 'target', value: 21 }] }
-                : { summary: '临时开启公共区全亮照明', actions: localPlan.items.filter(x => x.type === 'lamp').slice(0, 1).map(x => ({ deviceId: x.id, capability: 'power', value: true })) };
+            rqBtn.onclick = () => {
+              guestReqPickerOpen = !guestReqPickerOpen;
+              syncUI();
+            };
+          }
+          gBanner.querySelectorAll('[data-guest-req-idx]').forEach(btn => {
+            btn.onclick = async () => {
+              const opt = reqOptions[Number(btn.dataset.guestReqIdx)];
+              if (!opt) return;
               try {
-                const res = await api.requestGuestAction(currentKey, reqBody);
+                const res = await api.requestGuestAction(currentKey, opt.body);
+                guestReqPickerOpen = false;
                 applySnapshot(res.snapshot, false);
                 showToast('已发送申请，等待主人确认');
               } catch (err) { showToast(err.message, true); }
             };
-          }
+          });
         } else {
           gBanner.hidden = true;
         }
@@ -2784,6 +2882,7 @@ import { SHORT_ROOM, categories, ICONS } from './frontend/spatial/icons.js';
     document.addEventListener('keydown', e => {
       if (e.key === 'Escape') {
         closeMenu();
+        closeAllHudPops();
         setMemberDockOpen(false);
         cancelDevicePlacement();
         unfocusBulb();
@@ -2799,7 +2898,7 @@ import { SHORT_ROOM, categories, ICONS } from './frontend/spatial/icons.js';
       if (!WALK_KEYS.has(e.code)) return;
       if (e.metaKey || e.ctrlKey || e.altKey || !isScanMode()) return;
       if (isTypingTarget(document.activeElement) || document.querySelector('dialog[open]')) return;
-      if (snapshot?.role === 'guest' || sceneStage.active) return;
+      if (snapshot?.role === 'guest') return;
       e.preventDefault();
       keysDown.add(e.code);
       if (!wasdFrame) {
@@ -2884,29 +2983,39 @@ import { SHORT_ROOM, categories, ICONS } from './frontend/spatial/icons.js';
     el('topView').onclick = () => setView2D(true);
 
     const hudPopDefs = [
-      { pop: 'timePop', triggers: ['timePillBtn'] },
+      { pop: 'timePop', dock: 'timeDock', triggers: ['timePillBtn'] },
       { pop: 'weatherPop', triggers: ['outdoorWeatherComp'] },
       { pop: 'indoorPop', triggers: ['indoorTempComp', 'indoorHumComp'] },
     ];
     function closeAllHudPops(exceptPopId = '') {
       for (const def of hudPopDefs) {
         if (def.pop === exceptPopId) continue;
-        const p = el(def.pop);
-        if (p) p.hidden = true;
+        if (def.dock) {
+          const d = el(def.dock);
+          if (d) { d.classList.remove('is-open'); d.setAttribute('aria-hidden', 'true'); }
+        } else {
+          const p = el(def.pop);
+          if (p) p.hidden = true;
+        }
         for (const tid of def.triggers) el(tid)?.setAttribute('aria-expanded', 'false');
       }
     }
     function toggleHudPop(popId, triggerId) {
+      if (popId === 'timePop' && snapshot?.role === 'guest') return;
+      const def = hudPopDefs.find(x => x.pop === popId);
       const p = el(popId);
-      if (!p) return;
-      const opening = p.hidden;
+      if (!def || !p) return;
+      const d = def.dock ? el(def.dock) : null;
+      const opening = d ? !d.classList.contains('is-open') : p.hidden;
       closeAllHudPops(opening ? popId : '');
-      p.hidden = !opening;
-      for (const def of hudPopDefs) {
-        if (def.pop === popId) {
-          for (const tid of def.triggers) el(tid)?.setAttribute('aria-expanded', String(opening));
-        }
+      if (opening) setMemberDockOpen(false);
+      if (d) {
+        d.classList.toggle('is-open', opening);
+        d.setAttribute('aria-hidden', String(!opening));
+      } else {
+        p.hidden = !opening;
       }
+      for (const tid of def.triggers) el(tid)?.setAttribute('aria-expanded', String(opening));
       if (opening && triggerId) el(triggerId)?.setAttribute('aria-expanded', 'true');
     }
     if (el('timePillBtn')) el('timePillBtn').onclick = e => { e.stopPropagation(); toggleHudPop('timePop', 'timePillBtn'); };
@@ -2914,7 +3023,7 @@ import { SHORT_ROOM, categories, ICONS } from './frontend/spatial/icons.js';
     if (el('indoorTempComp')) el('indoorTempComp').onclick = e => { e.stopPropagation(); toggleHudPop('indoorPop', 'indoorTempComp'); };
     if (el('indoorHumComp')) el('indoorHumComp').onclick = e => { e.stopPropagation(); toggleHudPop('indoorPop', 'indoorHumComp'); };
     document.addEventListener('pointerdown', e => {
-      if (!e.target.closest('.hud-pop-wrap')) closeAllHudPops();
+      if (!e.target.closest('.hud-pop-wrap, #timeDock')) closeAllHudPops();
     });
     if (el('twHourRange')) {
       let hourCommitTimer = null;
@@ -2970,6 +3079,20 @@ import { SHORT_ROOM, categories, ICONS } from './frontend/spatial/icons.js';
     // Unified Home Management Entry
     if (el('manageBtn')) {
       el('manageBtn').onclick = () => manageStudio?.open('assets');
+    }
+    if (el('guestExitTopBtn')) {
+      el('guestExitTopBtn').onclick = async () => {
+        try {
+          const ok = await api.enterFamily();
+          if (ok) {
+            guestReqPickerOpen = false;
+            const rb = el('replyBubble');
+            if (rb) { rb.hidden = true; rb.innerHTML = ''; }
+            applySnapshot(await api.get(currentKey), false);
+            showToast('已切回家庭成员模式');
+          }
+        } catch (err) { showToast(err.message, true); }
+      };
     }
 
     // More `⋯` Menu (Viewport Display & Quick Scan Actions Only)
@@ -3041,9 +3164,10 @@ import { SHORT_ROOM, categories, ICONS } from './frontend/spatial/icons.js';
 
     if (el('activeUserBtn')) {
       el('activeUserBtn').onclick = () => {
-        if (snapshot?.role === 'guest' || sceneStage.active) return;
+        if (snapshot?.role === 'guest') return;
         const members = snapshot?.members || [];
         if (members.length <= 1) return;
+        if (!memberDockOpen) closeAllHudPops();
         setMemberDockOpen(!memberDockOpen);
       };
     }

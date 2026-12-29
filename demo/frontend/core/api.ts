@@ -120,6 +120,7 @@ export const api = (() => {
   return {
     ready,
     enterFamily,
+    loginGuestPin: (pin) => request('/login', 'POST', { pin }),
     switchRole: () => signIn(true),
     reauthenticate: () => signIn(false),
     status: () => request('/status'),

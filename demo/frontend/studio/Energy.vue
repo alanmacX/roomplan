@@ -225,21 +225,21 @@ header,
   justify-content: space-between;
 }
 header :deep(.glass-choice) {
-  height: 34px;
-  min-width: 112px;
+  height: 32px;
+  min-width: 108px;
   max-width: 50%;
-  padding: 0 12px 0 14px;
-  border-radius: var(--r-pill);
-  background: var(--glass-header-btn);
-  border: 1px solid var(--glass-border-strong);
-  box-shadow: var(--glass-header-btn-shadow);
+  padding: 0 10px 0 12px;
+  border-radius: var(--r-ctrl);
+  background: var(--glass-pill);
+  border: 0;
+  box-shadow: none;
   color: var(--glass-strong);
   font-size: 0.84rem;
   font-weight: 600;
-  transition: background-color 0.16s ease, border-color 0.16s ease;
+  transition: background-color 0.15s ease;
 }
 header :deep(.glass-choice:hover) {
-  background: var(--glass-header-btn-hover);
+  background: var(--glass-pill-hover);
 }
 .overview {
   display: grid;
@@ -291,19 +291,24 @@ strong {
 }
 .period div {
   background: var(--glass-pill);
-  border-radius: 11px;
+  border-radius: var(--r-ctrl);
   padding: 3px;
-  gap: 1px;
+  gap: 2px;
 }
 .usage .period button {
   background: none;
-  border-radius: 8px;
-  height: 25px;
-  padding: 0 13px;
+  border-radius: var(--r-sm);
+  height: 26px;
+  padding: 0 12px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--glass-sub);
+  transition: background-color 0.15s ease, color 0.15s ease;
 }
 .usage button.current {
-  background: var(--glass-header-btn-hover);
-  box-shadow: var(--glass-header-btn-shadow);
+  background: var(--glass-thumb-bg);
+  color: var(--glass-strong);
+  box-shadow: var(--elev-micro);
 }
 .amount {
   align-items: baseline;
@@ -343,7 +348,7 @@ strong,
   bottom: 0;
   left: 19%;
   width: 62%;
-  border-radius: 5px;
+  border-radius: 4px;
   background: var(--glass-sub);
   min-height: 2px;
   opacity: 0.5;
@@ -374,7 +379,7 @@ strong,
   align-items: center;
   padding: 10px 8px;
   margin-inline: -8px;
-  border-radius: 11px;
+  border-radius: var(--r-ctrl);
   background: none;
   text-align: left;
   font-weight: 400;
@@ -384,9 +389,9 @@ strong,
   font-size: 0.76rem;
   padding: 8px 8px;
   margin-inline: -8px;
-  margin-bottom: 4px;
+  margin-bottom: 6px;
   border-radius: 0;
-  border-bottom: 1px solid var(--glass-border);
+  border-bottom: 0;
 }
 .device > span {
   text-align: right;
@@ -412,7 +417,7 @@ strong,
 }
 .alert {
   padding: 4px 8px;
-  border-radius: 16px;
+  border-radius: var(--r-pill);
   font-size: 0.72rem;
   margin-left: 6px;
 }
@@ -439,7 +444,8 @@ form {
   z-index: 2;
   background: var(--glass-card);
   padding: 16px;
-  border-radius: 18px;
+  border-radius: var(--r-card);
+  box-shadow: var(--elev-card);
   backdrop-filter: blur(40px);
 }
 input:not([type='checkbox']) {

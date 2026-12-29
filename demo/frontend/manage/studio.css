@@ -7,7 +7,7 @@
 }
 .manage-stage.is-studio-inline .manage-toolbar {
   position: absolute;
-  top: 12px;
+  top: 10px;
   right: var(--gutter);
   padding: 0;
   z-index: 25;
@@ -65,7 +65,7 @@ dialog > .stage-toast { left: 50%; bottom: 18px; max-width: 86%; width: max-cont
 .mg-rule-group-fields { margin-top: 4px; }
 .mg-rule-fields .mg-cap-heading { flex-wrap: wrap; }
 @media (max-width: 680px) {
-  .manage-modal { border-radius: 18px; height: 94dvh; }
+  .manage-modal { border-radius: var(--r-pop); height: 94dvh; }
   .manage-toolbar .mg-head, .manage-toolbar .mg-head-links { flex-wrap: wrap; }
   .mg-sc-tpl-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .mg-sc-tpl-btn { white-space: normal; }

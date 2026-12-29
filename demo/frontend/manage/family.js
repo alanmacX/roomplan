@@ -75,11 +75,11 @@ export function createFamilyView({ ctx, state, esc, getRooms, getItems = () => [
 
     const activeTags = [];
     if (zoneFilter !== '__all__') {
-      activeTags.push(`<button type="button" class="mg-filter-tag" data-rm-zone-filter="__all__">${esc(ZONE_LABELS[zoneFilter] || zoneFilter)} ✕</button>`);
+      activeTags.push(`<button type="button" class="mg-filter-tag" data-rm-zone-filter="__all__">${esc(ZONE_LABELS[zoneFilter] || zoneFilter)}<svg width="9" height="9" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M3 3l6 6M9 3l-6 6"/></svg></button>`);
     }
     if (statusFilter !== '__all__') {
       const sLbl = { running: '有设备运行', dnd: '免打扰中', private: '隐私房间', occupied: '有人' }[statusFilter] || statusFilter;
-      activeTags.push(`<button type="button" class="mg-filter-tag" data-rm-status-filter="__all__">${esc(sLbl)} ✕</button>`);
+      activeTags.push(`<button type="button" class="mg-filter-tag" data-rm-status-filter="__all__">${esc(sLbl)}<svg width="9" height="9" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M3 3l6 6M9 3l-6 6"/></svg></button>`);
     }
 
     return `
@@ -435,7 +435,7 @@ export function createFamilyView({ ctx, state, esc, getRooms, getItems = () => [
                   </div>
                   <span class="mg-muted">${esc(roomName(mb.bedroom_id))}</span>
                 </div>
-                <button type="button" class="mg-act-btn danger mg-peer-del" data-member-del="${esc(mb.id)}" aria-label="移除${esc(mb.name)}">✕</button>
+                <button type="button" class="mg-icon-btn danger mg-peer-del" data-member-del="${esc(mb.id)}" aria-label="移除${esc(mb.name)}"><svg width="13" height="13" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M3.5 3.5l7 7M10.5 3.5l-7 7"/></svg></button>
               </article>`;
           }).join('') : '<p class="mg-muted">暂无其他家庭成员</p>'}
         </div>
@@ -497,11 +497,15 @@ export function createFamilyView({ ctx, state, esc, getRooms, getItems = () => [
               <h4>${esc(gp.label)} · 生效中</h4>
               <p class="mg-muted">有效至 ${esc(expStr)} · Wi-Fi ${esc(gp.wifi_note || '未填写')}</p>
             </div>
-            <button type="button" class="mg-act-btn danger" data-gp-revoke>结束接待</button>
+            <div class="mg-asset-acts">
+              <button type="button" class="mg-act-btn" data-gp-try-pin="${esc(gp.pin)}">用此口令体验</button>
+              <button type="button" class="mg-act-btn danger" data-gp-revoke>结束接待</button>
+            </div>
           </div>
           <div class="mg-pass-pin-box">
             <span class="mg-muted">临时口令</span>
             <strong class="mg-pass-pin">${esc(String(gp.pin).split('').join(' '))}</strong>
+            <button type="button" class="mg-act-btn" data-gp-copy-pin="${esc(gp.pin)}">复制口令</button>
           </div>
           <div class="mg-chip-row">
             ${(gp.allowed_rooms || []).map(rid => {

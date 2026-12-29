@@ -814,31 +814,33 @@ onBeforeUnmount(() => {
   flex-wrap: wrap;
   gap: 8px;
   padding: 6px 10px;
-  border-radius: 13px;
+  border-radius: var(--r-card);
   background: var(--glass-card);
-  border: 1px solid var(--glass-border);
+  box-shadow: var(--elev-card);
+  border: 0;
 }
 .scene-desc-input {
   flex: 1 1 220px;
   min-width: 160px;
   height: 28px;
   padding: 0 9px;
-  border-radius: 8px;
-  border: 1px solid var(--glass-border);
-  background: var(--glass-surface);
+  border-radius: var(--r-sm);
+  border: 0;
+  background: var(--surface-input);
+  box-shadow: var(--elev-input);
   color: var(--glass-ink);
   font-size: 0.78rem;
   outline: none;
 }
 .scene-desc-input:focus {
-  border-color: var(--glass-link);
+  box-shadow: inset 0 0 0 1.5px var(--glass-link);
 }
 .scene-trigger-seg {
   display: inline-flex;
   padding: 2px;
   border-radius: 999px;
   background: var(--glass-pill);
-  border: 1px solid var(--glass-border);
+  border: 0;
   flex: none;
 }
 .scene-trigger-seg button {
@@ -880,22 +882,22 @@ onBeforeUnmount(() => {
   min-width: 0;
 }
 .studio-title-input {
-  height: 34px;
+  height: 32px;
   min-width: 140px;
   max-width: 240px;
   flex: 1 1 150px;
   padding: 0 12px;
-  border-radius: 11px;
-  border: 1px solid var(--glass-border-strong);
-  background: var(--glass-surface);
-  box-shadow: var(--glass-inset-shadow);
+  border-radius: var(--r-ctrl);
+  border: 0;
+  background: var(--surface-input);
+  box-shadow: var(--elev-input);
   color: var(--glass-strong);
   font-size: 0.9rem;
   font-weight: 600;
   outline: none;
 }
 .studio-title-input:focus {
-  border-color: var(--glass-link);
+  box-shadow: inset 0 0 0 1.5px var(--glass-link);
 }
 .studio-btn {
   display: inline-flex;
@@ -904,11 +906,11 @@ onBeforeUnmount(() => {
   gap: 5px;
   height: 32px;
   padding: 0 12px;
-  border-radius: 999px;
-  border: 1px solid var(--glass-border);
+  border-radius: var(--r-pill);
+  border: 0;
   background: var(--glass-header-btn);
-  color: var(--glass-ink);
-  box-shadow: inset 0 1px 0 #ffffff40, 0 1px 2px #08182820;
+  color: var(--glass-strong);
+  box-shadow: var(--elev-nav);
   font-size: 0.78rem;
   font-weight: 600;
   white-space: nowrap;
@@ -947,8 +949,9 @@ onBeforeUnmount(() => {
   align-items: center;
   padding: 1px;
   border-radius: 999px;
-  background: var(--glass-pill);
-  border: 1px solid var(--glass-border);
+  background: var(--glass-header-btn);
+  border: 0;
+  box-shadow: var(--elev-nav);
 }
 .opt-wrap {
   position: relative;
@@ -972,10 +975,10 @@ onBeforeUnmount(() => {
   z-index: 60;
   min-width: 230px;
   padding: 12px 14px;
-  border-radius: 16px;
+  border-radius: var(--r-pop);
   background: var(--glass-tag-bg);
   border: 1px solid var(--glass-border-strong);
-  box-shadow: var(--shadow);
+  box-shadow: var(--elev-pop);
   backdrop-filter: blur(28px) saturate(180%);
   display: flex;
   flex-direction: column;
@@ -1005,9 +1008,10 @@ onBeforeUnmount(() => {
   width: 68px;
   height: 28px;
   text-align: center;
-  border-radius: 8px;
-  border: 1px solid var(--glass-border-strong);
-  background: var(--glass-surface);
+  border-radius: var(--r-sm);
+  border: 0;
+  background: var(--surface-input);
+  box-shadow: var(--elev-input);
   color: var(--glass-strong);
   font-size: 0.78rem;
 }
@@ -1049,9 +1053,10 @@ onBeforeUnmount(() => {
   flex-direction: column;
   gap: 8px;
   padding: 9px 12px;
-  border-radius: 14px;
-  background: color-mix(in srgb, var(--glass-card) 88%, transparent);
-  border: 1px solid var(--glass-border-strong);
+  border-radius: var(--r-card);
+  background: color-mix(in srgb, var(--glass-card) 92%, transparent);
+  box-shadow: var(--elev-card);
+  border: 0;
 }
 .sim-row {
   display: flex;
@@ -1064,8 +1069,8 @@ onBeforeUnmount(() => {
   align-items: center;
   flex-wrap: wrap;
   gap: 5px;
-  padding-top: 7px;
-  border-top: 1px dashed var(--glass-border);
+  padding-top: 6px;
+  border-top: 0;
 }
 .sim-occ-lbl {
   font-size: 0.72rem;
@@ -1082,7 +1087,7 @@ onBeforeUnmount(() => {
   border-radius: 999px;
   font-size: 0.72rem;
   background: var(--glass-surface);
-  border: 1px solid var(--glass-border);
+  border: 0;
   color: var(--glass-sub);
 }
 .sim-occ-chip em {
@@ -1112,9 +1117,10 @@ onBeforeUnmount(() => {
   height: 27px;
   width: 62px;
   padding: 0 6px;
-  border-radius: 8px;
-  border: 1px solid var(--glass-border-strong);
-  background: var(--glass-surface);
+  border-radius: var(--r-sm);
+  border: 0;
+  background: var(--surface-input);
+  box-shadow: var(--elev-input);
   color: var(--glass-strong);
   font-size: 0.76rem;
   text-align: center;
@@ -1125,7 +1131,7 @@ onBeforeUnmount(() => {
 .sim-weather {
   height: 27px;
   padding: 0 10px;
-  border-radius: 8px;
+  border-radius: var(--r-sm);
   background: var(--glass-pill);
   font-size: 0.76rem;
 }
@@ -1136,9 +1142,10 @@ onBeforeUnmount(() => {
   margin-left: auto;
 }
 .trace-drawer {
-  border-radius: 14px;
+  border-radius: var(--r-card);
   background: var(--glass-card);
-  border: 1px solid var(--glass-border);
+  box-shadow: var(--elev-card);
+  border: 0;
   overflow: hidden;
   flex: none;
 }
@@ -1159,7 +1166,8 @@ onBeforeUnmount(() => {
   max-height: 118px;
   overflow: auto;
   scrollbar-width: thin;
-  border-top: 1px solid var(--glass-border);
+  border-top: 0;
+  padding-top: 2px;
   display: flex;
   flex-direction: column;
 }
@@ -1169,7 +1177,7 @@ onBeforeUnmount(() => {
   gap: 10px;
   padding: 5px 10px;
   margin: 2px 4px;
-  border-radius: 8px;
+  border-radius: var(--r-sm);
   font-size: 0.74rem;
   text-align: left;
   color: var(--glass-ink);
@@ -1241,8 +1249,8 @@ onBeforeUnmount(() => {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  padding-top: 7px;
-  border-top: 1px dashed var(--glass-border);
+  padding-top: 6px;
+  border-top: 0;
 }
 .sim-result-head {
   display: flex;
@@ -1292,8 +1300,8 @@ onBeforeUnmount(() => {
 .sim-block-chip {
   font-size: 0.72rem;
   padding: 2px 8px;
-  border-radius: 8px;
-  border: 1px solid var(--glass-border);
+  border-radius: var(--r-sm);
+  border: 0;
   background: var(--glass-surface);
   color: var(--glass-ink);
 }
@@ -1310,9 +1318,10 @@ onBeforeUnmount(() => {
 }
 :root[data-theme='day'] .sim-block-chip { color: #b45309; }
 .diag-drawer {
-  border-radius: 14px;
+  border-radius: var(--r-card);
   background: var(--glass-card);
-  border: 1px solid var(--glass-border-strong);
+  box-shadow: var(--elev-card);
+  border: 0;
   overflow: hidden;
   flex: none;
 }
@@ -1324,7 +1333,7 @@ onBeforeUnmount(() => {
   font-size: 0.75rem;
   font-weight: 600;
   color: var(--glass-ink);
-  border-bottom: 1px solid var(--glass-border);
+  border-bottom: 0;
 }
 .diag-close {
   display: inline-grid;
@@ -1352,7 +1361,7 @@ onBeforeUnmount(() => {
   align-items: flex-start;
   gap: 8px;
   padding: 6px 9px;
-  border-radius: 9px;
+  border-radius: var(--r-sm);
   text-align: left;
   font-size: 0.75rem;
   color: var(--glass-ink);
@@ -1363,7 +1372,7 @@ onBeforeUnmount(() => {
 .diag-badge {
   flex: none;
   padding: 1px 6px;
-  border-radius: 6px;
+  border-radius: var(--r-sm);
   font-size: 0.68rem;
   font-weight: 700;
 }

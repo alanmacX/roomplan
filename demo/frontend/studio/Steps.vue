@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { inject, computed, ref } from 'vue';
 import { child } from '../../shared/program.ts';
-import { categoryOf, icon, rows, rootType, type Flow } from './flow.ts';
+import { categoryOf, icon, labels, rows, rootType, setCleanDragImage, type Flow } from './flow.ts';
 import Fields from './Fields.vue';
 import {
   Plus,
@@ -94,6 +94,7 @@ function onStartDrag(event: DragEvent, n: any) {
   }
   drag.value = n.id;
   event.dataTransfer?.setData('text/plain', n.id);
+  setCleanDragImage(event, labels[n.type] || n.type, categoryOf(n.type));
 }
 
 function move(i: number, dir: number) {

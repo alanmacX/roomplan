@@ -651,11 +651,21 @@ test('room privacy strictly gates guest projection/access/passes and all auto be
   const guestSnap = project_snapshot(h, key, 'guest');
   assert.equal(guestSnap.plan.rooms.find((r) => r.id === 'living').restricted, true);
   assert.equal(guestSnap.plan.items.some((i) => i.id === 'living-lamp'), false);
+  assert.equal(guestSnap.plan.items.some((i) => i.type === 'lock'), false);
+  assert.equal(guestSnap.plan.items.some((i) => i.type === 'camera'), false);
+  assert.equal(guestSnap.guest_pass.label, '朋友聚会');
+  assert.equal('pin' in guestSnap.guest_pass, false);
   const fullModel = h.repo.read_model(key);
   assert.equal(fullModel.guest_pass.allowed_rooms.includes('living'), false);
   assert.throws(() =>
     check_room_access(h, 'guest', fullModel.plan, fullModel.plan.items.find((i) => i.id === 'living-lamp')),
   );
+
+  // Service pass further restricts projected items to lamp/switch/curtain
+  create_guest_pass(h, key, h.repo.read_model(key), { preset: 'service' }, 'admin');
+  const serviceSnap = project_snapshot(h, key, 'guest');
+  assert.ok(serviceSnap.plan.items.every((i) => ['lamp', 'switch', 'curtain'].includes(i.type)));
+  assert.equal(serviceSnap.guest_pass.allow_voice, false);
 
   // Opening bed3 (study) to guests makes it accessible
   update_environment(h, key, h.repo.read_model(key), { update_room: { room: 'bed3', private: false } });

@@ -116,7 +116,11 @@
           <button type="button" class="time-pill glass" id="timePillBtn" aria-label="时间" aria-expanded="false">
             <span id="clockText">15:30</span>
           </button>
-          <div id="timePop" class="hud-pop hud-pop-right glass" hidden>
+        </div>
+      </div>
+      <div id="timeDock" class="time-dock" aria-hidden="true">
+        <div class="time-dock-inner">
+          <div id="timePop" class="time-dock-card glass">
             <div class="hud-pop-head">
               <strong id="twClockBig" class="hud-pop-clock">15:30</strong>
               <button type="button" id="twLiveBtn" class="hud-mini-btn">实时</button>
@@ -134,6 +138,7 @@
           </button>
           <div class="panel-top-right">
             <button id="manageBtn" type="button" class="manage-entry-btn">家庭管理</button>
+            <button id="guestExitTopBtn" type="button" class="manage-entry-btn" hidden>退出访客</button>
             <button id="moreMenuBtn" type="button" class="more-btn" aria-label="更多选项" aria-haspopup="listbox" aria-expanded="false">
               <svg width="17" height="17" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg>
             </button>

@@ -450,6 +450,15 @@ export function _negotiate_public_ac(home: Home, key: string, m: Row, force_on: 
   return `公共区（${names}同在）空调已调至 ${target_t}°C${hasValue(want_quiet) ? ' 静音' : ''}`;
 }
 
+function shouldAutoTriggerStageScene(home: Home, key: string, sceneId: string): boolean {
+  const sc = home.repo.read_scenes(key)[sceneId];
+  if (!sc || sc.auto_trigger === false) return false;
+  if (sc.program?.blocks?.blocks?.some((n: any) => n.type === 'when' && !n.disabledReasons?.length)) {
+    return false;
+  }
+  return true;
+}
+
 export function member_event(
   home: Home,
   key: string,
@@ -457,6 +466,7 @@ export function member_event(
   member_id: string,
   event: string,
   role: string = 'admin',
+  syncTrackers: boolean = true,
 ): Row {
   // Handle independent per-member lifecycle event: sleep | wake | leave | arriving | arrive.
   if (role === 'guest') {
@@ -485,12 +495,17 @@ export function member_event(
     bed_rm = _apply_member_sleep_room(home, key, m, mb);
     const home_members = members.filter((x) => x.presence === 'home');
     if (hasValue(home_members) && home_members.every((x) => hasValue(x.sleeping))) {
-      trigger_scene(home, key, m, 'sleep', role);
+      const autoTriggered = shouldAutoTriggerStageScene(home, key, 'sleep');
+      if (autoTriggered) {
+        trigger_scene(home, key, m, 'sleep', role);
+      }
       for (let hm of home_members) {
         _apply_member_sleep_room(home, key, m, hm);
       }
       house_action = 'whole_home_sleep';
-      expl = `${mb.name}已入睡，全员已歇息，已开启「睡眠」与夜间警戒`;
+      expl = autoTriggered
+        ? `${mb.name}已入睡，全员已歇息，已开启「睡眠」与夜间警戒`
+        : `${mb.name}已入睡，全员已歇息（「睡眠」场景已关闭自动触发或由自定义规则接管）`;
     } else {
       evaluate_ambient_and_occupancy(home, key, m, now);
       house_action = 'bedroom_sleep';
@@ -564,9 +579,14 @@ export function member_event(
     mb.sleeping = false;
     const remaining_home = members.filter((x) => x.presence === 'home');
     if (!hasValue(remaining_home)) {
-      trigger_scene(home, key, m, 'away', role);
+      const autoTriggered = shouldAutoTriggerStageScene(home, key, 'away');
+      if (autoTriggered) {
+        trigger_scene(home, key, m, 'away', role);
+      }
       house_action = 'whole_home_away';
-      expl = `${mb.name}（最后一人）已离家，已自动开启「离家」并布防`;
+      expl = autoTriggered
+        ? `${mb.name}（最后一人）已离家，已自动开启「离家」并布防`
+        : `${mb.name}（最后一人）已离家（「离家」场景已关闭自动触发或由自定义规则接管）`;
     } else {
       const exclusive_rids: any[] = [];
 
@@ -625,11 +645,16 @@ export function member_event(
     mb.presence = 'arriving';
     mb.sleeping = false;
     if (hasValue(was_empty)) {
-      trigger_scene(home, key, m, 'arriving', role);
+      const autoTriggered = shouldAutoTriggerStageScene(home, key, 'arriving');
+      if (autoTriggered) {
+        trigger_scene(home, key, m, 'arriving', role);
+      }
       _negotiate_public_ac(home, key, m, true);
       const personal_note = _precondition_member_room(home, key, m, mb, '归途预调');
       house_action = 'whole_home_arriving';
-      expl = `${mb.name}（首位归家）快到家，家里目前无人，已解除警戒并准备公共环境`;
+      expl = autoTriggered
+        ? `${mb.name}（首位归家）快到家，家里目前无人，已解除警戒并准备公共环境`
+        : `${mb.name}（首位归家）快到家，家里目前无人（「快到家」场景已关闭自动触发或由自定义规则接管）`;
       if (hasValue(personal_note)) {
         expl += `；${personal_note}`;
       }
@@ -646,12 +671,17 @@ export function member_event(
     mb.presence = 'home';
     mb.sleeping = false;
     if (hasValue(was_empty)) {
-      trigger_scene(home, key, m, 'home', role);
+      const autoTriggered = shouldAutoTriggerStageScene(home, key, 'home');
+      if (autoTriggered) {
+        trigger_scene(home, key, m, 'home', role);
+      }
       _negotiate_public_ac(home, key, m, true);
       const personal_note = _precondition_member_room(home, key, m, mb, '回家预调');
       house_action = 'whole_home_arrive';
       expl =
-        `欢迎${mb.name}回家，已解除警戒并准备舒适环境` +
+        (autoTriggered
+          ? `欢迎${mb.name}回家，已解除警戒并准备舒适环境`
+          : `欢迎${mb.name}回家（「在家」场景已关闭自动触发或由自定义规则接管）`) +
         (hasValue(personal_note) ? `；${personal_note}` : '');
     } else if (hasValue(sleeping_others)) {
       if (m.security === 'armed') {
@@ -683,6 +713,34 @@ export function member_event(
       house_action = 'shared_comfort_sync';
       const parts = [personal_note, ac_note].filter((p) => hasValue(p));
       expl = `欢迎${mb.name}回家` + (hasValue(parts) ? `，${parts.join('；')}` : '');
+    }
+  }
+  if (syncTrackers) {
+    for (const it of m.plan?.items ?? []) {
+      if (it.owner_member !== mb.id) continue;
+      if (it.type === 'phone_tracker') {
+        if (event === 'arriving') {
+          it.distance_m = 800;
+          it.moving_toward_home = true;
+          it.zone = '归途';
+        } else if (event === 'arrive') {
+          it.distance_m = 15;
+          it.moving_toward_home = false;
+          it.zone = '在家';
+        } else if (event === 'leave') {
+          it.distance_m = 3200;
+          it.moving_toward_home = false;
+          it.zone = '外出';
+        }
+      } else if (it.type === 'bed_sensor') {
+        if (event === 'sleep') {
+          it.in_bed = true;
+          if (!['浅睡', '深睡'].includes(it.sleep_stage)) it.sleep_stage = '浅睡';
+        } else if (event === 'wake') {
+          it.in_bed = false;
+          it.sleep_stage = '清醒';
+        }
+      }
     }
   }
   m.members = members;

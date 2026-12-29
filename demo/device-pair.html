@@ -491,7 +491,15 @@
         { key: 'power', label: '供电开关', kind: 'bool', default: false },
         { key: 'eco_cut', label: '待机断电保护', kind: 'bool', default: true }
       ]
-    }
+    },
+    { code: 'sensor', name: '环境存在传感器', category: 'sensor', sub: '只读 · 人体 / 温湿 / 光照' },
+    { code: 'phone_tracker', name: '手机地理围栏', category: 'sensor', sub: '只读 · 距家距离 / 归途检测' },
+    { code: 'contact_sensor', name: '门窗磁传感器', category: 'sensor', sub: '只读 · 开闭 / 开启时长' },
+    { code: 'bed_sensor', name: '睡眠监测带', category: 'sensor', sub: '只读 · 在床 / 睡眠阶段' },
+    { code: 'wireless_button', name: '无线情景开关', category: 'trigger', sub: '触发器 · 单击 / 双击 / 长按' },
+    { code: 'water_leak', name: '水浸传感器', category: 'sensor', sub: '只读 · 漏水告警' },
+    { code: 'smoke_gas', name: '烟雾燃气报警器', category: 'sensor', sub: '只读 · 烟雾 / 燃气浓度' },
+    { code: 'air_sensor', name: '空气质量传感器', category: 'sensor', sub: '只读 · CO₂ / PM2.5 / TVOC' }
   ];
 
   const esc = s => String(s ?? '').replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));

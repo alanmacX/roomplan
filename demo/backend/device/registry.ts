@@ -30,6 +30,12 @@ export function _enrich_matter_metadata(code: string, spec: Row): Row {
   if (hasValue(base)) {
     out.clusters ??= base.clusters ?? [];
     out.risk_level ??= base.risk_level ?? 'normal';
+    if (base.readonly != null) out.readonly = base.readonly;
+    if (base.hide_in_main != null) out.hide_in_main = base.hide_in_main;
+    if (base.non_spatial != null) out.non_spatial = base.non_spatial;
+    if (base.read_caps) out.read_caps = { ...base.read_caps, ...(out.read_caps ?? {}) };
+    if (base.read_meta) out.read_meta = { ...base.read_meta, ...(out.read_meta ?? {}) };
+    if (base.telemetry_defaults) out.telemetry_defaults = { ...base.telemetry_defaults, ...(out.telemetry_defaults ?? {}) };
     if (contains(base, 'participation') && !contains(out, 'participation')) {
       out.participation = { ...base.participation };
     }
@@ -297,6 +303,11 @@ export function ensure_defaults(item: Row, type_spec: Row | null): void {
       } else {
         item[k] = domain[0];
       }
+    }
+  }
+  for (let [k, v] of entries(type_spec.telemetry_defaults ?? {})) {
+    if (!contains(item, k)) {
+      item[k] = v;
     }
   }
 }

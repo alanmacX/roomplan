@@ -13,8 +13,48 @@ const vHint = {
   },
 };
 import GlassSelect from './GlassSelect.vue';
-import { ref, computed } from 'vue';
-const props = defineProps<{ data: any }>();
+import { ref, computed, watch } from 'vue';
+const props = defineProps<{ data: any; plan?: string; onToast?: (msg: string, isErr?: boolean) => void }>();
+const cfgThreshold = ref(Number(props.data.energyConfig?.threshold ?? props.data.threshold ?? 2500));
+const cfgBudget = ref(Number(props.data.energyConfig?.daily_budget ?? props.data.daily_budget ?? 15));
+const cfgSaving = ref(false);
+const cfgDirty = ref(false);
+const overThreshold = computed(() => Number(power.value) >= Number(cfgThreshold.value || 2500));
+const budgetPct = computed(() =>
+  Math.min(100, Math.round((Number(props.data.total?.kwh ?? 0) / Math.max(0.1, Number(cfgBudget.value || 15))) * 1000) / 10),
+);
+const overBudget = computed(() => Number(props.data.total?.kwh ?? 0) >= Number(cfgBudget.value || 15));
+watch(
+  () => props.data.energyConfig,
+  (ec) => {
+    if (!ec || cfgDirty.value) return;
+    cfgThreshold.value = Number(ec.threshold ?? 2500);
+    cfgBudget.value = Number(ec.daily_budget ?? 15);
+  },
+);
+async function saveEnergyCfg() {
+  if (cfgSaving.value) return;
+  cfgSaving.value = true;
+  try {
+    const planKey = props.plan || 'house';
+    const r = await fetch(`/api/plans/${encodeURIComponent(planKey)}/energy/config`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        threshold: Number(cfgThreshold.value),
+        daily_budget: Number(cfgBudget.value),
+      }),
+    });
+    const res = await r.json();
+    if (!r.ok) throw new Error(res.error || '保存失败');
+    cfgDirty.value = false;
+    props.onToast?.('上限已保存');
+  } catch (err: any) {
+    props.onToast?.(err.message || '保存失败', true);
+  } finally {
+    cfgSaving.value = false;
+  }
+}
 const filter = ref('*'),
   period = ref(0);
 const all = computed(() => Object.values<any>(props.data.devices));
@@ -158,7 +198,7 @@ const format = (v: number) =>
           </div>
         </div>
         <div class="amount">
-          <strong>{{ format(selected.kwh) }}</strong> kWh <span>¥ {{ format(selected.cost) }}</span>
+          <strong>{{ format(selected.kwh) }}</strong> kWh
         </div>
         <div class="plot">
           <button
@@ -176,8 +216,31 @@ const format = (v: number) =>
         </div>
       </section>
     </div>
+    <section class="mg-card energy-cfg-card">
+      <div class="energy-cfg-head">
+        <div class="energy-cfg-title-row">
+          <strong>上限与预算提醒</strong>
+          <span v-if="overThreshold" class="alert"><TriangleAlert :size="12" />功率超上限</span>
+          <span v-if="overBudget" class="alert"><TriangleAlert :size="12" />电量超预算</span>
+        </div>
+        <button type="button" class="mg-pill-btn primary energy-save-btn" :disabled="cfgSaving" @click="saveEnergyCfg">
+          {{ cfgSaving ? '保存中…' : cfgDirty ? '保存上限 •' : '保存上限' }}
+        </button>
+      </div>
+      <div class="energy-budget-bar">
+        <div class="energy-budget-meta">
+          <span>今日预算进度</span>
+          <b>{{ format(data.total?.kwh ?? 0) }} / {{ format(cfgBudget) }} kWh（{{ budgetPct }}%）</b>
+        </div>
+        <div class="energy-budget-track"><i :class="{ over: overBudget }" :style="{ width: budgetPct + '%' }"></i></div>
+      </div>
+      <div class="energy-cfg-grid">
+        <label class="energy-field"><span>功率上限 (W)</span><input type="number" min="100" max="25000" step="100" v-model.number="cfgThreshold" @input="cfgDirty = true" /></label>
+        <label class="energy-field"><span>每日预算上限 (kWh)</span><input type="number" min="0.5" max="500" step="0.5" v-model.number="cfgBudget" @input="cfgDirty = true" /></label>
+      </div>
+    </section>
     <section class="mg-card devices">
-      <div class="device caption"><b>设备</b><span>W</span><span>今日 kWh</span><span>今日 ¥</span></div>
+      <div class="device caption"><b>设备</b><span>W</span><span>今日 kWh</span></div>
       <div class="device" v-for="d in ranking" :key="d.id">
         <div class="identity">
           <div class="deviceIcon" :class="{ on: d.on }">
@@ -195,8 +258,7 @@ const format = (v: number) =>
             <TriangleAlert :size="12" />{{ d.alerts.join(' · ') }}
           </div>
         </div>
-        <span>{{ format(d.watts) }}</span><span>{{ format(d.kwh) }}</span
-        ><span>{{ format(d.cost) }}</span>
+        <span>{{ format(d.watts) }}</span><span>{{ format(d.kwh) }}</span>
       </div>
     </section>
   </article>
@@ -374,7 +436,7 @@ strong,
 .usage .device {
   height: auto;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) repeat(3, 13%);
+  grid-template-columns: minmax(0, 1fr) repeat(2, 16%);
   gap: 10px;
   align-items: center;
   padding: 10px 8px;
@@ -433,6 +495,93 @@ strong,
   align-items: center;
   gap: 5px;
   font-size: 0.74rem;
+}
+.energy-cfg-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.energy-cfg-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.energy-cfg-title-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.energy-cfg-title-row .alert {
+  margin-left: 0;
+}
+.energy-cfg-head strong {
+  font-size: 0.92rem;
+}
+.energy-save-btn {
+  height: 36px;
+  padding: 0 16px;
+}
+.energy-budget-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.energy-budget-meta {
+  display: flex;
+  justify-content: space-between;
+  font-size: 0.75rem;
+  color: var(--glass-sub);
+}
+.energy-budget-meta b {
+  color: var(--glass-strong);
+  font-weight: 600;
+}
+.energy-budget-track {
+  height: 6px;
+  border-radius: 999px;
+  background: var(--glass-pill);
+  overflow: hidden;
+}
+.energy-budget-track i {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #10b981, #f59e0b);
+  transition: width 0.25s ease;
+}
+.energy-budget-track i.over {
+  background: linear-gradient(90deg, #f59e0b, #ef4444);
+}
+.energy-cfg-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.energy-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 0.76rem;
+  color: var(--glass-sub);
+}
+.energy-field input {
+  flex: none;
+  width: 100% !important;
+  height: 40px;
+  min-height: 40px;
+  padding: 0 14px;
+  border-radius: 12px;
+  border: 0;
+  background: var(--glass-pill);
+  color: var(--glass-strong);
+  font-size: 0.88rem;
+  font-variant-numeric: tabular-nums;
+}
+.energy-field input:focus {
+  outline: none;
+  box-shadow: inset 0 0 0 1.5px var(--glass-link);
 }
 form {
   display: flex;

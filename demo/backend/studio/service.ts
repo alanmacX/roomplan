@@ -1,7 +1,7 @@
 import { type Home, type Row, Problem } from '../domain.ts';
 import { indexWorkspace } from '../../shared/program.ts';
 import { listStudioDevices } from '../device/contract.ts';
-import { measure, history } from './energy.ts';
+import { measure, history, energyConfigView, applyEnergyConfigPatch } from './energy.ts';
 import { binding, runBindings } from './binding.ts';
 import { advance } from './runtime.ts';
 
@@ -12,7 +12,12 @@ function read(home: Home, key: string): Row {
     : {
         devices: {},
         price: 0.6,
+        valley_price: 0.35,
+        tou_enabled: false,
+        peak_start: '08:00',
+        peak_end: '22:00',
         threshold: 2500,
+        daily_budget: 15,
         hours: 4,
         workspace: {},
         version: 0,
@@ -24,6 +29,24 @@ function read(home: Home, key: string): Row {
         serial: 0,
       };
 }
+export function readEnergyConfig(home: Home, key: string, m: Row) {
+  const s = read(home, key);
+  const now = Date.now();
+  measure(home, key, m, s, now);
+  s.ts = now;
+  write(home, key, s);
+  return { config: energyConfigView(s), total: s.total, alerts: s.alerts ?? [] };
+}
+export function saveEnergyConfig(home: Home, key: string, m: Row, patch: Row) {
+  const s = read(home, key);
+  applyEnergyConfigPatch(s, patch);
+  const now = Date.now();
+  measure(home, key, m, s, now);
+  s.ts = now;
+  write(home, key, s);
+  home.repo.revisions[key]++;
+  return { config: energyConfigView(s), total: s.total, alerts: s.alerts ?? [] };
+}
 export function readAlerts(home: Home, key: string) {
   const row = home.repo.db
     .prepare("SELECT json_extract(state,'$.alerts') alerts FROM studio WHERE plan=?")
@@ -34,13 +57,15 @@ function write(home: Home, key: string, s: Row) {
   const alerts = Object.values<Row>(s.devices)
     .filter((d) => d.alerts.length)
     .map((d) => d.name + ' · ' + d.alerts.join(' · '));
+  if (s.total?.over_threshold) alerts.unshift('全屋功率超出上限');
+  if (s.total?.over_budget) alerts.unshift('今日用电超出预算');
   if (JSON.stringify(alerts) !== JSON.stringify(s.alerts ?? [])) home.repo.revisions[key]++;
   s.alerts = alerts;
   home.repo.db.prepare('INSERT OR REPLACE INTO studio VALUES (?,?)').run(key, JSON.stringify(s));
 }
-export function studioTick(home: Home, key: string, now: number) {
+export function studioTick(home: Home, key: string, now: number, force = false) {
   const s = read(home, key);
-  if (now - s.ts < (s.active || s.enabled || s.jobs.length ? 300 : 4000)) return;
+  if (!force && now - s.ts < (s.active || s.enabled || s.jobs.length ? 300 : 4000)) return;
   const m = home.repo.read_model(key);
   measure(home, key, m, s, now);
   s.ts = now;
@@ -80,6 +105,14 @@ export function studio(home: Home, key: string, m: Row, body: Row): Row {
     return binding(home, key, s, body);
   }
   measure(home, key, m, s, now);
+  if (body.op === 'energy_config') {
+    applyEnergyConfigPatch(s, body);
+    measure(home, key, m, s, now);
+    s.ts = now;
+    write(home, key, s);
+    home.repo.revisions[key]++;
+    return { config: energyConfigView(s), total: s.total, alerts: s.alerts ?? [] };
+  }
   if (body.op === 'save' || body.op === 'preview') {
     if (body.version !== s.version) throw new Problem('版本已更新', 409);
     try {
@@ -128,6 +161,7 @@ export function studio(home: Home, key: string, m: Row, body: Row): Row {
   const devices = listStudioDevices(home, m);
   return {
     ...s,
+    energyConfig: energyConfigView(s),
     sharedVars: s.sharedVars ?? {},
     bound: undefined,
     ...(body.kind ? binding(home, key, s, body) : {}),
@@ -136,6 +170,7 @@ export function studio(home: Home, key: string, m: Row, body: Row): Row {
     members: m.members.map((member) => [member.name, member.id]),
     rooms: m.plan.rooms.map((r) => [r.name, r.id]),
     scenes: Object.entries<any>(home.repo.read_scenes(key)).map(([id, v]) => [v.name || id, id]),
+    automations: home.repo.read_automations(key).map((r) => [r.name || r.id, r.id]),
     history: history(home, key),
   };
 }

@@ -24,6 +24,9 @@ export const palette = {
     'set_group',
     'toggle_device',
     'step_device',
+    'ramp_device',
+    'restore_device',
+    'toggle_automation',
     'set_security',
     'set_room_policy',
     'room_state',
@@ -37,7 +40,7 @@ export const palette = {
     'clock',
     'scene',
   ],
-  energy: ['meter'],
+  energy: ['meter', 'energy_state', 'energy_shed'],
   schedule: [
     'weekday',
     'window',
@@ -47,6 +50,10 @@ export const palette = {
     'changed',
     'member_state',
     'person_event',
+    'geofence_distance',
+    'lock_unlock',
+    'button_press',
+    'sleep_detect',
     'between',
     'changed_to',
   ],
@@ -121,6 +128,7 @@ const required: Record<string, string[]> = {
   wait: ['SECONDS'],
   math_change: ['DELTA'],
   step_device: ['DELTA'],
+  ramp_device: ['SECONDS', 'VALUE'],
   math_unary: ['NUM'],
   math_clamp: ['VALUE', 'MIN', 'MAX'],
   between: ['MIN', 'VALUE', 'MAX'],
@@ -159,6 +167,8 @@ export function validateProgram(w: Workspace) {
       fail('定时触发时间无效。');
     if (n.type === 'sun_event' && (!Number.isFinite(Number(f.OFFSET ?? 0)) || Math.abs(Number(f.OFFSET ?? 0)) > 240))
       fail('日出/日落偏移时间需在 -240 至 240 分钟内');
+    if (n.type === 'geofence_distance' && (!Number.isFinite(Number(f.METERS)) || Number(f.METERS) < 0 || Number(f.METERS) > 50000))
+      fail('地理围栏距离需在 0 至 50000 米之间');
     let keys = required[n.type] ?? [];
     if (n.type === 'device_multi') {
       const caps: string[] = Array.isArray(n.extraState?.caps) ? n.extraState.caps : [];

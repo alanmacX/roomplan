@@ -126,6 +126,13 @@ export const api = (() => {
     status: () => request('/status'),
     types: () => api('/types'),
     registerType: (body) => api('/types', 'POST', body),
+    getLlmConfig: () => request('/llm/config'),
+    saveLlmConfig: (body) => request('/llm/config', 'PUT', body),
+    listLlmModels: (body = {}) => request('/llm/models', 'POST', body),
+    testLlmConfig: () => request('/llm/test', 'POST', {}),
+    getEnergyConfig: (key) => request(resource(key, '/energy/config')),
+    saveEnergyConfig: (key, body) => request(resource(key, '/energy/config'), 'PUT', body),
+    getStudio: (key) => request(resource(key, '/studio')),
     get: (key, since) => api(resource(key, since ? '?since=' + encodeURIComponent(since) : '')),
     save: (key, plan, rev, replace = false, force = false) =>
       api(resource(key), 'PUT', { plan, rev, replace, force }),
@@ -148,7 +155,6 @@ export const api = (() => {
       }
       return api(resource(key, '/scene'), 'POST', { mode, ...opts });
     },
-    captureScene: (key, body) => api(resource(key, '/scenes/capture'), 'POST', body),
     exitScene: (key, id) => api(resource(key, '/scenes/' + encodeURIComponent(id) + '/exit'), 'POST', {}),
     saveScene: (key: string, body: { id: string; name: string; group_actions?: SceneGroup[] }) =>
       api(resource(key, '/scenes'), 'POST', body),

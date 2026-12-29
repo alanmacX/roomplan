@@ -1618,8 +1618,8 @@ class HomeHubButlerRouter:
     @staticmethod
     def _is_llm_online() -> bool:
         api_key = (
-            os.environ.get("DEEPSEEK_API_KEY")
-            or os.environ.get("HOME_LLM_API_KEY")
+            os.environ.get("HOME_LLM_API_KEY")
+            or os.environ.get("DEEPSEEK_API_KEY")
             or os.environ.get("OPENAI_API_KEY")
             or ""
         ).strip()
@@ -1698,6 +1698,23 @@ class HomeHubButlerRouter:
         actor_id = None if role == "guest" else (body.get("active_member_id") or m.get("active_member_id"))
         router_mode = body.get("router_mode", "auto")
 
+        # Parse leading /llm or /old slash directives (also supports explicit router_mode from frontend)
+        slash_override = None
+        m_slash = re.match(r"^/(llm|old)\b\s*(.*)$", text, flags=re.IGNORECASE)
+        if m_slash:
+            cmd = m_slash.group(1).lower()
+            text = m_slash.group(2).strip()
+            if cmd == "llm":
+                router_mode = "force_llm"
+                slash_override = "llm"
+            else:
+                router_mode = "force_offline"
+                slash_override = "old"
+        elif router_mode == "force_llm":
+            slash_override = "llm"
+        elif router_mode == "force_offline":
+            slash_override = "old"
+
         if not text and not camera_b64:
             raise Problem("请输入语音指令或点击相机附带室内画面。")
 
@@ -1742,19 +1759,32 @@ class HomeHubButlerRouter:
         is_pending_reply = has_pending and not self.slot_engine._has_action_or_query_verb(text)
         is_cancel = any(text == w or text.startswith(w) for w in CANCEL_WORDS)
         llm_online = self._is_llm_online()
-        force_llm_kw = ("智人" in text) and router_mode not in ("force_offline", "force_vlm") and not is_cancel
-        llm_text = (re.sub(r"智人[\s，,：:、!！?？]*", "", text).strip() or text) if force_llm_kw else text
+        force_llm_kw = (slash_override == "llm") or (
+            ("智人" in text) and router_mode not in ("force_offline", "force_vlm") and not is_cancel
+        )
+        llm_text = (
+            text if slash_override == "llm"
+            else ((re.sub(r"智人[\s，,：:、!！?？]*", "", text).strip() or text) if force_llm_kw else text)
+        )
 
         # JEV Decoder-Free Pre-Routing Classifier (Apple Silicon MLX)
         jev_res = None
         jev_routing: dict | None = None
-        if force_llm_kw:
+        if slash_override == "old":
+            jev_routing = {
+                "intent": "local_forced",
+                "confidence": 1.0,
+                "route": "local_rules",
+                "latency_ms": 0.0,
+                "backend": "slash_override",
+            }
+        elif force_llm_kw:
             jev_routing = {
                 "intent": "llm_forced",
                 "confidence": 1.0,
                 "route": "llm_harness",
                 "latency_ms": 0.0,
-                "backend": "keyword_override",
+                "backend": "slash_override" if slash_override == "llm" else "keyword_override",
             }
         elif self.jev_provider.is_online() and not is_pending_reply and not is_cancel and router_mode != "force_offline":
             jev_res = self.jev_provider.predict(
@@ -1815,7 +1845,18 @@ class HomeHubButlerRouter:
                 )
                 if h_res is not None:
                     return self._format_harness_reply(key, m, text, role, session, t0, h_res)
-        elif force_llm_kw and llm_online:
+        elif force_llm_kw:
+            if not llm_online:
+                elapsed_ms = round((time.perf_counter() - t0) * 1000, 1)
+                return {
+                    "tier_used": "error",
+                    "latency_ms": elapsed_ms,
+                    "requires_confirm": False,
+                    "applied": [],
+                    "cards": [],
+                    "reply": "尚未配置 LLM，请在「家庭管理 → AI 模型」填写 URL 与 API Key。",
+                    "explanation": "未配置外部 LLM。",
+                }
             h_res = self.harness.run(
                 key, m, vis_plan, llm_text or text, role,
                 camera_b64=camera_b64,
@@ -1824,6 +1865,7 @@ class HomeHubButlerRouter:
                 actor_id=actor_id,
                 history=hist_ctx,
                 focus_ctx=focus_ctx,
+                force_external_llm=(router_mode == "force_llm"),
             )
             if h_res is not None:
                 return self._format_harness_reply(key, m, text, role, session, t0, h_res)

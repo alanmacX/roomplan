@@ -1,4 +1,4 @@
-import { studio, studioTick, readAlerts } from './studio/service.ts';
+import { studio, studioTick, readAlerts, readEnergyConfig, saveEnergyConfig } from './studio/service.ts';
 import Fastify from 'fastify';
 import cookie from '@fastify/cookie';
 import assets from '@fastify/static';
@@ -19,6 +19,45 @@ import { planAction } from './api/plans.ts';
 import { Inference } from './api/inference.ts';
 import { setTimeout as delay } from 'node:timers/promises';
 
+function loadEffectiveLlmConfig(repo: Repository) {
+  const saved = repo.read_setting('llm_config') as Row | null;
+  const envKey = (
+    process.env.HOME_LLM_API_KEY ||
+    process.env.DEEPSEEK_API_KEY ||
+    process.env.OPENAI_API_KEY ||
+    ''
+  ).trim();
+  const envBudgetRaw = process.env.HOME_LLM_THINKING_BUDGET ?? '';
+  const envBudget =
+    envBudgetRaw !== ''
+      ? Math.max(0, Math.min(32768, Math.round(Number(envBudgetRaw) || 0)))
+      : process.env.HOME_LLM_THINKING === 'low'
+        ? 1024
+        : 0;
+  return {
+    base_url: String(saved?.base_url ?? (process.env.HOME_LLM_BASE_URL || (envKey ? 'https://api.deepseek.com' : ''))).trim(),
+    api_key: saved && Object.hasOwn(saved, 'api_key') ? String(saved.api_key ?? '').trim() : envKey,
+    model: String(saved?.model ?? (process.env.HOME_LLM_MODEL || 'deepseek-chat')).trim() || 'deepseek-chat',
+    thinking_budget:
+      saved && Number.isFinite(Number(saved.thinking_budget))
+        ? Math.max(0, Math.min(32768, Math.round(Number(saved.thinking_budget))))
+        : envBudget,
+    persisted: Boolean(saved),
+  };
+}
+
+function sanitizeLlmConfig(cfg: Row) {
+  const key = String(cfg.api_key ?? '').trim();
+  const preview = key ? (key.length > 8 ? `${key.slice(0, 4)}••••${key.slice(-4)}` : '••••') : '';
+  return {
+    base_url: String(cfg.base_url ?? ''),
+    model: String(cfg.model ?? 'deepseek-chat'),
+    thinking_budget: Math.max(0, Math.min(32768, Math.round(Number(cfg.thinking_budget) || 0))),
+    api_key_set: Boolean(key),
+    api_key_preview: preview,
+  };
+}
+
 export async function createApp(path: string, timers = false) {
   mkdirSync(dirname(path), { recursive: true });
   const repo = new Repository(path);
@@ -30,6 +69,15 @@ export async function createApp(path: string, timers = false) {
   };
   const app = Fastify({ bodyLimit: 16 * 1024 * 1024 });
   const ai = new Inference();
+  const initialLlm = loadEffectiveLlmConfig(repo);
+  if (initialLlm.persisted) {
+    ai.setLlmConfig({
+      base_url: initialLlm.base_url,
+      api_key: initialLlm.api_key,
+      model: initialLlm.model,
+      thinking_budget: initialLlm.thinking_budget,
+    }).catch(() => {});
+  }
   const sessions = new Map<string, Row>();
   const pairs: Row = structuredClone(pairing);
   let latest = '';
@@ -139,6 +187,53 @@ export async function createApp(path: string, timers = false) {
       check_edit_permission(home, role);
       return { created: register_type(home, body), types: get_types(home) };
     }
+    if (path === 'llm/config') {
+      check_edit_permission(home, role);
+      if (method === 'GET') {
+        const cfg = loadEffectiveLlmConfig(repo);
+        const router_status = await ai.run({ status: true }).catch(() => ({ jev_online: false, llm_online: false }));
+        return { ...sanitizeLlmConfig(cfg), router_status };
+      }
+      if (method === 'PUT' || method === 'POST') {
+        const cur = loadEffectiveLlmConfig(repo);
+        const base_url = String(body.base_url ?? cur.base_url).trim();
+        if (base_url && !/^https?:\/\/.+/i.test(base_url)) {
+          throw new Problem('接口地址需以 http:// 或 https:// 开头', 400);
+        }
+        const model = String(body.model ?? cur.model).trim() || 'deepseek-chat';
+        const budgetNum = Number(body.thinking_budget ?? cur.thinking_budget);
+        if (!Number.isFinite(budgetNum) || budgetNum < 0 || budgetNum > 32768) {
+          throw new Problem('Thinking Budget 范围：0 ~ 32768', 400);
+        }
+        let api_key = cur.api_key;
+        if (body.api_key === '__clear__' || body.clear_key === true) api_key = '';
+        else if (typeof body.api_key === 'string' && body.api_key.trim()) api_key = body.api_key.trim();
+        const savedCfg = {
+          base_url,
+          api_key,
+          model,
+          thinking_budget: Math.round(budgetNum),
+        };
+        repo.write_setting('llm_config', savedCfg);
+        const router_status = await ai.setLlmConfig(savedCfg);
+        return { ...sanitizeLlmConfig(savedCfg), router_status };
+      }
+    }
+    if (path === 'llm/models' && post) {
+      check_edit_permission(home, role);
+      const cur = loadEffectiveLlmConfig(repo);
+      const base_url = String(body.base_url ?? cur.base_url).trim();
+      if (base_url && !/^https?:\/\/.+/i.test(base_url)) {
+        throw new Problem('接口地址需以 http:// 或 https:// 开头', 400);
+      }
+      const api_key =
+        typeof body.api_key === 'string' && body.api_key.trim() ? body.api_key.trim() : cur.api_key;
+      return await ai.listLlmModels({ base_url, api_key });
+    }
+    if (path === 'llm/test' && post) {
+      check_edit_permission(home, role);
+      return await ai.testLlm();
+    }
     const [, key, action = ''] = /^plans\/(apartment|house|apple|custom)(?:\/(.*))?$/.exec(path) ?? [];
     if (!key) throw new Problem('请求的 API 路径不存在。', 404);
     const guest = role === 'guest';
@@ -185,6 +280,12 @@ export async function createApp(path: string, timers = false) {
     if (action === 'studio') {
       check_edit_permission(home, role);
       return repo.transaction(() => studio(home, key, model, post ? body : {}));
+    }
+    if (action === 'energy/config') {
+      check_edit_permission(home, role);
+      if (method === 'GET') return repo.transaction(() => readEnergyConfig(home, key, model));
+      if (method === 'PUT' || method === 'POST')
+        return repo.transaction(() => saveEnergyConfig(home, key, model, body));
     }
     const args = Object.fromEntries(Object.entries(query).map(([k, v]) => [k, [v]]));
     const run = () => planAction(home, key, model, action, method, body, args, role);

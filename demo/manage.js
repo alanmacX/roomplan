@@ -3,6 +3,7 @@ import Studio from './frontend/studio/Studio.vue';
 import { createAssetsView } from './frontend/manage/assets.js';
 import { createFamilyView } from './frontend/manage/family.js';
 import { createHistoryView } from './frontend/manage/history.js';
+import { createLlmView } from './frontend/manage/llm.js';
 import { createAutomationEditor } from './frontend/manage/automation.ts';
 'use strict';
 
@@ -27,7 +28,15 @@ export function createHomeManageStudio(ctx) {
     { setupCode: '6219-8340', code: 'dehumidifier', name: '新风除湿机', sub: '目标湿度 35–70%', builtin: true },
     { setupCode: '7731-9042', code: 'purifier', name: '空气净化器', sub: '风速 1–5 档 · 童锁', builtin: true },
     { setupCode: '8840-1265', code: 'floor_heat', name: '智能地暖', sub: '温控 16–32°C', builtin: true },
-    { setupCode: '5142-8830', code: 'humidifier', name: '无雾加湿器', sub: '目标湿度 40–75%', builtin: true }
+    { setupCode: '5142-8830', code: 'humidifier', name: '无雾加湿器', sub: '目标湿度 40–75%', builtin: true },
+    { setupCode: '1024-8801', code: 'sensor', name: '环境存在传感器', sub: '只读 · 人体 / 温湿 / 光照', builtin: true },
+    { setupCode: '2048-1102', code: 'phone_tracker', name: '手机地理围栏', sub: '只读 · 距家距离 / 归途检测', builtin: true },
+    { setupCode: '3096-2203', code: 'contact_sensor', name: '门窗磁传感器', sub: '只读 · 开闭 / 时长', builtin: true },
+    { setupCode: '4128-3304', code: 'bed_sensor', name: '睡眠监测带', sub: '只读 · 在床 / 睡眠阶段', builtin: true },
+    { setupCode: '5210-4405', code: 'wireless_button', name: '无线情景开关', sub: '触发器 · 单击 / 双击 / 长按', builtin: true },
+    { setupCode: '6320-5506', code: 'water_leak', name: '水浸传感器', sub: '只读 · 漏水告警', builtin: true },
+    { setupCode: '7430-6607', code: 'smoke_gas', name: '烟雾燃气报警器', sub: '只读 · 烟雾 / 燃气浓度', builtin: true },
+    { setupCode: '8540-7708', code: 'air_sensor', name: '空气质量传感器', sub: '只读 · CO₂ / PM2.5 / TVOC', builtin: true }
   ];
 
   const state = {
@@ -77,7 +86,21 @@ export function createHomeManageStudio(ctx) {
     logsList: null,
     logsLoading: false,
     logsErr: '',
-    logsFilter: 'all'
+    logsFilter: 'all',
+    // LLM spec config page
+    llmConfig: null,
+    llmDraft: null,
+    llmLoading: false,
+    llmErr: '',
+    llmSaving: false,
+    llmTesting: false,
+    llmTestResult: null,
+    llmKeyVisible: false,
+    llmModels: null,
+    llmModelsLoading: false,
+    llmModelsErr: '',
+    llmModelFilter: '',
+    lockSimMember: {}
   };
 
   function getRooms() {
@@ -102,6 +125,7 @@ export function createHomeManageStudio(ctx) {
     if (!state.pairRoom || !rooms.some(r => r.id === state.pairRoom)) state.pairRoom = rooms[0]?.id || '';
     state.memberDraft = null;
     if (state.tab === 'logs') loadLogs();
+    if (state.tab === 'llm') loadLlmConfig();
     render();
     if (!modal.open) modal.showModal();
   }
@@ -123,6 +147,31 @@ export function createHomeManageStudio(ctx) {
   ];
   const scopeLabel = scope => Object.fromEntries(scopes())[scope] || '原有房间';
 
+  const SCENE_ICONS = {
+    arriving: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5L12 3l9 7.5"/><path d="M5 10v10h14V10"/><path d="M9 20v-6h6v6"/></svg>',
+    home: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>',
+    away: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="11" width="16" height="10" rx="2.5"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>',
+    sleep: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>',
+    movie: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5" width="20" height="14" rx="2.5"/><path d="M10 9l5 3-5 3z"/></svg>',
+    reading: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M2 5h7a3 3 0 0 1 3 3v12a2 2 0 0 0-2-2H2z"/><path d="M22 5h-7a3 3 0 0 0-3 3v12a2 2 0 0 1 2-2h8z"/></svg>',
+    hosting: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/></svg>',
+    nap: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 16h18v2H3zM5 16v-3a3 3 0 0 1 3-3h8a3 3 0 0 1 3 3v3"/><path d="M7 10V7h4v3"/></svg>',
+    spark: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 4.6L18.5 9.5l-4.6 1.9L12 16l-1.9-4.6L5.5 9.5l4.6-1.9z"/><path d="M19 16l.8 1.7 1.7.8-1.7.8L19 21l-.8-1.7-1.7-.8 1.7-.8z"/></svg>',
+  };
+
+  function sceneVisualMeta(sid, sc) {
+    const nm = String(sc?.name || sid);
+    if (sid === 'arriving' || /到家|归/.test(nm)) return { icon: SCENE_ICONS.arriving, tone: 'teal' };
+    if (sid === 'home' || /回家|日常|在家/.test(nm)) return { icon: SCENE_ICONS.home, tone: 'amber' };
+    if (sid === 'away' || /离家|外出/.test(nm)) return { icon: SCENE_ICONS.away, tone: 'slate' };
+    if (sid === 'sleep' || /睡眠|晚安|睡/.test(nm)) return { icon: SCENE_ICONS.sleep, tone: 'indigo' };
+    if (/观影|电影|影院/.test(nm)) return { icon: SCENE_ICONS.movie, tone: 'violet' };
+    if (/看书|阅读|书/.test(nm)) return { icon: SCENE_ICONS.reading, tone: 'sky' };
+    if (/会客|聚会|客/.test(nm)) return { icon: SCENE_ICONS.hosting, tone: 'emerald' };
+    if (/午休|小憩/.test(nm)) return { icon: SCENE_ICONS.nap, tone: 'rose' };
+    return { icon: SCENE_ICONS.spark, tone: 'blue' };
+  }
+
   function renderScenesTab() {
     const snap = ctx.getSnapshot();
     const scenes = snap?.scenes || {};
@@ -132,50 +181,33 @@ export function createHomeManageStudio(ctx) {
       <div class="mg-head">
         <h3>场景</h3>
         <div class="mg-head-links">
-          <button type="button" class="mg-act-btn" data-capture-scene>存当前状态</button>
           <button type="button" class="mg-pill-btn primary" data-edit-scene="__new__">+ 新建场景</button>
         </div>
       </div>
 
-      <section class="mg-card">
-        <div class="mg-scene-list">
-          ${Object.entries(scenes).map(([sid, sc]) => {
-            const isActiveAct = Boolean(activeActs[sid]);
-            const grpCnt = (sc.group_actions || []).length;
-            const extraCnt = (sc.actions || []).length;
-            const subParts = [];
-            if (grpCnt > 0) subParts.push(`${grpCnt} 项批量动作`);
-            if (extraCnt > 0) subParts.push(`${extraCnt} 项设备动作`);
-            const hasAutoTrigger = Boolean(sc.auto_trigger) || Boolean(sc.program?.blocks?.blocks?.some(n => n.type === 'when'));
-            const isBuiltinStage = ['arriving', 'home', 'away', 'sleep'].includes(sid);
-            const trigBadge = isBuiltinStage
-              ? '<span class="mg-badge info">边界自动</span>'
-              : (hasAutoTrigger ? '<span class="mg-badge ok">自动触发</span>' : '<span class="mg-badge muted">手动</span>');
-            const summaryLine = sc.description || subParts.join(' · ');
-            return `
-            <div class="mg-scene-row">
-              <div>
-                <div class="mg-asset-title">
-                  <strong>${esc(sc.name || sid)}</strong>
-                  ${sc.builtin && !isBuiltinStage ? '<span class="mg-badge muted">默认</span>' : (!sc.builtin && sc.pinned ? '<span class="mg-badge info">已置顶</span>' : '')}
-                  ${trigBadge}
-                </div>
-                ${summaryLine ? `<p class="mg-muted">${esc(summaryLine)}</p>` : ''}
-              </div>
-              <div class="mg-asset-acts">
-                ${isActiveAct ? `<button type="button" class="mg-act-btn is-on" data-exit-scene="${esc(sid)}">退出还原</button>` : `<button type="button" class="mg-act-btn" data-run-scene="${esc(sid)}">运行</button>`}
-                <button type="button" class="mg-act-btn" data-edit-scene="${esc(sid)}">编辑</button>
-                ${sc.builtin ? '' : `<button type="button" class="mg-act-btn danger" data-del-scene="${esc(sid)}">删除</button>`}
-              </div>
-            </div>`;
-          }).join('')}
-        </div>
-      </section>`;
+      <div class="mg-scene-grid">
+        ${Object.entries(scenes).map(([sid, sc]) => {
+          const isActiveAct = Boolean(activeActs[sid]);
+          const vis = sceneVisualMeta(sid, sc);
+          return `
+          <article class="mg-scene-card ${isActiveAct ? 'is-active' : ''}">
+            ${sc.builtin ? '' : `<button type="button" class="mg-scene-del" data-del-scene="${esc(sid)}" title="删除" aria-label="删除"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg></button>`}
+            <span class="mg-scene-icon is-${vis.tone}">${vis.icon}</span>
+            <strong class="mg-scene-name">${esc(sc.name || sid)}</strong>
+            ${sc.description ? `<p class="mg-scene-desc">${esc(sc.description)}</p>` : '<p class="mg-scene-desc is-empty"></p>'}
+            <div class="mg-scene-acts">
+              ${isActiveAct ? `<button type="button" class="mg-act-btn is-on" data-exit-scene="${esc(sid)}">退出还原</button>` : `<button type="button" class="mg-act-btn" data-run-scene="${esc(sid)}">运行</button>`}
+              <button type="button" class="mg-act-btn" data-edit-scene="${esc(sid)}">编辑</button>
+            </div>
+          </article>`;
+        }).join('')}
+      </div>`;
   }
 
   const { renderAssetsTab, renderPairTab } = createAssetsView({ ctx, state, esc, getItems, getRooms, NEARBY_DEVICES });
   const { renderRoomsTab, renderMembersTab, renderGuestTab, defaultMemberDraft, getMembers, formatRangeVal } = createFamilyView({ ctx, state, esc, getRooms, getItems });
   const { loadLogs, renderLogsTab } = createHistoryView({ ctx, state, esc, render });
+  const { loadLlmConfig, renderLlmTab, LLM_PRESETS } = createLlmView({ ctx, state, esc, render });
   const { renderAutomationsTab } = createAutomationEditor({ ctx, state, esc, stage, render, getItems, getRooms, scopeLabel });
 
   let previousView = null;
@@ -240,7 +272,7 @@ export function createHomeManageStudio(ctx) {
       energy: () => '<div class="mg-head"><h3>用电</h3></div>',
       assets: renderAssetsTab, pair: renderPairTab, scenes: renderScenesTab,
       automations: renderAutomationsTab, rooms: renderRoomsTab,
-      members: renderMembersTab, guest: renderGuestTab, logs: renderLogsTab
+      members: renderMembersTab, guest: renderGuestTab, llm: renderLlmTab, logs: renderLogsTab
     };
     modal.dataset.tab = state.tab;
     const isStudioInline = Boolean(state.binding);
@@ -432,6 +464,7 @@ export function createHomeManageStudio(ctx) {
     state.tab = b.dataset.tab;
     if (state.tab === 'pair') { state.pairStep = 'discover'; state.pairErr = ''; }
     if (state.tab === 'logs') loadLogs();
+    if (state.tab === 'llm') loadLlmConfig();
     render();
   };
 
@@ -460,13 +493,38 @@ export function createHomeManageStudio(ctx) {
       state.pairCodeInput = e.target.value;
     } else if (e.target.id === 'mgPairName') {
       state.pairName = e.target.value;
-    } else if (e.target.matches('[data-dev-cap-range]')) {
+    } else if (e.target.matches('[data-dev-cap-range]') || e.target.matches('[data-dev-tele-range]')) {
       const out = e.target.nextElementSibling;
       if (out) out.textContent = e.target.value + (e.target.dataset.unit || '');
     } else if (e.target.id === 'mgGpHours') {
       state.gpHours = Number(e.target.value) || 4;
     } else if (e.target.id === 'mgGpWifi') {
       state.gpWifi = e.target.value;
+    } else if (e.target.id === 'llmModelFilterInp') {
+      state.llmModelFilter = e.target.value;
+      const pos = e.target.selectionStart;
+      render();
+      const el = document.getElementById('llmModelFilterInp');
+      if (el) { el.focus(); el.setSelectionRange(pos, pos); }
+    } else if (e.target.matches('[data-llm-field]')) {
+      const f = e.target.dataset.llmField;
+      state.llmDraft = state.llmDraft || { base_url: '', model: 'deepseek-chat', thinking_budget: 0, api_key: '', clear_key: false };
+      if (f === 'thinking_budget_range' || f === 'thinking_budget') {
+        const val = Math.max(0, Math.min(32768, Math.round(Number(e.target.value) || 0)));
+        state.llmDraft.thinking_budget = val;
+        const lbl = stage.querySelector('.llm-budget-val');
+        if (lbl) lbl.textContent = val === 0 ? '关闭（极速）' : `${val} tokens`;
+        const range = stage.querySelector('[data-llm-field="thinking_budget_range"]');
+        const num = stage.querySelector('[data-llm-field="thinking_budget"]');
+        if (range && e.target !== range) range.value = String(Math.min(16384, val));
+        if (num && e.target !== num) num.value = String(val);
+        stage.querySelectorAll('[data-llm-budget]').forEach(btn => {
+          btn.setAttribute('aria-pressed', String(Number(btn.dataset.llmBudget) === val));
+        });
+      } else {
+        state.llmDraft[f] = e.target.value;
+        if (f === 'api_key' && e.target.value.trim()) state.llmDraft.clear_key = false;
+      }
     }
   });
 
@@ -478,6 +536,18 @@ export function createHomeManageStudio(ctx) {
       const val = Number(e.target.value);
       try {
         const res = await ctx.api.command(ctx.getKey(), did, cap, val, 'ok', ctx.getSnapshot()?.active_member_id);
+        ctx.applySnapshot(res.snapshot, false);
+        render();
+      } catch (err) {
+        ctx.showToast(err.message, true);
+        render();
+      }
+    } else if (e.target.matches('[data-dev-tele-range]')) {
+      const did = e.target.dataset.devTeleRange;
+      const tkey = e.target.dataset.tkey;
+      const val = Number(e.target.value);
+      try {
+        const res = await ctx.api.updateDevice(ctx.getKey(), did, { telemetry: { [tkey]: val } });
         ctx.applySnapshot(res.snapshot, false);
         render();
       } catch (err) {
@@ -705,6 +775,81 @@ export function createHomeManageStudio(ctx) {
       } catch (err) { ctx.showToast(err.message, true); }
       return;
     }
+    const teleSetBtn = t.closest('[data-dev-tele-set]');
+    if (teleSetBtn) {
+      const did = teleSetBtn.dataset.devTeleSet;
+      const tkey = teleSetBtn.dataset.tkey;
+      const tval = teleSetBtn.dataset.tval;
+      try {
+        const res = await ctx.api.updateDevice(ctx.getKey(), did, { telemetry: { [tkey]: tval } });
+        ctx.applySnapshot(res.snapshot, false);
+        render();
+      } catch (err) { ctx.showToast(err.message, true); }
+      return;
+    }
+    const teleBoolBtn = t.closest('[data-dev-tele-bool]');
+    if (teleBoolBtn) {
+      const did = teleBoolBtn.dataset.devTeleBool;
+      const tkey = teleBoolBtn.dataset.tkey;
+      const tval = teleBoolBtn.dataset.tval === '1';
+      try {
+        const res = await ctx.api.updateDevice(ctx.getKey(), did, { telemetry: { [tkey]: tval } });
+        ctx.applySnapshot(res.snapshot, false);
+        render();
+      } catch (err) { ctx.showToast(err.message, true); }
+      return;
+    }
+    const phonePresetBtn = t.closest('[data-phone-preset]');
+    if (phonePresetBtn) {
+      const did = phonePresetBtn.dataset.phonePreset;
+      const dist = Number(phonePresetBtn.dataset.dist);
+      const toward = phonePresetBtn.dataset.toward === '1';
+      try {
+        const res = await ctx.api.updateDevice(ctx.getKey(), did, {
+          telemetry: { distance_m: dist, moving_toward_home: toward },
+        });
+        ctx.applySnapshot(res.snapshot, false);
+        ctx.showToast(dist <= 80 ? '已模拟到家' : toward ? '已模拟快到家' : '已模拟外出');
+        render();
+      } catch (err) { ctx.showToast(err.message, true); }
+      return;
+    }
+    const trigBtn = t.closest('[data-dev-trigger-btn]');
+    if (trigBtn) {
+      const did = trigBtn.dataset.devTriggerBtn;
+      const action = trigBtn.dataset.action;
+      try {
+        const res = await ctx.api.updateDevice(ctx.getKey(), did, {
+          trigger_event: { kind: 'button_press', action },
+        });
+        ctx.applySnapshot(res.snapshot, false);
+        ctx.showToast(`已触发「${action}」`);
+        render();
+      } catch (err) { ctx.showToast(err.message, true); }
+      return;
+    }
+    const lockSimMemberBtn = t.closest('[data-lock-sim-member]');
+    if (lockSimMemberBtn) {
+      state.lockSimMember = state.lockSimMember || {};
+      state.lockSimMember[lockSimMemberBtn.dataset.lockSimMember] = lockSimMemberBtn.dataset.mid;
+      render();
+      return;
+    }
+    const lockSimUnlockBtn = t.closest('[data-lock-sim-unlock]');
+    if (lockSimUnlockBtn) {
+      const did = lockSimUnlockBtn.dataset.lockSimUnlock;
+      const method = lockSimUnlockBtn.dataset.method;
+      const member_id = lockSimUnlockBtn.dataset.mid || ctx.getSnapshot()?.active_member_id;
+      try {
+        const res = await ctx.api.updateDevice(ctx.getKey(), did, {
+          trigger_event: { kind: 'lock_unlock', method, member_id },
+        });
+        ctx.applySnapshot(res.snapshot, false);
+        ctx.showToast(`已模拟${method}开门`);
+        render();
+      } catch (err) { ctx.showToast(err.message, true); }
+      return;
+    }
     const pobBtn = t.closest('[data-edit-pob]');
     if (pobBtn) {
       const pob = pobBtn.dataset.pob;
@@ -838,15 +983,6 @@ export function createHomeManageStudio(ctx) {
     }
 
     // Scene list actions
-    if (t.closest('[data-capture-scene]')) {
-      try {
-        const res = await ctx.api.captureScene(ctx.getKey(), {});
-        ctx.applySnapshot(res.snapshot, false);
-        ctx.showToast(`已保存「${res.scene.name}」`);
-        render();
-      } catch (err) { ctx.showToast(err.message, true); }
-      return;
-    }
     const exitSc = t.closest('[data-exit-scene]');
     if (exitSc) {
       try {
@@ -1062,6 +1198,125 @@ export function createHomeManageStudio(ctx) {
         ctx.showToast(res.restored || '已撤回操作');
         loadLogs();
       } catch (err) { ctx.showToast(err.message, true); }
+      return;
+    }
+    const llmPreset = t.closest('[data-llm-preset]');
+    if (llmPreset) {
+      const p = LLM_PRESETS.find(x => x.id === llmPreset.dataset.llmPreset);
+      if (p) {
+        state.llmDraft = state.llmDraft || { base_url: '', model: '', thinking_budget: 0, api_key: '', clear_key: false };
+        state.llmDraft.base_url = p.base_url;
+        state.llmDraft.model = p.model;
+        state.llmTestResult = null;
+        render();
+      }
+      return;
+    }
+    const llmBudget = t.closest('[data-llm-budget]');
+    if (llmBudget) {
+      state.llmDraft = state.llmDraft || { base_url: '', model: 'deepseek-chat', thinking_budget: 0, api_key: '', clear_key: false };
+      state.llmDraft.thinking_budget = Number(llmBudget.dataset.llmBudget) || 0;
+      render();
+      return;
+    }
+    if (t.closest('[data-llm-toggle-eye]')) {
+      state.llmKeyVisible = !state.llmKeyVisible;
+      render();
+      return;
+    }
+    if (t.closest('[data-llm-clear-key]')) {
+      if (state.llmDraft) { state.llmDraft.clear_key = true; state.llmDraft.api_key = ''; }
+      render();
+      return;
+    }
+    if (t.closest('[data-llm-undo-clear]')) {
+      if (state.llmDraft) state.llmDraft.clear_key = false;
+      render();
+      return;
+    }
+    if (t.closest('[data-llm-fetch-models]')) {
+      if (state.llmModelsLoading) return;
+      state.llmModelsLoading = true;
+      state.llmModelsErr = '';
+      render();
+      try {
+        const payload = { base_url: state.llmDraft?.base_url?.trim() || '' };
+        if (state.llmDraft?.api_key?.trim()) payload.api_key = state.llmDraft.api_key.trim();
+        const res = await ctx.api.listLlmModels(payload);
+        if (res.ok && Array.isArray(res.models)) {
+          state.llmModels = res.models;
+          state.llmModelFilter = '';
+          if (!res.models.length) state.llmModelsErr = '接口未返回任何可用模型';
+        } else {
+          state.llmModelsErr = res.error || '拉取模型失败';
+        }
+      } catch (err) {
+        state.llmModelsErr = err.message || '拉取模型失败';
+      } finally {
+        state.llmModelsLoading = false;
+        render();
+      }
+      return;
+    }
+    if (t.closest('[data-llm-close-models]')) {
+      state.llmModels = null;
+      state.llmModelFilter = '';
+      render();
+      return;
+    }
+    const pickModel = t.closest('[data-llm-pick-model]');
+    if (pickModel) {
+      state.llmDraft = state.llmDraft || { base_url: '', model: '', thinking_budget: 0, api_key: '', clear_key: false };
+      state.llmDraft.model = pickModel.dataset.llmPickModel;
+      render();
+      return;
+    }
+    if (t.closest('[data-llm-save]')) {
+      if (state.llmSaving || !state.llmDraft) return;
+      state.llmSaving = true;
+      state.llmErr = '';
+      render();
+      try {
+        const body = {
+          base_url: state.llmDraft.base_url.trim(),
+          model: state.llmDraft.model.trim() || 'deepseek-chat',
+          thinking_budget: Number(state.llmDraft.thinking_budget || 0),
+        };
+        if (state.llmDraft.clear_key) body.clear_key = true;
+        else if (state.llmDraft.api_key.trim()) body.api_key = state.llmDraft.api_key.trim();
+        const res = await ctx.api.saveLlmConfig(body);
+        state.llmConfig = res;
+        state.llmDraft = {
+          base_url: res.base_url || '',
+          model: res.model || 'deepseek-chat',
+          thinking_budget: Number(res.thinking_budget || 0),
+          api_key: '',
+          clear_key: false,
+        };
+        ctx.showToast('AI 模型配置已保存并热生效');
+      } catch (err) {
+        state.llmErr = err.message;
+        ctx.showToast(err.message, true);
+      } finally {
+        state.llmSaving = false;
+        render();
+      }
+      return;
+    }
+    if (t.closest('[data-llm-test]')) {
+      if (state.llmTesting) return;
+      state.llmTesting = true;
+      state.llmTestResult = null;
+      render();
+      try {
+        // Save pending edits only if user explicitly clicked save; test current saved backend config
+        state.llmTestResult = await ctx.api.testLlmConfig();
+      } catch (err) {
+        state.llmTestResult = { ok: false, error: err.message };
+      } finally {
+        state.llmTesting = false;
+        render();
+      }
       return;
     }
     if (t.closest('[data-switch-role]')) {

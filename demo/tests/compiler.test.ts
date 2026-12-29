@@ -2,12 +2,17 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Repository } from '../backend/data/repository.ts';
 import { type Home, room_for_item } from '../backend/domain.ts';
-import { readDeviceCapability, validateDeviceWrite } from '../backend/device/contract.ts';
+import { readDeviceCapability, readDeviceCapabilitySafe, validateDeviceWrite } from '../backend/device/contract.ts';
 import { runSandboxScenario } from '../backend/studio/sandbox.ts';
 import { compileWorkspace } from '../backend/studio/compiler.ts';
-import { studio } from '../backend/studio/service.ts';
+import { studio, readEnergyConfig, saveEnergyConfig } from '../backend/studio/service.ts';
+import { runBindings } from '../backend/studio/binding.ts';
+import { advance } from '../backend/studio/runtime.ts';
+import { member_event } from '../backend/strategy/household.ts';
 import { fromRecord } from '../shared/binding.ts';
 import { type NodeBlock } from '../shared/program.ts';
+import { update_device } from '../backend/control/assets.ts';
+import { get_types } from '../backend/device/registry.ts';
 
 function home(): Home {
   const repo = new Repository(':memory:');
@@ -224,7 +229,7 @@ test('Layer 3: compiler catches static errors, cycles, contradictions, oscillati
           block('show', {}, { VALUE: txt('never') }),
         ),
       ),
-    ).includes('W_CONTRADICTORY_CONDITION'),
+    ).includes('E_CONTRADICTORY_CONDITION'),
   );
   assert.ok(
     codes(
@@ -245,7 +250,7 @@ test('Layer 3: compiler catches static errors, cycles, contradictions, oscillati
           block('show', {}, { VALUE: txt('never') }),
         ),
       ),
-    ).includes('W_CONTRADICTORY_CONDITION'),
+    ).includes('E_CONTRADICTORY_CONDITION'),
   );
 
   // Dead trigger is warning (NOT error)
@@ -280,7 +285,9 @@ test('Layer 3: compiler catches static errors, cycles, contradictions, oscillati
       block('set_device', { ID: ac.id, CAP: 'power' }, { VALUE: bool(false) }),
     ),
   );
-  assert.ok(codes(oscBad).includes('W_OSCILLATION'));
+  const oscRep = compileWorkspace(h, key, {}, { kind: 'automations', id: '__new__', workspace: oscBad, runDynamic: false });
+  assert.equal(oscRep.ok, true, 'W_OSCILLATION should remain a non-blocking warning');
+  assert.ok(oscRep.diagnostics.some((d) => d.code === 'W_OSCILLATION' && d.severity === 'warning'));
 
   // indoor <= 24 still overlaps with built-in auto_cold_heat (indoor <= 16 -> power:true) on (-∞, 16]
   const oscColdOverlap = ws(
@@ -348,11 +355,10 @@ test('Layer 3: compiler catches static errors, cycles, contradictions, oscillati
     version: r1Load.version,
     workspace: ws(block('when', {}, { IF: block('at_time', { HOUR: 22 }) }, block('set_device', { ID: lamp.id, CAP: 'power' }, { VALUE: bool(true) }))),
   });
-  assert.ok(
-    codes(ws(block('when', {}, { IF: block('at_time', { HOUR: 22 }) }, block('set_device', { ID: lamp.id, CAP: 'power' }, { VALUE: bool(false) })))).includes(
-      'W_RULE_CONFLICT',
-    ),
-  );
+  const directConflictWs = ws(block('when', {}, { IF: block('at_time', { HOUR: 22 }) }, block('set_device', { ID: lamp.id, CAP: 'power' }, { VALUE: bool(false) })));
+  const directConflictRep = compileWorkspace(h, key, {}, { kind: 'automations', id: '__new__', workspace: directConflictWs, runDynamic: false });
+  assert.equal(directConflictRep.ok, false, 'E_RULE_CONFLICT must block save');
+  assert.ok(directConflictRep.diagnostics.some((d) => d.code === 'E_RULE_CONFLICT' && d.severity === 'error'));
 });
 
 test('all built-in automations and scenes compile with 0 errors and 0 cross-rule conflicts', (t) => {
@@ -368,7 +374,7 @@ test('all built-in automations and scenes compile with 0 errors and 0 cross-rule
         runDynamic: true,
       });
       assert.equal(report.errorCount, 0, `${key}/automation/${rule.id}: ${JSON.stringify(report.diagnostics)}`);
-      const badWarnings = report.diagnostics.filter((d) => ['W_OSCILLATION', 'W_RULE_CONFLICT'].includes(d.code));
+      const badWarnings = report.diagnostics.filter((d) => ['W_OSCILLATION', 'E_RULE_CONFLICT'].includes(d.code));
       assert.equal(badWarnings.length, 0, `${key}/automation/${rule.id} conflicts: ${JSON.stringify(badWarnings)}`);
     }
     for (const scene of Object.values<any>(h.repo.read_scenes(key))) {
@@ -380,6 +386,731 @@ test('all built-in automations and scenes compile with 0 errors and 0 cross-rule
         runDynamic: true,
       });
       assert.equal(report.errorCount, 0, `${key}/scene/${scene.id}: ${JSON.stringify(report.diagnostics)}`);
+    }
+  }
+});
+
+test('Compiler v2: recursive nested/parallel/ramp/scene conflict detection, E_CROSS_RULE_CYCLE, W_TARGET_OFFLINE, W_UNPROTECTED_SENSOR_READ', (t) => {
+  const h = home();
+  t.after(() => h.repo.db.close());
+  const key = 'house';
+  const m = h.repo.read_model(key);
+  const lamp = m.plan.items.find((i: any) => i.id === 'living-lamp');
+  const ac = m.plan.items.find((i: any) => i.type === 'ac');
+  const sensor = m.plan.items.find((i: any) => i.type === 'sensor');
+  assert.ok(lamp && ac && sensor);
+
+  // Nested parallel + ramp_device (level > 0 implies power: true) conflicts with at_time 21:00 power: false
+  const ruleOn = {
+    id: 'r_ramp_on',
+    name: '21点渐变开灯',
+    enabled: true,
+    builtin: false,
+    trigger: { kind: 'program' },
+    action_type: 'program',
+    actions: [],
+    conditions: [],
+    programId: 'p1',
+    program: ws(
+      block(
+        'when',
+        {},
+        { IF: block('at_time', { HOUR: 21 }) },
+        block(
+          'parallel',
+          {},
+          {
+            A: block('ramp_device', { ID: lamp.id, CAP: 'level' }, { VALUE: num(60), SECONDS: num(10) }),
+          },
+        ),
+      ),
+    ),
+  };
+  h.repo.save_automation(key, ruleOn.id, ruleOn);
+
+  const nestedOffReport = compileWorkspace(h, key, {}, {
+    kind: 'automations',
+    id: '__new__',
+    name: '21点嵌套关灯',
+    runDynamic: false,
+    workspace: ws(
+      block(
+        'when',
+        {},
+        { IF: block('at_time', { HOUR: 21 }) },
+        block(
+          'controls_if',
+          {},
+          {
+            IF0: block('family_state', { KEY: 'someone_home' }),
+            DO0: block('set_device', { ID: lamp.id, CAP: 'power' }, { VALUE: bool(false) }),
+          },
+        ),
+      ),
+    ),
+  });
+  assert.ok(
+    nestedOffReport.diagnostics.some((d) => d.code === 'E_RULE_CONFLICT' && d.severity === 'error' && d.relatedRuleId === ruleOn.id),
+    `expected E_RULE_CONFLICT from parallel/ramp vs nested if, got: ${JSON.stringify(nestedOffReport.diagnostics)}`,
+  );
+
+  // Scene action expansion in Pass 4: away scene turns off living-lamp, conflicting with rule turning it on at 22:00
+  const sceneOnRule = {
+    id: 'r_scene_22',
+    name: '22点开灯',
+    enabled: true,
+    builtin: false,
+    trigger: { kind: 'program' },
+    action_type: 'program',
+    actions: [],
+    conditions: [],
+    programId: 'p_s22',
+    program: ws(block('when', {}, { IF: block('at_time', { HOUR: 22 }) }, block('set_device', { ID: lamp.id, CAP: 'power' }, { VALUE: bool(true) }))),
+  };
+  h.repo.save_automation(key, sceneOnRule.id, sceneOnRule);
+  const callAwayReport = compileWorkspace(h, key, {}, {
+    kind: 'automations',
+    id: '__new__',
+    name: '22点执行离家',
+    runDynamic: false,
+    workspace: ws(block('when', {}, { IF: block('at_time', { HOUR: 22 }) }, block('scene', { ID: 'away' }))),
+  });
+  assert.ok(
+    callAwayReport.diagnostics.some((d) => d.code === 'E_RULE_CONFLICT' && d.severity === 'error' && d.relatedRuleId === sceneOnRule.id),
+    `expected E_RULE_CONFLICT via scene expansion, got: ${JSON.stringify(callAwayReport.diagnostics)}`,
+  );
+
+  // Cross-rule feedback cycle via device (A reads lamp.power -> writes ac.power; B reads ac.power -> writes lamp.power)
+  const devRuleA = {
+    id: 'cyc_dev_a',
+    name: '灯开则开空调',
+    enabled: true,
+    builtin: false,
+    trigger: { kind: 'program' },
+    action_type: 'program',
+    actions: [],
+    conditions: [],
+    programId: 'pa',
+    program: ws(
+      block(
+        'when',
+        {},
+        { IF: block('logic_compare', { OP: 'EQ' }, { A: block('read_device', { ID: lamp.id, CAP: 'power' }), B: bool(true) }) },
+        block('set_device', { ID: ac.id, CAP: 'power' }, { VALUE: bool(true) }),
+      ),
+    ),
+  };
+  h.repo.save_automation(key, devRuleA.id, devRuleA);
+  const loaded = studio(h, key, m, { kind: 'automations', id: '__new__', op: 'load' });
+  const devCycleWs = ws(
+    block(
+      'when',
+      {},
+      { IF: block('logic_compare', { OP: 'EQ' }, { A: block('read_device', { ID: ac.id, CAP: 'power' }), B: bool(true) }) },
+      block('set_device', { ID: lamp.id, CAP: 'power' }, { VALUE: bool(true) }),
+    ),
+  );
+  const devCycleRep = compileWorkspace(h, key, {}, { kind: 'automations', id: '__new__', name: '空调开则开灯', workspace: devCycleWs, runDynamic: false });
+  assert.ok(devCycleRep.diagnostics.some((d) => d.code === 'E_CROSS_RULE_CYCLE' && d.severity === 'error'));
+  assert.throws(
+    () =>
+      studio(h, key, m, {
+        kind: 'automations',
+        id: '__new__',
+        op: 'save',
+        name: '空调开则开灯',
+        version: loaded.version,
+        workspace: devCycleWs,
+      }),
+    (err: any) => err.status === 400 && /循环/.test(err.message),
+  );
+
+  // Cross-rule feedback cycle via shared_var
+  const varRuleA = {
+    id: 'cyc_var_a',
+    name: '变量A到B',
+    enabled: true,
+    builtin: false,
+    trigger: { kind: 'program' },
+    action_type: 'program',
+    actions: [],
+    conditions: [],
+    programId: 'pva',
+    program: ws(
+      block(
+        'when',
+        {},
+        { IF: block('logic_compare', { OP: 'EQ' }, { A: block('shared_var_get', { NAME: 'flag_a' }), B: num(1) }) },
+        block('shared_var_set', { NAME: 'flag_b' }, { VALUE: num(1) }),
+      ),
+    ),
+  };
+  h.repo.save_automation(key, varRuleA.id, varRuleA);
+  const varCycleRep = compileWorkspace(h, key, {}, {
+    kind: 'automations',
+    id: '__new__',
+    name: '变量B到A',
+    runDynamic: false,
+    workspace: ws(
+      block(
+        'when',
+        {},
+        { IF: block('logic_compare', { OP: 'EQ' }, { A: block('shared_var_get', { NAME: 'flag_b' }), B: num(1) }) },
+        block('shared_var_set', { NAME: 'flag_a' }, { VALUE: num(1) }),
+      ),
+    ),
+  });
+  assert.ok(varCycleRep.diagnostics.some((d) => d.code === 'E_CROSS_RULE_CYCLE' && d.severity === 'error'));
+
+  // W_TARGET_OFFLINE & W_UNPROTECTED_SENSOR_READ + Pass 5 strict offline probe W_SENSOR_OFFLINE_UNHANDLED
+  const m2 = h.repo.read_model(key);
+  m2.plan.items.find((i: any) => i.id === sensor.id).sim_fault = 'offline';
+  h.repo.write_model(key, m2);
+  const sensorWs = ws(
+    block(
+      'when',
+      {},
+      { IF: block('logic_compare', { OP: 'GTE' }, { A: block('read_device', { ID: sensor.id, CAP: 'temperature' }), B: num(26) }) },
+      block('set_device', { ID: lamp.id, CAP: 'power' }, { VALUE: bool(true) }),
+    ),
+  );
+  const sensorRep = compileWorkspace(h, key, {}, {
+    kind: 'automations',
+    id: '__new__',
+    name: '传感器读温',
+    workspace: sensorWs,
+    runDynamic: true,
+  });
+  assert.ok(sensorRep.diagnostics.some((d) => d.code === 'W_TARGET_OFFLINE'));
+  assert.ok(sensorRep.diagnostics.some((d) => d.code === 'W_UNPROTECTED_SENSOR_READ'));
+  assert.ok(sensorRep.diagnostics.some((d) => d.code === 'W_SENSOR_OFFLINE_UNHANDLED'));
+
+  // Adding online check clears W_UNPROTECTED_SENSOR_READ
+  const guardedSensorWs = ws(
+    block(
+      'when',
+      {},
+      {
+        IF: block(
+          'logic_operation',
+          { OP: 'AND' },
+          {
+            A: block('logic_compare', { OP: 'EQ' }, { A: block('read_device', { ID: sensor.id, CAP: 'online' }), B: bool(true) }),
+            B: block('logic_compare', { OP: 'GTE' }, { A: block('read_device', { ID: sensor.id, CAP: 'temperature' }), B: num(26) }),
+          },
+        ),
+      },
+      block('set_device', { ID: lamp.id, CAP: 'power' }, { VALUE: bool(true) }),
+    ),
+  );
+  const guardedRep = compileWorkspace(h, key, {}, {
+    kind: 'automations',
+    id: '__new__',
+    name: '带在线保护读温',
+    workspace: guardedSensorWs,
+    runDynamic: false,
+  });
+  assert.equal(guardedRep.diagnostics.some((d) => d.code === 'W_UNPROTECTED_SENSOR_READ'), false);
+});
+
+test('High-pressure arbiter: 20+ concurrent rules arbitrate deterministically with error isolation and circuit breaker', (t) => {
+  const h = home();
+  t.after(() => h.repo.db.close());
+  const key = 'house';
+  const m = h.repo.read_model(key);
+  const lamp = m.plan.items.find((i: any) => i.id === 'living-lamp');
+  assert.ok(lamp);
+  lamp.power = false;
+  h.repo.write_model(key, m);
+
+  // Disable built-ins so we strictly measure our 22 rules
+  for (const r of h.repo.read_automations(key)) {
+    h.repo.save_automation(key, r.id, { ...r, enabled: false });
+  }
+
+  // 18 whole-home group rules trying to turn lamps OFF (scopeLevel=0)
+  for (let i = 0; i < 18; i++) {
+    h.repo.save_automation(key, `hp_off_${String(i).padStart(2, '0')}`, {
+      id: `hp_off_${String(i).padStart(2, '0')}`,
+      name: `全屋关灯_${i}`,
+      enabled: true,
+      builtin: false,
+      trigger: { kind: 'program' },
+      action_type: 'program',
+      actions: [],
+      conditions: [],
+      programId: `p_off_${i}`,
+      program: ws(block('when', {}, { IF: bool(true) }, block('set_group', { SCOPE: 'whole_home', ROLE: 'lighting', CAP: 'power' }, { VALUE: bool(false) }))),
+    });
+  }
+  // 1 room-scope rule turning living room lamps OFF (scopeLevel=2)
+  h.repo.save_automation(key, 'hp_room_off', {
+    id: 'hp_room_off',
+    name: '客厅群组关灯',
+    enabled: true,
+    builtin: false,
+    trigger: { kind: 'program' },
+    action_type: 'program',
+    actions: [],
+    conditions: [],
+    programId: 'p_room_off',
+    program: ws(block('when', {}, { IF: bool(true) }, block('set_group', { SCOPE: 'room:living', ROLE: 'lighting', CAP: 'power' }, { VALUE: bool(false) }))),
+  });
+  // 1 crashing rule (divide by zero) that MUST NOT abort sibling healthy rules
+  h.repo.save_automation(key, 'hp_crash', {
+    id: 'hp_crash',
+    name: '崩溃规则',
+    enabled: true,
+    builtin: false,
+    trigger: { kind: 'program' },
+    action_type: 'program',
+    actions: [],
+    conditions: [],
+    programId: 'p_crash',
+    program: ws(
+      block(
+        'when',
+        {},
+        { IF: bool(true) },
+        block('set_device', { ID: lamp.id, CAP: 'level' }, { VALUE: block('math_arithmetic', { OP: 'DIVIDE' }, { A: num(10), B: num(0) }) }),
+      ),
+    ),
+  });
+  // 1 builtin single-device rule turning living-lamp OFF (scopeLevel=3, isCustom=false)
+  h.repo.save_automation(key, 'hp_builtin_single', {
+    id: 'hp_builtin_single',
+    name: '默认单灯关',
+    enabled: true,
+    builtin: true,
+    trigger: { kind: 'program' },
+    action_type: 'program',
+    actions: [],
+    conditions: [],
+    programId: 'p_builtin_single',
+    program: ws(block('when', {}, { IF: bool(true) }, block('set_device', { ID: lamp.id, CAP: 'power' }, { VALUE: bool(false) }))),
+  });
+  // 1 custom single-device rule turning living-lamp ON (scopeLevel=3, isCustom=true) -> MUST WIN!
+  h.repo.save_automation(key, 'hp_custom_win', {
+    id: 'hp_custom_win',
+    name: '自定义单灯开',
+    enabled: true,
+    builtin: false,
+    trigger: { kind: 'program' },
+    action_type: 'program',
+    actions: [],
+    conditions: [],
+    programId: 'p_custom_win',
+    program: ws(block('when', {}, { IF: bool(true) }, block('set_device', { ID: lamp.id, CAP: 'power' }, { VALUE: bool(true) }))),
+  });
+
+  const s: any = { devices: {}, total: {}, sharedVars: {}, bound: {} };
+  const t0 = 1_700_000_000_000;
+  let writeCount = 0;
+  const origWriteModel = h.repo.write_model.bind(h.repo);
+  h.repo.write_model = (k: string, model: any) => {
+    writeCount++;
+    return origWriteModel(k, model);
+  };
+  try {
+    runBindings(h, key, s, t0);
+  } finally {
+    h.repo.write_model = origWriteModel;
+  }
+  assert.equal(h.repo.read_model(key).plan.items.find((i: any) => i.id === lamp.id).power, true);
+  assert.equal(writeCount, 1, 'all 22 rules should commit in a single batch write_model');
+  assert.ok(s.bound.hp_crash.retryAt > t0, 'crashing rule should be isolated with backoff retry');
+
+  // Circuit breaker: oscillate living-lamp.power 4 times within 60s via sharedVar toggle
+  for (const r of h.repo.read_automations(key)) {
+    h.repo.save_automation(key, r.id, { ...r, enabled: false });
+  }
+  const toggleRule = {
+    id: 'osc_rule',
+    name: '震荡规则',
+    enabled: true,
+    builtin: false,
+    trigger: { kind: 'program' },
+    action_type: 'program',
+    actions: [],
+    conditions: [],
+    programId: 'p_osc',
+    program: ws(
+      block(
+        'when',
+        {},
+        { IF: block('logic_compare', { OP: 'EQ' }, { A: block('shared_var_get', { NAME: 'sig' }), B: num(1) }) },
+        block('set_device', { ID: lamp.id, CAP: 'power' }, { VALUE: bool(true) }),
+      ),
+      block(
+        'when',
+        {},
+        { IF: block('logic_compare', { OP: 'EQ' }, { A: block('shared_var_get', { NAME: 'sig' }), B: num(2) }) },
+        block('set_device', { ID: lamp.id, CAP: 'power' }, { VALUE: bool(false) }),
+      ),
+    ),
+  };
+  h.repo.save_automation(key, toggleRule.id, toggleRule);
+
+  // Reset breaker history so the oscillation test starts cleanly from 0 flips.
+  s.breaker = {};
+  // Flip 1 (true -> false), Flip 2 (false -> true), Flip 3 (true -> false), Flip 4 (trips breaker!)
+  s.sharedVars = { sig: 2 };
+  runBindings(h, key, s, t0 + 1000); // false (flip 1)
+  assert.equal(h.repo.read_model(key).plan.items.find((i: any) => i.id === lamp.id).power, false);
+  s.sharedVars = { sig: 1 };
+  runBindings(h, key, s, t0 + 2000); // true (flip 2)
+  assert.equal(h.repo.read_model(key).plan.items.find((i: any) => i.id === lamp.id).power, true);
+  s.sharedVars = { sig: 2 };
+  runBindings(h, key, s, t0 + 3000); // false (flip 3)
+  assert.equal(h.repo.read_model(key).plan.items.find((i: any) => i.id === lamp.id).power, false);
+  s.sharedVars = { sig: 1 };
+  runBindings(h, key, s, t0 + 4000); // flip 4 -> tripped, stays false!
+  assert.equal(h.repo.read_model(key).plan.items.find((i: any) => i.id === lamp.id).power, false);
+  const notices = h.repo.read_model(key).automationNotices ?? [];
+  assert.ok(notices.some((n: any) => /熔断/.test(n.message)), `expected breaker notice, got ${JSON.stringify(notices)}`);
+
+  // During 120s cooldown, flip attempts stay blocked and notice is NOT duplicated
+  const noticeCount = notices.length;
+  s.sharedVars = { sig: 2 };
+  runBindings(h, key, s, t0 + 5000);
+  s.sharedVars = { sig: 1 };
+  runBindings(h, key, s, t0 + 6000);
+  assert.equal(h.repo.read_model(key).plan.items.find((i: any) => i.id === lamp.id).power, false);
+  assert.equal((h.repo.read_model(key).automationNotices ?? []).length, noticeCount);
+});
+
+test('Fault resilience: offline sensor degrades gracefully, offline actuator executes partially, offline controllable read fails safe', (t) => {
+  const h = home();
+  t.after(() => h.repo.db.close());
+  const key = 'house';
+  const m = h.repo.read_model(key);
+  const sensor = m.plan.items.find((i: any) => i.type === 'sensor');
+  const lamp = m.plan.items.find((i: any) => i.id === 'living-lamp');
+  const ac = m.plan.items.find((i: any) => i.type === 'ac');
+  assert.ok(sensor && lamp && ac);
+
+  // Mark sensor offline + AC offline (with cached stale power=true), lamp healthy (power=false)
+  sensor.sim_fault = 'offline';
+  ac.sim_fault = 'offline';
+  ac.power = true;
+  lamp.power = false;
+  m.climate.indoor = 29;
+  h.repo.write_model(key, m);
+
+  // Safe read on offline sensor falls back to home climate baseline instead of throwing
+  const sRead = readDeviceCapabilitySafe(h, m, sensor, 'temperature');
+  assert.equal(sRead.ok, true);
+  assert.equal(sRead.degraded, true);
+  assert.equal(sRead.value, 29);
+
+  // Safe read on offline controllable device does NOT return stale power=true
+  const acRead = readDeviceCapabilitySafe(h, m, ac, 'power');
+  assert.equal(acRead.ok, false);
+  assert.equal(acRead.offline, true);
+  assert.equal(acRead.value, undefined);
+  assert.equal(readDeviceCapability(h, m, ac, 'online'), false);
+
+  // Production advance() degrades sensor read smoothly AND executes healthy lamp while skipping offline AC
+  const ruleWs = ws(
+    block(
+      'when',
+      {},
+      { IF: block('logic_compare', { OP: 'GTE' }, { A: block('read_device', { ID: sensor.id, CAP: 'temperature' }), B: num(28) }) },
+      block(
+        'set_device',
+        { ID: ac.id, CAP: 'power' },
+        { VALUE: bool(false) },
+        block('set_device', { ID: lamp.id, CAP: 'power' }, { VALUE: bool(true) }),
+      ),
+    ),
+  );
+  const runState: any = { workspace: ruleWs, vars: {}, edges: {}, trace: [], jobs: [], serial: 0, ruleMeta: { id: 'r_res', name: '容错规则', builtin: false } };
+  advance(h, key, h.repo.read_model(key), runState, 1_700_000_010_000);
+  const after = h.repo.read_model(key);
+  assert.equal(after.plan.items.find((i: any) => i.id === lamp.id).power, true, 'healthy sibling lamp should still run');
+  assert.equal(after.plan.items.find((i: any) => i.id === ac.id).power, true, 'offline AC should be skipped');
+  assert.ok((after.automationNotices ?? []).some((n: any) => /离线/.test(n.message)));
+
+  // Comparison on offline controllable device evaluates to false (never stale true)
+  const staleWs = ws(
+    block(
+      'when',
+      {},
+      { IF: block('logic_compare', { OP: 'EQ' }, { A: block('read_device', { ID: ac.id, CAP: 'power' }), B: bool(true) }) },
+      block('set_device', { ID: lamp.id, CAP: 'level' }, { VALUE: num(10) }),
+    ),
+  );
+  const staleState: any = { workspace: staleWs, vars: {}, edges: {}, trace: [], jobs: [], serial: 0 };
+  advance(h, key, h.repo.read_model(key), staleState, 1_700_000_020_000);
+  assert.notEqual(h.repo.read_model(key).plan.items.find((i: any) => i.id === lamp.id).level, 10);
+});
+
+test('Single-Owner stage scene: auto_trigger=false and custom when-program prevent native double-trigger in household.ts', (t) => {
+  const h = home();
+  t.after(() => h.repo.db.close());
+  const key = 'house';
+  const m = h.repo.read_model(key);
+  for (const mb of m.members) {
+    mb.presence = 'home';
+    mb.sleeping = true;
+  }
+  m.members[0].sleeping = false;
+  m.security = 'disarmed';
+  h.repo.write_model(key, m);
+
+  // Case 1: sleep scene auto_trigger = false -> last member sleeping MUST NOT auto-fire native sleep scene
+  const sleepScene = h.repo.read_scenes(key).sleep;
+  assert.ok(sleepScene);
+  h.repo.save_scene(key, 'sleep', { ...sleepScene, auto_trigger: false });
+  const res1 = member_event(h, key, h.repo.read_model(key), m.members[0].id, 'sleep', 'admin');
+  assert.notEqual(h.repo.read_model(key).security, 'night', 'sleep scene with auto_trigger=false should not run');
+  assert.match(res1.explanation, /已关闭自动触发/);
+
+  // Case 2: away scene with custom `when` program -> last member leaving delegates to runBindings (no native trigger_scene)
+  const awayScene = h.repo.read_scenes(key).away;
+  assert.ok(awayScene);
+  h.repo.save_scene(key, 'away', {
+    ...awayScene,
+    auto_trigger: { enabled: true },
+    programId: 'custom_away_prog',
+    program: ws(
+      block('manual', { NAME: awayScene.name }, {}, block('set_security', { STATE: 'armed' })),
+      block('when', {}, { IF: block('family_state', { KEY: 'all_away' }) }),
+    ),
+  });
+  const m2 = h.repo.read_model(key);
+  for (const mb of m2.members) {
+    mb.presence = 'away';
+    mb.sleeping = false;
+  }
+  m2.members[0].presence = 'home';
+  m2.security = 'disarmed';
+  h.repo.write_model(key, m2);
+  const res2 = member_event(h, key, h.repo.read_model(key), m2.members[0].id, 'leave', 'admin');
+  assert.equal(h.repo.read_model(key).security, 'disarmed', 'native away trigger should yield to custom when program');
+  assert.match(res2.explanation, /自定义规则接管/);
+});
+
+test('Energy config API & energy_state/energy_shed automation blocks compile and run', (t) => {
+  const h = home();
+  t.after(() => h.repo.db.close());
+  const key = 'house';
+  const m = h.repo.read_model(key);
+
+  const saved = saveEnergyConfig(h, key, m, {
+    threshold: 1800,
+    daily_budget: 12,
+  });
+  assert.equal(saved.config.threshold, 1800);
+  assert.equal(saved.config.daily_budget, 12);
+  const reread = readEnergyConfig(h, key, h.repo.read_model(key));
+  assert.equal(reread.config.daily_budget, 12);
+  assert.equal(reread.config.threshold, 1800);
+  assert.ok(!('price' in reread.config), 'energy config should only expose limits, not pricing');
+
+  // Invalid bounds rejected
+  assert.throws(() => saveEnergyConfig(h, key, m, { threshold: 50 }), /功率上限/);
+
+  // energy_state + energy_shed compile cleanly
+  const shedWs = ws(
+    block(
+      'when',
+      {},
+      { IF: block('energy_state', { KEY: 'over_threshold' }) },
+      block('energy_shed', { MODE: 'eco_hvac' }),
+    ),
+  );
+  const rep = compileWorkspace(h, key, { total: { watts: 2200, over_threshold: true } }, {
+    kind: 'automations',
+    id: '__new__',
+    name: '超功率空调切节能',
+    workspace: shedWs,
+    runDynamic: false,
+  });
+  assert.equal(rep.errorCount, 0, JSON.stringify(rep.diagnostics));
+
+  // Runtime execution shifts active cooling AC target up to at least 26°C
+  const m2 = h.repo.read_model(key);
+  const ac = m2.plan.items.find((i: any) => i.type === 'ac');
+  assert.ok(ac);
+  ac.power = true;
+  ac.mode = '制冷';
+  ac.target = 22;
+  h.repo.write_model(key, m2);
+  const runState: any = {
+    workspace: shedWs,
+    vars: {},
+    edges: {},
+    trace: [],
+    jobs: [],
+    serial: 0,
+    total: { watts: 2200, over_threshold: true },
+    devices: {},
+  };
+  advance(h, key, h.repo.read_model(key), runState, 1_700_000_050_000);
+  assert.equal(h.repo.read_model(key).plan.items.find((i: any) => i.id === ac.id).target, 26);
+
+  // Settings persistence for LLM config
+  h.repo.write_setting('llm_config', { base_url: 'https://api.openai.com/v1', api_key: 'sk-test1234', model: 'gpt-4o-mini', thinking_budget: 2048 });
+  const llmCfg = h.repo.read_setting('llm_config');
+  assert.equal(llmCfg.model, 'gpt-4o-mini');
+  assert.equal(llmCfg.thinking_budget, 2048);
+});
+
+test('pure sensors/triggers, observable trigger blocks, telemetry simulation and stage scene compilation', (t) => {
+  const h = home();
+  t.after(() => h.repo.db.close());
+  const key = 'house';
+  const types = get_types(h);
+  const sensorTypes = [
+    'phone_tracker',
+    'contact_sensor',
+    'bed_sensor',
+    'wireless_button',
+    'water_leak',
+    'smoke_gas',
+    'air_sensor',
+  ];
+  for (const st of sensorTypes) {
+    assert.equal(types[st]?.readonly, true, `${st} must be readonly`);
+    assert.equal(types[st]?.hide_in_main, true, `${st} must hide in main UI`);
+    assert.equal(Object.keys(types[st]?.caps ?? {}).length, 0, `${st} must have empty writable caps`);
+    assert.ok(Object.keys(types[st]?.read_caps ?? {}).length >= 3, `${st} must declare read_caps`);
+  }
+
+  const m = h.repo.read_model(key);
+  const phone = m.plan.items.find((i: any) => i.type === 'phone_tracker');
+  const contact = m.plan.items.find((i: any) => i.type === 'contact_sensor');
+  const bed = m.plan.items.find((i: any) => i.type === 'bed_sensor');
+  const btn = m.plan.items.find((i: any) => i.type === 'wireless_button');
+  const leak = m.plan.items.find((i: any) => i.type === 'water_leak');
+  const smoke = m.plan.items.find((i: any) => i.type === 'smoke_gas');
+  const air = m.plan.items.find((i: any) => i.type === 'air_sensor');
+  const lock = m.plan.items.find((i: any) => i.type === 'lock');
+  const lamp = m.plan.items.find((i: any) => i.id === 'living-lamp');
+  assert.ok(phone && contact && bed && btn && leak && smoke && air && lock && lamp);
+
+  // Readonly enforcement: writing to any pure sensor/trigger returns E_SENSOR_READONLY
+  for (const dev of [phone, contact, bed, btn, leak, smoke, air]) {
+    assert.equal(validateDeviceWrite(h, dev, 'power', true, true)[0]?.code, 'E_SENSOR_READONLY');
+  }
+
+  // Offline degradation: air_sensor degrades temperature/humidity/pm25; others fail gracefully
+  const offlineAir = { ...air, sim_fault: 'offline' };
+  const airDeg = readDeviceCapabilitySafe(h, m, offlineAir, 'temperature');
+  assert.equal(airDeg.ok, true);
+  assert.equal(airDeg.degraded, true);
+  assert.throws(() => readDeviceCapability(h, m, offlineAir, 'co2_ppm'), /离线/);
+  const offlineLeak = { ...leak, sim_fault: 'offline' };
+  assert.equal(readDeviceCapabilitySafe(h, m, offlineLeak, 'leak').ok, false);
+
+  // Lock telemetry reads cleanly
+  assert.equal(readDeviceCapability(h, m, lock, 'last_unlock_method'), '无');
+
+  // Telemetry simulation updates phone zone & triggers geofence_distance
+  update_device(h, key, m, phone.id, { telemetry: { distance_m: 850, moving_toward_home: true } }, 'admin');
+  const afterPhone = h.repo.read_model(key).plan.items.find((i: any) => i.id === phone.id);
+  assert.equal(afterPhone.zone, '归途');
+
+  const geofenceWs = ws(
+    block(
+      'when',
+      {},
+      { IF: block('geofence_distance', { WHO: 'any', OP: 'LTE', METERS: 1500, DIR: 'approaching' }) },
+      block('set_device', { ID: lamp.id, CAP: 'power' }, { VALUE: bool(true) }),
+    ),
+  );
+  const gfHit = runSandboxScenario(h, key, {}, {
+    workspace: geofenceWs,
+    isScene: false,
+    scenario: { telemetry: { [phone.id]: { distance_m: 900, moving_toward_home: true } } },
+  });
+  assert.equal(gfHit.matched, true);
+  const gfMiss = runSandboxScenario(h, key, {}, {
+    workspace: geofenceWs,
+    isScene: false,
+    scenario: { telemetry: { [phone.id]: { distance_m: 2500, moving_toward_home: false } } },
+  });
+  assert.equal(gfMiss.matched, false);
+
+  // lock_unlock pulse trigger matches member + method
+  const unlockWs = ws(
+    block(
+      'when',
+      {},
+      { IF: block('lock_unlock', { WHO: 'dad', METHOD: '指纹' }) },
+      block('set_device', { ID: lamp.id, CAP: 'power' }, { VALUE: bool(true) }),
+    ),
+  );
+  const ulHit = runSandboxScenario(h, key, {}, {
+    workspace: unlockWs,
+    isScene: false,
+    scenario: { lockUnlock: { member_id: 'dad', method: '指纹' } },
+  });
+  assert.equal(ulHit.matched, true);
+  const ulMiss = runSandboxScenario(h, key, {}, {
+    workspace: unlockWs,
+    isScene: false,
+    scenario: { lockUnlock: { member_id: 'mom', method: '密码' } },
+  });
+  assert.equal(ulMiss.matched, false);
+
+  // button_press pulse trigger via update_device trigger_event
+  const mFresh = h.repo.read_model(key);
+  update_device(h, key, mFresh, btn.id, { trigger_event: { kind: 'button_press', action: '双击' } }, 'admin');
+  assert.equal(h.repo.read_model(key).plan.items.find((i: any) => i.id === btn.id).last_action, '双击');
+  const btnWs = ws(
+    block(
+      'when',
+      {},
+      { IF: block('button_press', { ID: btn.id, ACTION: '双击' }) },
+      block('set_device', { ID: lamp.id, CAP: 'power' }, { VALUE: bool(true) }),
+    ),
+  );
+  assert.equal(runSandboxScenario(h, key, {}, { workspace: btnWs, isScene: false }).matched, true);
+
+  // sleep_detect reads bed_sensor state
+  const sleepWs = ws(
+    block(
+      'when',
+      {},
+      { IF: block('sleep_detect', { WHO: 'any', STATE: 'asleep' }) },
+      block('set_device', { ID: lamp.id, CAP: 'power' }, { VALUE: bool(false) }),
+    ),
+  );
+  assert.equal(
+    runSandboxScenario(h, key, {}, {
+      workspace: sleepWs,
+      isScene: false,
+      scenario: { telemetry: { [bed.id]: { in_bed: true, sleep_stage: '深睡' } } },
+    }).matched,
+    true,
+  );
+  assert.equal(
+    runSandboxScenario(h, key, {}, {
+      workspace: sleepWs,
+      isScene: false,
+      scenario: { telemetry: { [bed.id]: { in_bed: false, sleep_stage: '清醒' } } },
+    }).matched,
+    false,
+  );
+
+  // Built-in stage scenes load grounded observable trigger blocks and compile cleanly on all 4 plans
+  for (const planKey of h.repo.list_plan_keys()) {
+    const scenes = h.repo.read_scenes(planKey);
+    const arrivingWs = fromRecord('scenes', scenes.arriving);
+    const homeWs = fromRecord('scenes', scenes.home);
+    assert.ok(arrivingWs.blocks?.blocks?.some((b: any) => b.type === 'when' && b.inputs?.IF?.block?.type === 'geofence_distance'));
+    assert.ok(homeWs.blocks?.blocks?.some((b: any) => b.type === 'when' && b.inputs?.IF?.block?.type === 'logic_operation'));
+    for (const sid of ['arriving', 'home', 'away', 'sleep']) {
+      const rep = compileWorkspace(h, planKey, {}, {
+        kind: 'scenes',
+        id: sid,
+        name: scenes[sid].name,
+        workspace: fromRecord('scenes', scenes[sid]),
+        runDynamic: true,
+      });
+      assert.equal(rep.errorCount, 0, `${planKey}/${sid}: ${JSON.stringify(rep.diagnostics)}`);
     }
   }
 });

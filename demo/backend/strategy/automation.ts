@@ -128,6 +128,9 @@ export function* _candidates(home: Home, m: Row, rule: Row, types: Row, actions:
     return null;
   }
   for (let item of m.plan.items) {
+    if (item.sim_fault === 'offline' || item.sim_fault === 'timeout') {
+      continue;
+    }
     const spec = types[item.type] ?? {};
     if (rule.action_type === 'device') {
       if (item.id !== rule.device_id) {

@@ -259,6 +259,48 @@
 .operand:focus-within > .lit-fx {
   opacity: 0.85;
 }
+.expr-chip {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  max-width: 100%;
+  border-radius: 9px;
+  padding: 1px 2px;
+  transition: background-color 0.14s ease, box-shadow 0.14s ease;
+}
+.expr-chip:not(.is-op):hover,
+.expr-chip:not(.is-op):focus-within {
+  background: color-mix(in srgb, var(--glass-pill) 78%, transparent);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--glass-border-strong) 80%, transparent);
+}
+.expr-del-btn {
+  display: inline-grid;
+  place-items: center;
+  width: 0;
+  height: 16px;
+  padding: 0;
+  margin: 0;
+  border-radius: 50%;
+  background: rgba(239, 68, 68, 0.16);
+  color: var(--glass-danger-ink, #dc2626);
+  opacity: 0;
+  overflow: hidden;
+  pointer-events: none;
+  transition: width 0.14s ease, opacity 0.14s ease, margin-left 0.14s ease, background-color 0.14s ease;
+}
+.expr-chip:hover > .expr-del-btn,
+.expr-chip:focus-within > .expr-del-btn {
+  width: 16px;
+  margin-left: 2px;
+  opacity: 0.92;
+  pointer-events: auto;
+}
+.expr-del-btn:hover {
+  background: #dc2626;
+  color: #fff;
+}
 
 /* --- Tokens, Inputs & Smart Capability Controls --- */
 .flow .token,
@@ -619,7 +661,7 @@
 }
 .palette-seg {
   display: grid;
-  grid-template-columns: auto auto 1fr;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 2px;
   padding: 3px;
   margin-bottom: 6px;
@@ -628,13 +670,18 @@
   border: 0;
 }
 .palette-seg button {
-  height: 25px;
-  padding: 0 9px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 26px;
+  padding: 0 6px;
   border-radius: 999px;
   font-size: 0.72rem;
   font-weight: 600;
   color: var(--glass-sub);
   white-space: nowrap;
+  text-align: center;
 }
 .palette-seg button:hover {
   color: var(--glass-strong);

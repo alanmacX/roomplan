@@ -34,13 +34,6 @@ const name = ref(''),
   security = ref('none'),
   restore = ref(false);
 const draft = 'studio:' + url + ':' + kind + ':' + id;
-const BUILTIN_TRIGGER_NOTES: Record<string, string> = {
-  arriving: '内置触发：成员快到家 · 首位 (0→1) 全屋撤防预温，家中有人时仅预调本人卧室',
-  home: '内置触发：成员回家 · 首位 (0→1) 全屋迎宾，有人在睡时静默微光迎宾',
-  away: '内置触发：成员离家 · 最后一人 (1→0) 全屋关电合帘布防，仍有人时仅关本人独占区',
-  sleep: '内置触发：成员入睡 / 作息到点 · 最后清醒者 (1→0) 开夜间警戒，其余人仅锁本人卧室免打扰',
-};
-const builtinTriggerNote = computed(() => (scene && id ? BUILTIN_TRIGGER_NOTES[id] ?? '' : ''));
 const sceneAutoEnabled = computed(() =>
   Boolean(model.value?.roots.value.some((r) => r.type === 'when')),
 );
@@ -446,7 +439,7 @@ onBeforeUnmount(() => {
     <div v-if="message && !inline" class="studio-toast" :class="{ err: messageErr }" role="status" @click="message = ''">
       {{ message }}
     </div>
-    <Energy v-if="energy && data" :data="data" />
+    <Energy v-if="energy && data" :data="data" :plan="planKey" :on-toast="notifyToast" />
     <section v-else-if="!energy" class="program">
       <header class="studio-header">
         <div class="studio-head-left">
@@ -522,8 +515,8 @@ onBeforeUnmount(() => {
                 </div>
               </template>
               <template v-else>
-                <label class="opt-check"><input type="checkbox" v-model="restore" />退出后恢复原状</label>
-                <label class="opt-check"><input type="checkbox" v-model="pinned" />置顶到主面板</label>
+                <label class="opt-check"><span>退出后恢复原状</span><input type="checkbox" class="ui-switch" v-model="restore" /></label>
+                <label class="opt-check"><span>置顶到主面板</span><input type="checkbox" class="ui-switch" v-model="pinned" /></label>
               </template>
             </div>
           </div>
@@ -532,9 +525,9 @@ onBeforeUnmount(() => {
             v-if="model"
             type="button"
             class="studio-btn"
-            @click="ed?.addFlow(scene ? 'manual' : 'when')"
+            @click="ed?.addFlow('when')"
           >
-            <Plus :size="13" /><span>新增判断</span>
+            <Plus :size="13" /><span>{{ scene ? '新增触发' : '新增判断' }}</span>
           </button>
 
           <GlassSelect
@@ -584,8 +577,8 @@ onBeforeUnmount(() => {
               runCompile(true);
             "
           >
-            <template v-if="compileReport.errorCount > 0">✕ {{ compileReport.errorCount }} 项错误</template>
-            <template v-else-if="compileReport.warningCount > 0">⚠ {{ compileReport.warningCount }} 项提示</template>
+            <template v-if="compileReport.errorCount > 0">✕ {{ compileReport.errorCount }} 错误</template>
+            <template v-else-if="compileReport.warningCount > 0">⚠ {{ compileReport.warningCount }} 警告</template>
             <template v-else>✓ 编译通过</template>
           </button>
           <button
@@ -609,24 +602,24 @@ onBeforeUnmount(() => {
         </div>
       </header>
 
-      <!-- Scene Description & Trigger Mode Strip -->
+      <!-- Scene Description & Auto-Trigger Switch -->
       <div v-if="scene && model" class="scene-meta-bar">
         <input
           v-model="description"
           class="scene-desc-input"
-          placeholder="场景说明（例如：关主灯合窗帘，空调调至静音 25°C）"
+          placeholder="场景说明（选填）"
           aria-label="场景说明"
           maxlength="180"
         />
-        <div class="scene-trigger-seg" role="group" aria-label="触发方式">
-          <button type="button" :aria-pressed="!sceneAutoEnabled" @click="setSceneTriggerMode(false)">
-            仅手动点击 / 语音
-          </button>
-          <button type="button" :aria-pressed="sceneAutoEnabled" @click="setSceneTriggerMode(true)">
-            点击 + 自动触发
-          </button>
-        </div>
-        <div v-if="builtinTriggerNote" class="builtin-trigger-note">{{ builtinTriggerNote }}</div>
+        <label class="ui-switch-inline">
+          <span>自动触发</span>
+          <input
+            type="checkbox"
+            class="ui-switch"
+            :checked="sceneAutoEnabled"
+            @change="setSceneTriggerMode(($event.target as HTMLInputElement).checked)"
+          />
+        </label>
       </div>
 
       <!-- Collapsible Simulation & Visual Debug Strip -->
@@ -647,9 +640,9 @@ onBeforeUnmount(() => {
               ['雾霾', '雾霾'],
             ]"
           />
-          <label v-if="!scene" class="sim-force-check">
-            <input type="checkbox" v-model="simForceTrigger" />
+          <label v-if="!scene" class="sim-force-check ui-switch-inline">
             <span>强制执行动作</span>
+            <input type="checkbox" class="ui-switch" v-model="simForceTrigger" />
           </label>
           <button type="button" class="studio-btn sim-run" :disabled="busy" @click="act('preview')">
             <Play :size="12" />运行验算
@@ -735,7 +728,7 @@ onBeforeUnmount(() => {
       <footer v-if="diagOpen && compileReport?.diagnostics?.length" class="diag-drawer">
         <div class="diag-head">
           <span>
-            编译诊断 · {{ compileReport.errorCount }} 项错误 / {{ compileReport.warningCount }} 项提示
+            编译诊断 · {{ compileReport.errorCount }} 错误 / {{ compileReport.warningCount }} 警告
           </span>
           <button type="button" class="diag-close" @click="diagOpen = false"><X :size="13" /></button>
         </div>
@@ -748,7 +741,7 @@ onBeforeUnmount(() => {
             :class="d.severity"
             @click="d.nodeId && focus(d.nodeId)"
           >
-            <span class="diag-badge">{{ d.severity === 'error' ? '错误' : '提示' }}</span>
+            <span class="diag-badge">{{ d.severity === 'error' ? '错误' : '警告' }}</span>
             <span class="diag-body">
               <span class="diag-msg">{{ d.message }}</span>
               <small v-if="d.suggestion" class="diag-sug">{{ d.suggestion }}</small>
@@ -822,45 +815,18 @@ onBeforeUnmount(() => {
 .scene-desc-input {
   flex: 1 1 220px;
   min-width: 160px;
-  height: 28px;
-  padding: 0 9px;
-  border-radius: var(--r-sm);
+  height: 36px;
+  padding: 0 13px;
+  border-radius: 11px;
   border: 0;
-  background: var(--surface-input);
-  box-shadow: var(--elev-input);
+  background: var(--glass-pill);
+  box-shadow: none;
   color: var(--glass-ink);
-  font-size: 0.78rem;
+  font-size: 0.84rem;
   outline: none;
 }
 .scene-desc-input:focus {
   box-shadow: inset 0 0 0 1.5px var(--glass-link);
-}
-.scene-trigger-seg {
-  display: inline-flex;
-  padding: 2px;
-  border-radius: 999px;
-  background: var(--glass-pill);
-  border: 0;
-  flex: none;
-}
-.scene-trigger-seg button {
-  height: 24px;
-  padding: 0 10px;
-  border-radius: 999px;
-  font-size: 0.72rem;
-  font-weight: 600;
-  color: var(--glass-sub);
-  white-space: nowrap;
-}
-.scene-trigger-seg button[aria-pressed='true'] {
-  background: var(--glass-cta-bg);
-  color: var(--glass-cta-ink);
-}
-.builtin-trigger-note {
-  width: 100%;
-  font-size: 0.73rem;
-  color: var(--glass-sub);
-  padding: 2px 4px 0;
 }
 .studio-header {
   display: flex;
@@ -882,14 +848,14 @@ onBeforeUnmount(() => {
   min-width: 0;
 }
 .studio-title-input {
-  height: 32px;
+  height: 36px;
   min-width: 140px;
   max-width: 240px;
   flex: 1 1 150px;
-  padding: 0 12px;
-  border-radius: var(--r-ctrl);
+  padding: 0 13px;
+  border-radius: 11px;
   border: 0;
-  background: var(--surface-input);
+  background: var(--glass-pill);
   box-shadow: var(--elev-input);
   color: var(--glass-strong);
   font-size: 0.9rem;
@@ -1018,35 +984,11 @@ onBeforeUnmount(() => {
 .opt-check {
   display: flex;
   align-items: center;
-  gap: 8px;
+  justify-content: space-between;
+  gap: 12px;
   font-size: 0.79rem;
   color: var(--glass-ink);
   cursor: pointer;
-}
-.studio-root input[type='checkbox'] {
-  appearance: none;
-  cursor: pointer;
-  display: grid;
-  place-items: center;
-  width: 16px;
-  height: 16px;
-  margin: 0;
-  border-radius: 5px;
-  border: 1px solid var(--glass-border-strong);
-  background: var(--glass-pill);
-  color: var(--glass-cta-ink);
-}
-.studio-root input[type='checkbox']:checked {
-  background: var(--glass-cta-bg);
-  border-color: transparent;
-}
-.studio-root input[type='checkbox']:checked::after {
-  content: '';
-  width: 8px;
-  height: 4px;
-  border: solid currentColor;
-  border-width: 0 0 2px 2px;
-  transform: translateY(-1px) rotate(-45deg);
 }
 .sim-bar {
   display: flex;

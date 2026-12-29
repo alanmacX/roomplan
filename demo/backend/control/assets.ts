@@ -30,6 +30,8 @@ import {
 import { check_edit_permission } from './projection.ts';
 import { _find_item } from './service.ts';
 import { get_types, ensure_defaults, valid_cap_value } from '../device/registry.ts';
+import { deriveGeofenceZone } from '../device/contract.ts';
+import { member_event } from '../strategy/household.ts';
 import { normalize_member_profile } from '../data/profiles.ts';
 export function replace_plan(
   home: Home,
@@ -528,6 +530,117 @@ export function update_device(
       changed.push('已解除手动锁定');
     }
   }
+  const tspec = get_types(home)[obj.type] ?? {};
+  const deferredMemberEvents: Array<{ memberId: string; event: string }> = [];
+  if (contains(body, 'telemetry') && isRow(body.telemetry)) {
+    const patch = body.telemetry;
+    const readCaps: Row = tspec.read_caps ?? {};
+    const defaults: Row = tspec.telemetry_defaults ?? {};
+    const prevDist = Number(obj.distance_m ?? defaults.distance_m ?? 20);
+    const prevToward = Boolean(obj.moving_toward_home ?? defaults.moving_toward_home ?? false);
+    const prevStage = String(obj.sleep_stage ?? defaults.sleep_stage ?? '清醒');
+    if (contains(patch, 'owner_member')) {
+      const nextOwner = patch.owner_member ? String(patch.owner_member) : '';
+      if (!nextOwner || (m.members ?? []).some((mb: Row) => mb.id === nextOwner)) {
+        obj.owner_member = nextOwner || null;
+        changed.push('更新绑定成员');
+      }
+    }
+    for (const [tk, rawVal] of entries(patch)) {
+      if (tk === 'owner_member' || tk === 'online') continue;
+      if (!Object.hasOwn(readCaps, tk) && !Object.hasOwn(defaults, tk)) continue;
+      const dom = readCaps[tk];
+      let val: any = rawVal;
+      if (Array.isArray(dom) && dom.length >= 2) {
+        if (typeof dom[0] === 'boolean') {
+          val = Boolean(rawVal);
+        } else if (typeof dom[0] === 'number') {
+          const n = numeric(rawVal);
+          if (!Number.isFinite(n)) continue;
+          val = Math.min(dom[1], Math.max(dom[0], Math.round(n * 10) / 10));
+        } else if (typeof dom[0] === 'string') {
+          if (tk === 'last_unlock_member') {
+            val = String(rawVal ?? '').slice(0, 64);
+          } else if (!dom.includes(String(rawVal))) {
+            continue;
+          } else {
+            val = String(rawVal);
+          }
+        }
+      }
+      obj[tk] = val;
+      changed.push(`${tspec.read_meta?.[tk]?.label || tk}=${val}`);
+    }
+    if (obj.type === 'phone_tracker') {
+      const dist = Number(obj.distance_m ?? 20);
+      const toward = Boolean(obj.moving_toward_home ?? false);
+      obj.zone = deriveGeofenceZone(dist, toward);
+      const ownerId = obj.owner_member;
+      if (ownerId && (m.members ?? []).some((mb: Row) => mb.id === ownerId)) {
+        if (prevDist > 80 && dist <= 80) {
+          deferredMemberEvents.push({ memberId: ownerId, event: 'arrive' });
+        } else if ((prevDist > 1500 || !prevToward) && dist <= 1500 && dist > 80 && toward) {
+          deferredMemberEvents.push({ memberId: ownerId, event: 'arriving' });
+        } else if (prevDist < 300 && dist >= 300 && !toward) {
+          deferredMemberEvents.push({ memberId: ownerId, event: 'leave' });
+        }
+      }
+    } else if (obj.type === 'bed_sensor') {
+      if (patch.in_bed === false) {
+        obj.sleep_stage = '清醒';
+      } else if (['浅睡', '深睡'].includes(String(patch.sleep_stage ?? ''))) {
+        obj.in_bed = true;
+      }
+      const nextStage = String(obj.sleep_stage ?? '清醒');
+      const ownerId = obj.owner_member;
+      if (ownerId && (m.members ?? []).some((mb: Row) => mb.id === ownerId)) {
+        if (prevStage === '清醒' && ['浅睡', '深睡'].includes(nextStage)) {
+          deferredMemberEvents.push({ memberId: ownerId, event: 'sleep' });
+        } else if (prevStage !== '清醒' && nextStage === '清醒' && patch.in_bed === false) {
+          deferredMemberEvents.push({ memberId: ownerId, event: 'wake' });
+        }
+      }
+    }
+  }
+  if (contains(body, 'trigger_event') && isRow(body.trigger_event)) {
+    const ev = body.trigger_event;
+    const nowMs = Date.now();
+    if (ev.kind === 'button_press' && obj.type === 'wireless_button') {
+      const action = String(ev.action ?? '单击');
+      if (!['单击', '双击', '长按', '旋转'].includes(action)) {
+        throw new Problem('不支持的按键动作。');
+      }
+      obj.last_action = action;
+      m.studioEvents = [
+        ...(m.studioEvents ?? []),
+        { event: 'button_press', device_id: obj.id, action, at: nowMs },
+      ].slice(-20);
+      changed.push(`触发${action}`);
+    } else if (ev.kind === 'lock_unlock' && obj.type === 'lock') {
+      const method = String(ev.method ?? '指纹');
+      if (!['指纹', '人脸', 'NFC', '密码', '钥匙', 'App'].includes(method)) {
+        throw new Problem('不支持的开锁方式。');
+      }
+      const members = m.members ?? [];
+      const member =
+        members.find((mb: Row) => mb.id === ev.member_id) ??
+        members.find((mb: Row) => mb.id === m.active_member_id) ??
+        members[0];
+      const memberId = member?.id ?? '';
+      const memberName = member?.name ?? '成员';
+      obj.locked = false;
+      obj.last_unlock_method = method;
+      obj.last_unlock_member = memberId;
+      m.studioEvents = [
+        ...(m.studioEvents ?? []),
+        { event: 'lock_unlock', device_id: obj.id, member_id: memberId, method, at: nowMs },
+      ].slice(-20);
+      changed.push(`${memberName}通过${method}开锁`);
+      if (member && member.presence !== 'home') {
+        deferredMemberEvents.push({ memberId: member.id, event: 'arrive' });
+      }
+    }
+  }
   if (hasValue(changed)) {
     m.rev += 1;
     home.repo.record_event(key, obj.id, 'ok', `${obj.name} · ${changed.join('，')}`, undefined, 'layout');
@@ -535,6 +648,13 @@ export function update_device(
       on_after_change(key, m);
     }
     home.repo.write_model(key, m);
+    for (const de of deferredMemberEvents) {
+      try {
+        member_event(home, key, m, de.memberId, de.event, role, false);
+      } catch {
+        // Ignore non-fatal member event bridge failure in simulation mode
+      }
+    }
   }
   return obj;
 }

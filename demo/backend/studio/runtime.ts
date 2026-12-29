@@ -2,29 +2,47 @@ import { type NodeBlock as Block, child, indexWorkspace } from '../../shared/pro
 import { type Row, type Home, Problem, room_for_item } from '../domain.ts';
 import { is_room_private } from '../control/projection.ts';
 import { get_types, valid_cap_value } from '../device/registry.ts';
-import { readDeviceCapability } from '../device/contract.ts';
+import { readDeviceCapability, readDeviceCapabilitySafe } from '../device/contract.ts';
 import { execute_action_batch } from '../control/service.ts';
 import { _conditions_match } from '../strategy/automation.ts';
 import { _current_hour } from '../strategy/climate.ts';
 import { _item_matches_scope, trigger_scene } from '../strategy/scenes.ts';
+import { type ArbitrationIntent, pushAutomationNotice } from './arbiter.ts';
+
+const OFFLINE_UNAVAILABLE = Symbol('offline_unavailable');
+const toBool = (x: any) => (x === OFFLINE_UNAVAILABLE ? false : Boolean(x));
 
 const operations: Record<string, (a: any, b: any) => any> = {
-  ADD: (a, b) => Number(a) + Number(b),
-  MINUS: (a, b) => a - b,
-  MULTIPLY: (a, b) => a * b,
+  ADD: (a, b) => {
+    if (a === OFFLINE_UNAVAILABLE || b === OFFLINE_UNAVAILABLE) throw Error('目标设备离线，无法参与数值计算');
+    return Number(a) + Number(b);
+  },
+  MINUS: (a, b) => {
+    if (a === OFFLINE_UNAVAILABLE || b === OFFLINE_UNAVAILABLE) throw Error('目标设备离线，无法参与数值计算');
+    return a - b;
+  },
+  MULTIPLY: (a, b) => {
+    if (a === OFFLINE_UNAVAILABLE || b === OFFLINE_UNAVAILABLE) throw Error('目标设备离线，无法参与数值计算');
+    return a * b;
+  },
   DIVIDE: (a, b) => {
+    if (a === OFFLINE_UNAVAILABLE || b === OFFLINE_UNAVAILABLE) throw Error('目标设备离线，无法参与数值计算');
     if (Number(b) === 0) throw Error('除数不能为 0');
     return Number(a) / Number(b);
   },
-  POWER: (a, b) => a ** b,
-  EQ: (a, b) => a === b,
-  NEQ: (a, b) => a !== b,
-  LT: (a, b) => a < b,
-  LTE: (a, b) => a <= b,
-  GT: (a, b) => a > b,
-  GTE: (a, b) => a >= b,
+  POWER: (a, b) => {
+    if (a === OFFLINE_UNAVAILABLE || b === OFFLINE_UNAVAILABLE) throw Error('目标设备离线，无法参与数值计算');
+    return a ** b;
+  },
+  EQ: (a, b) => (a === OFFLINE_UNAVAILABLE || b === OFFLINE_UNAVAILABLE ? false : a === b),
+  NEQ: (a, b) => (a === OFFLINE_UNAVAILABLE || b === OFFLINE_UNAVAILABLE ? false : a !== b),
+  LT: (a, b) => (a === OFFLINE_UNAVAILABLE || b === OFFLINE_UNAVAILABLE ? false : a < b),
+  LTE: (a, b) => (a === OFFLINE_UNAVAILABLE || b === OFFLINE_UNAVAILABLE ? false : a <= b),
+  GT: (a, b) => (a === OFFLINE_UNAVAILABLE || b === OFFLINE_UNAVAILABLE ? false : a > b),
+  GTE: (a, b) => (a === OFFLINE_UNAVAILABLE || b === OFFLINE_UNAVAILABLE ? false : a >= b),
 };
 function verify(v: any) {
+  if (v === OFFLINE_UNAVAILABLE) return v;
   if (typeof v === 'boolean' || Number.isFinite(v) || (typeof v === 'string' && v.length <= 512)) return v;
   throw Error('无效数值或找不到数据');
 }
@@ -104,6 +122,10 @@ export function advance(home: Home, key: string, m: Row, s: Row, time: number, m
         const state = slot(n.id),
           next = read(n.type === 'changed' ? 'VALUE' : 'A'),
           expected = n.type === 'changed_to' ? read('B') : null;
+        if (next === OFFLINE_UNAVAILABLE) {
+          v = false;
+          break;
+        }
         v =
           Object.hasOwn(state, 'last') && state.last !== next && (n.type === 'changed' || expected === next);
         state.last = next;
@@ -112,14 +134,20 @@ export function advance(home: Home, key: string, m: Row, s: Row, time: number, m
       }
       case 'held': {
         const state = slot(n.id);
-        if (!read('IF')) delete state.since;
+        if (!toBool(read('IF'))) delete state.since;
         else state.since ??= time;
         v = state.since != null && time - state.since >= f.SECONDS * 1000;
         break;
       }
       case 'between': {
-        const x = read('VALUE');
-        v = x >= read('MIN') && x <= read('MAX');
+        const x = read('VALUE'),
+          lo = read('MIN'),
+          hi = read('MAX');
+        if (x === OFFLINE_UNAVAILABLE || lo === OFFLINE_UNAVAILABLE || hi === OFFLINE_UNAVAILABLE) {
+          v = false;
+          break;
+        }
+        v = x >= lo && x <= hi;
         break;
       }
       case 'member_state': {
@@ -156,6 +184,114 @@ export function advance(home: Home, key: string, m: Row, s: Row, time: number, m
         }
         break;
       }
+      case 'geofence_distance': {
+        const who = String(f.WHO ?? 'any');
+        const op = String(f.OP ?? 'LTE');
+        const meters = Number(f.METERS ?? 1500);
+        const dir = String(f.DIR ?? 'any');
+        const trackers = (m.plan?.items ?? []).filter(
+          (it: Row) =>
+            it.type === 'phone_tracker' &&
+            it.sim_fault !== 'offline' &&
+            it.sim_fault !== 'timeout' &&
+            (who === 'any' || who === 'all' || it.owner_member === who),
+        );
+        const samples: Array<{ d: number; toward: boolean }> = trackers.length
+          ? trackers.map((t: Row) => ({
+              d: Number(t.distance_m ?? 20),
+              toward: Boolean(t.moving_toward_home ?? false),
+            }))
+          : (m.members ?? [])
+              .filter((mb: Row) => who === 'any' || who === 'all' || mb.id === who)
+              .map((mb: Row) =>
+                mb.presence === 'home'
+                  ? { d: 15, toward: false }
+                  : mb.presence === 'arriving'
+                    ? { d: 800, toward: true }
+                    : { d: 3200, toward: false },
+              );
+        const matchOne = (s: { d: number; toward: boolean }) => {
+          const distOk = op === 'GTE' ? s.d >= meters : s.d <= meters;
+          const dirOk = dir === 'any' ? true : dir === 'approaching' ? s.toward === true : s.toward === false;
+          return distOk && dirOk;
+        };
+        v = who === 'all' ? samples.length > 0 && samples.every(matchOne) : samples.some(matchOne);
+        break;
+      }
+      case 'lock_unlock': {
+        const state = slot(n.id);
+        const who = String(f.WHO ?? 'any');
+        const method = String(f.METHOD ?? 'any');
+        const event = events.findLast(
+          (e) =>
+            e.event === 'lock_unlock' &&
+            (who === 'any' || e.member_id === who) &&
+            (method === 'any' || e.method === method) &&
+            time >= e.at &&
+            time - e.at < 5000 &&
+            e.at > (state.at ?? 0),
+        );
+        v = !!event;
+        if (event) {
+          state.at = event.at;
+          pulse = true;
+        }
+        break;
+      }
+      case 'button_press': {
+        const state = slot(n.id);
+        const targetId = String(f.ID ?? 'any');
+        const action = String(f.ACTION ?? '单击');
+        const event = events.findLast(
+          (e) =>
+            e.event === 'button_press' &&
+            (targetId === 'any' || e.device_id === targetId) &&
+            e.action === action &&
+            time >= e.at &&
+            time - e.at < 5000 &&
+            e.at > (state.at ?? 0),
+        );
+        v = !!event;
+        if (event) {
+          state.at = event.at;
+          pulse = true;
+        }
+        break;
+      }
+      case 'sleep_detect': {
+        const who = String(f.WHO ?? 'any');
+        const want = String(f.STATE ?? 'asleep');
+        const memberObj = (m.members ?? []).find((mb: Row) => mb.id === who);
+        const bedSensors = (m.plan?.items ?? []).filter(
+          (it: Row) =>
+            it.type === 'bed_sensor' &&
+            it.sim_fault !== 'offline' &&
+            it.sim_fault !== 'timeout' &&
+            (who === 'any' ||
+              who === 'all' ||
+              it.owner_member === who ||
+              (memberObj?.bedroom_id && room_for_item(m.plan, it)?.id === memberObj.bedroom_id)),
+        );
+        const samples: Array<{ in_bed: boolean; stage: string }> = bedSensors.length
+          ? bedSensors.map((bs: Row) => ({
+              in_bed: Boolean(bs.in_bed ?? false),
+              stage: String(bs.sleep_stage ?? '清醒'),
+            }))
+          : (m.members ?? [])
+              .filter((mb: Row) => who === 'any' || who === 'all' || mb.id === who)
+              .map((mb: Row) =>
+                mb.sleeping ? { in_bed: true, stage: '浅睡' } : { in_bed: false, stage: '清醒' },
+              );
+        const matchOne = (s: { in_bed: boolean; stage: string }) => {
+          if (want === 'in_bed') return s.in_bed;
+          if (want === 'asleep') return s.in_bed && (s.stage === '浅睡' || s.stage === '深睡');
+          if (want === 'deep_sleep') return s.in_bed && s.stage === '深睡';
+          if (want === 'out_of_bed') return !s.in_bed;
+          return false;
+        };
+        v = who === 'all' ? samples.length > 0 && samples.every(matchOne) : samples.some(matchOne);
+        break;
+      }
       case 'family_state':
         v = _conditions_match(
           m,
@@ -181,13 +317,15 @@ export function advance(home: Home, key: string, m: Row, s: Row, time: number, m
       case 'variables_get':
         v = get(local, f.VAR.id) ?? get(s.vars, f.VAR.id) ?? 0;
         break;
-      case 'logic_negate':
-        v = !read('BOOL');
+      case 'logic_negate': {
+        const operand = read('BOOL');
+        v = operand === OFFLINE_UNAVAILABLE ? false : !operand;
         break;
+      }
       case 'logic_operation':
         {
-          const a = read('A'),
-            b = read('B');
+          const a = toBool(read('A')),
+            b = toBool(read('B'));
           v = f.OP === 'AND' ? a && b : a || b;
         }
         break;
@@ -210,12 +348,48 @@ export function advance(home: Home, key: string, m: Row, s: Row, time: number, m
         break;
       case 'read_device': {
         const item = m.plan.items.find((i) => i.id === f.ID);
-        v = readDeviceCapability(home, m, item, f.CAP);
+        if (s.strictOfflineProbe === true) {
+          v = readDeviceCapability(home, m, item, f.CAP);
+        } else {
+          const res = readDeviceCapabilitySafe(home, m, item, f.CAP);
+          if (res.degraded && res.reason) {
+            note(res.reason);
+            if (!debug) {
+              if (
+                pushAutomationNotice(
+                  m,
+                  s.noticeHost ?? s,
+                  `sensor_degraded:${item?.id ?? f.ID}`,
+                  res.reason,
+                  time,
+                )
+              ) {
+                dirty = true;
+              }
+            }
+          }
+          if (!res.ok) {
+            if (res.reason) note(res.reason);
+            v = OFFLINE_UNAVAILABLE;
+          } else {
+            v = res.value;
+          }
+        }
         break;
       }
       case 'meter':
-        v = (f.ID === '*' ? s.total : get(s.devices, f.ID))?.[f.KEY];
+        v = (f.ID === '*' ? s.total : get(s.devices ?? {}, f.ID))?.[f.KEY];
         break;
+      case 'energy_state': {
+        const tot = s.total ?? {};
+        const devs = Object.values<Row>(s.devices ?? {});
+        if (f.KEY === 'over_threshold') v = Boolean(tot.over_threshold ?? Number(tot.watts ?? 0) >= Number(s.threshold ?? 2500));
+        else if (f.KEY === 'over_budget') v = Boolean(tot.over_budget ?? Number(tot.kwh ?? 0) >= Number(s.daily_budget ?? 15));
+        else if (f.KEY === 'has_waste') v = Boolean(tot.has_waste ?? devs.some((d) => d.waste));
+        else if (f.KEY === 'any_low_battery') v = Boolean(tot.any_low_battery ?? devs.some((d) => d.capacity && d.battery <= 20));
+        else v = false;
+        break;
+      }
       case 'sun_event': {
         const [rise, set] = seasonSun[m.climate?.season] ?? [6 * 60 + 30, 18 * 60];
         const base = f.EVENT === 'sunrise' ? rise : set;
@@ -238,7 +412,9 @@ export function advance(home: Home, key: string, m: Row, s: Row, time: number, m
         break;
       }
       case 'math_unary': {
-        const x = Number(read('NUM'));
+        const raw = read('NUM');
+        if (raw === OFFLINE_UNAVAILABLE) throw Error('目标设备离线，无法参与数值计算');
+        const x = Number(raw);
         if (f.OP === 'ROUND') v = Math.round(x);
         else if (f.OP === 'FLOOR') v = Math.floor(x);
         else if (f.OP === 'CEIL') v = Math.ceil(x);
@@ -248,9 +424,15 @@ export function advance(home: Home, key: string, m: Row, s: Row, time: number, m
         break;
       }
       case 'math_clamp': {
-        const x = Number(read('VALUE'));
-        const lo = Number(read('MIN'));
-        const hi = Number(read('MAX'));
+        const rawX = read('VALUE'),
+          rawLo = read('MIN'),
+          rawHi = read('MAX');
+        if (rawX === OFFLINE_UNAVAILABLE || rawLo === OFFLINE_UNAVAILABLE || rawHi === OFFLINE_UNAVAILABLE) {
+          throw Error('目标设备离线，无法参与数值计算');
+        }
+        const x = Number(rawX);
+        const lo = Number(rawLo);
+        const hi = Number(rawHi);
         v = Math.min(hi, Math.max(lo, x));
         break;
       }
@@ -288,14 +470,14 @@ export function advance(home: Home, key: string, m: Row, s: Row, time: number, m
               sharedVars[cf.NAME] = verify(value(child(cur, 'VALUE'), fnLocal));
             } else if (cur.type === 'controls_if') {
               let i = 0;
-              while (child(cur, 'IF' + i) && !value(child(cur, 'IF' + i), fnLocal)) i++;
+              while (child(cur, 'IF' + i) && !toBool(value(child(cur, 'IF' + i), fnLocal))) i++;
               runSync(child(cur, child(cur, 'IF' + i) ? 'DO' + i : 'ELSE'), depth + 1);
             } else if (cur.type === 'controls_repeat_ext') {
               const times = Math.min(200, Math.max(0, Math.floor(Number(value(child(cur, 'TIMES'), fnLocal)))));
               for (let i = 0; i < times; i++) runSync(child(cur, 'DO'), depth + 1);
             } else if (cur.type === 'controls_whileUntil') {
               let loops = 0;
-              while (!!value(child(cur, 'BOOL'), fnLocal) !== (cf.MODE === 'UNTIL')) {
+              while (toBool(value(child(cur, 'BOOL'), fnLocal)) !== (cf.MODE === 'UNTIL')) {
                 if (++loops > 200) throw Error('循环步数超限');
                 runSync(child(cur, 'DO'), depth + 1);
               }
@@ -311,7 +493,7 @@ export function advance(home: Home, key: string, m: Row, s: Row, time: number, m
     }
     current = n.id;
     const out = verify(v);
-    recordEval(n.id, out);
+    recordEval(n.id, out === OFFLINE_UNAVAILABLE ? '离线不可用' : out, out === OFFLINE_UNAVAILABLE ? false : undefined);
     return out;
   }
   const isSceneFlow = roots.some((r) => r.type === 'manual');
@@ -329,6 +511,19 @@ export function advance(home: Home, key: string, m: Row, s: Row, time: number, m
       });
     }
   }
+  const runSnapshots: Record<string, Row> = {};
+  const SNAP_KEYS = ['power', 'level', 'color_temp', 'target', 'mode', 'fan_speed', 'position', 'volume'];
+  function captureSnapshot(deviceId: string) {
+    if (runSnapshots[deviceId]) return;
+    const item = m.plan.items.find((i) => i.id === deviceId);
+    if (!item) return;
+    const snap: Row = {};
+    for (const k of SNAP_KEYS) {
+      if (item[k] !== undefined) snap[k] = item[k];
+    }
+    runSnapshots[deviceId] = snap;
+  }
+
   function filterActionsForPolicy(actions: Row[], isGroup = false): Row[] {
     const types = get_types(home);
     const out: Row[] = [];
@@ -342,6 +537,19 @@ export function advance(home: Home, key: string, m: Row, s: Row, time: number, m
         const msg = `设备故障/离线，已跳过 · ${item.name}`;
         note(msg);
         recordBlocked(item, act, 'sim_fault', msg);
+        if (!debug) {
+          if (
+            pushAutomationNotice(
+              m,
+              s.noticeHost ?? s,
+              `offline:${item.id}`,
+              `设备「${item.name}」离线，规则「${s.ruleMeta?.name ?? '自动化'}」未能生效`,
+              time,
+            )
+          ) {
+            dirty = true;
+          }
+        }
         continue;
       }
       const ov = m.device_overrides?.[item.id];
@@ -397,6 +605,51 @@ export function advance(home: Home, key: string, m: Row, s: Row, time: number, m
     return out;
   }
 
+  const intentCollector: ArbitrationIntent[] | null =
+    !debug && Array.isArray(s.intentCollector) ? s.intentCollector : null;
+  function scopeToLevel(scope?: string): 0 | 1 | 2 | 3 {
+    if (!scope || scope === 'whole_home') return 0;
+    if (scope.startsWith('room:')) return 2;
+    return 1;
+  }
+  function emitActions(actions: Row[], scopeLevel: 0 | 1 | 2 | 3, isGroup = false): Row[] {
+    const allowed = filterActionsForPolicy(actions, isGroup);
+    if (!allowed.length) return [];
+    if (intentCollector) {
+      const ruleId = String(s.ruleMeta?.id ?? 'program');
+      const ruleName = String(s.ruleMeta?.name ?? '自动化');
+      const isCustom = !s.ruleMeta?.builtin;
+      for (const act of allowed) {
+        // Apply to this rule's isolated evalModel so sequential steps inside the same rule
+        // (e.g. device_multi -> step_device, set_device -> restore_device) observe prior writes,
+        // without mutating baseModel or other concurrent rules.
+        const localItem = m.plan.items.find((i: Row) => i.id === act.deviceId);
+        if (localItem) localItem[act.capability] = act.value;
+        const intent: ArbitrationIntent = {
+          deviceId: act.deviceId,
+          capability: act.capability,
+          value: act.value,
+          ruleId,
+          ruleName,
+          scopeLevel,
+          isCustom,
+          isSceneFlow,
+          manualPolicy,
+          isGroup,
+        };
+        const existingIdx = intentCollector.findIndex(
+          (x) => x.ruleId === ruleId && x.deviceId === act.deviceId && x.capability === act.capability,
+        );
+        if (existingIdx >= 0) intentCollector[existingIdx] = intent;
+        else intentCollector.push(intent);
+      }
+      return allowed;
+    }
+    execute_action_batch(home, key, m, allowed, 'admin', 'strategy', '自动化');
+    dirty = true;
+    return allowed;
+  }
+
   function queue(id: string, local: Row = {}, parent?: number) {
     if (jobs.length >= 32) throw Error('并行任务过多');
     jobs.push({ uid: ++s.serial, stack: [{ id, local }], parent, wake: 0, steps: 0 });
@@ -411,7 +664,7 @@ export function advance(home: Home, key: string, m: Row, s: Row, time: number, m
       if (root.type === 'when' && !manual) {
         current = root.id;
         pulse = false;
-        const match = !!value(child(root, 'IF'), {});
+        const match = toBool(value(child(root, 'IF'), {}));
         current = root.id;
         recordEval(root.id, match ? '已满足' : '未满足', match);
         if (debug) {
@@ -452,7 +705,7 @@ export function advance(home: Home, key: string, m: Row, s: Row, time: number, m
         guard(n);
         if (!n.disabledReasons?.length && n.type === 'wait_until') {
           const ready =
-            (frame.deadline == null || time < frame.deadline) && value(child(n, 'IF'), frame.local);
+            (frame.deadline == null || time < frame.deadline) && toBool(value(child(n, 'IF'), frame.local));
           if (!ready) {
             frame.deadline ??= time + n.fields!.SECONDS * 1000;
             if (time >= frame.deadline) {
@@ -504,6 +757,7 @@ export function advance(home: Home, key: string, m: Row, s: Row, time: number, m
           step_device: '微调设备',
           set_security: '安防状态',
           set_room_policy: '房间策略',
+          energy_shed: '节能降载',
           procedures_callnoreturn: n.extraState?.name,
         };
         if (!['set_device', 'notify', 'device_multi'].includes(n.type)) note(f.NAME ?? title[n.type] ?? n.type);
@@ -515,7 +769,7 @@ export function advance(home: Home, key: string, m: Row, s: Row, time: number, m
           case 'wait_until':
             break;
           case 'guard':
-            if (!read('IF')) {
+            if (!toBool(read('IF'))) {
               recordEval(n.id, '已停止', false);
               job.stack = [];
             }
@@ -561,7 +815,7 @@ export function advance(home: Home, key: string, m: Row, s: Row, time: number, m
           }
           case 'controls_if': {
             let i = 0;
-            while (child(n, 'IF' + i) && !read('IF' + i)) i++;
+            while (child(n, 'IF' + i) && !toBool(read('IF' + i))) i++;
             const k = child(n, 'IF' + i) ? 'DO' + i : 'ELSE';
             note(k === 'ELSE' ? '否则' : '✓');
             recordEval(n.id, k === 'ELSE' ? '执行否则' : `命中分支 ${i + 1}`, k !== 'ELSE');
@@ -572,7 +826,7 @@ export function advance(home: Home, key: string, m: Row, s: Row, time: number, m
           case 'controls_whileUntil': {
             const repeat = n.type === 'controls_repeat_ext';
             const count = repeat ? (frame.left ?? Math.floor(read('TIMES'))) : 0;
-            if (repeat ? count > 0 : !!read('BOOL') !== (f.MODE === 'UNTIL')) {
+            if (repeat ? count > 0 : toBool(read('BOOL')) !== (f.MODE === 'UNTIL')) {
               if (n.next?.block) job.stack.pop();
               job.stack.push({ ...frame, left: count - 1 });
               push(child(n, 'DO'));
@@ -623,11 +877,7 @@ export function advance(home: Home, key: string, m: Row, s: Row, time: number, m
                 );
               })
               .map((i) => ({ deviceId: i.id, capability: f.CAP, value: v }));
-            const allowed = filterActionsForPolicy(actions, true);
-            if (allowed.length) {
-              execute_action_batch(home, key, m, allowed, 'admin', 'strategy', '自动化');
-              dirty = true;
-            }
+            const allowed = emitActions(actions, scopeToLevel(f.SCOPE), true);
             note(allowed.length);
             break;
           }
@@ -644,11 +894,16 @@ export function advance(home: Home, key: string, m: Row, s: Row, time: number, m
             )
               throw Error('设备不存在或需要确认');
             const v = read('VALUE');
-            const allowed = filterActionsForPolicy([{ deviceId: f.ID, capability: f.CAP, value: v }]);
+            if (v === OFFLINE_UNAVAILABLE) {
+              note('来源设备离线，已跳过设定');
+              break;
+            }
+            if (intentCollector || filterActionsForPolicy([{ deviceId: f.ID, capability: f.CAP, value: v }]).length) {
+              captureSnapshot(f.ID);
+            }
+            const allowed = emitActions([{ deviceId: f.ID, capability: f.CAP, value: v }], 3);
             if (allowed.length) {
-              execute_action_batch(home, key, m, allowed, 'admin', 'strategy', '自动化');
               note(item.name + ' · ' + (spec.cap_meta?.[f.CAP]?.label || f.CAP) + ' = ' + allowed[0].value);
-              dirty = true;
             }
             break;
           }
@@ -662,11 +917,13 @@ export function advance(home: Home, key: string, m: Row, s: Row, time: number, m
             for (const cap of caps) {
               if (cap === 'locked' || !Object.hasOwn(spec.caps, cap))
                 throw Error('设备不支持该属性: ' + cap);
-              batch.push({ deviceId: f.ID, capability: cap, value: read('VAL_' + cap) });
+              const val = read('VAL_' + cap);
+              if (val === OFFLINE_UNAVAILABLE) continue;
+              batch.push({ deviceId: f.ID, capability: cap, value: val });
             }
-            const allowed = filterActionsForPolicy(batch);
+            if (batch.length) captureSnapshot(f.ID);
+            const allowed = emitActions(batch, 3);
             if (allowed.length) {
-              execute_action_batch(home, key, m, allowed, 'admin', 'strategy', '自动化');
               note(
                 item.name +
                   ' · ' +
@@ -674,7 +931,6 @@ export function advance(home: Home, key: string, m: Row, s: Row, time: number, m
                     .map((a) => `${spec.cap_meta?.[a.capability]?.label || a.capability}=${a.value}`)
                     .join('，'),
               );
-              dirty = true;
             }
             break;
           }
@@ -690,13 +946,12 @@ export function advance(home: Home, key: string, m: Row, s: Row, time: number, m
                 : null;
             if (!cap) throw Error('该设备不支持切换开关');
             const nextVal = cap === 'power' ? !item.power : Number(item.position ?? 0) > 0 ? 0 : 80;
-            const allowed = filterActionsForPolicy([{ deviceId: f.ID, capability: cap, value: nextVal }]);
+            captureSnapshot(f.ID);
+            const allowed = emitActions([{ deviceId: f.ID, capability: cap, value: nextVal }], 3);
             if (allowed.length) {
-              execute_action_batch(home, key, m, allowed, 'admin', 'strategy', '自动化');
               const fv = allowed[0].value;
               note(item.name + ' · 切换为 ' + (cap === 'power' ? (fv ? '开启' : '关闭') : fv + '%'));
               recordEval(n.id, cap === 'power' ? (fv ? '开启' : '关闭') : fv + '%', true);
-              dirty = true;
             }
             break;
           }
@@ -713,13 +968,72 @@ export function advance(home: Home, key: string, m: Row, s: Row, time: number, m
             const cur = Number(item[f.CAP] ?? meta?.default ?? min);
             const delta = Number(read('DELTA'));
             const nextVal = Math.min(max, Math.max(min, cur + (f.DIR === 'down' ? -delta : delta)));
-            const allowed = filterActionsForPolicy([{ deviceId: f.ID, capability: f.CAP, value: nextVal }]);
+            captureSnapshot(f.ID);
+            const allowed = emitActions([{ deviceId: f.ID, capability: f.CAP, value: nextVal }], 3);
             if (allowed.length) {
-              execute_action_batch(home, key, m, allowed, 'admin', 'strategy', '自动化');
               note(`${item.name} · ${meta?.label || f.CAP} → ${allowed[0].value}${meta?.unit || ''}`);
               recordEval(n.id, `${allowed[0].value}${meta?.unit || ''}`, true);
-              dirty = true;
             }
+            break;
+          }
+          case 'ramp_device': {
+            const item = m.plan.items.find((i) => i.id === f.ID);
+            const spec = get_types(home)[item?.type];
+            if (!item || !spec || spec.risk_level === 'high' || item.type === 'lock' || f.CAP === 'locked')
+              throw Error('设备不存在或需要确认');
+            const meta = spec.cap_meta?.[f.CAP];
+            const dom = spec.caps?.[f.CAP];
+            if (!dom || typeof dom[0] !== 'number') throw Error('该属性不支持渐变调节');
+            const min = meta?.min ?? dom[0];
+            const max = meta?.max ?? dom[1];
+            const sec = Number(read('SECONDS'));
+            if (!Number.isFinite(sec) || sec < 1 || sec > 3600) throw Error('渐变时长需在 1 ~ 3600 秒内');
+            const targetVal = Math.min(max, Math.max(min, Number(read('VALUE'))));
+            const batch: Row[] = [{ deviceId: f.ID, capability: f.CAP, value: targetVal }];
+            if (f.CAP === 'level' && targetVal > 0 && !item.power && Object.hasOwn(spec.caps, 'power')) {
+              batch.unshift({ deviceId: f.ID, capability: 'power', value: true });
+            }
+            captureSnapshot(f.ID);
+            const allowed = emitActions(batch, 3);
+            if (allowed.length) {
+              note(`${item.name} · ${meta?.label || f.CAP} 在 ${sec} 秒内渐变 → ${targetVal}${meta?.unit || ''}`);
+              recordEval(n.id, `${targetVal}${meta?.unit || ''}`, true);
+            }
+            break;
+          }
+          case 'restore_device': {
+            const item = m.plan.items.find((i) => i.id === f.ID);
+            const spec = get_types(home)[item?.type];
+            if (!item || !spec || spec.risk_level === 'high' || item.type === 'lock')
+              throw Error('设备不存在或需要确认');
+            const prev = runSnapshots[f.ID];
+            if (!prev) {
+              note(`${item.name} · 本次运行前未改动，无需恢复`);
+              recordEval(n.id, '无变更', true);
+              break;
+            }
+            const batch: Row[] = Object.entries(prev)
+              .filter(([k, v]) => Object.hasOwn(spec.caps, k) && k !== 'locked' && item[k] !== v)
+              .map(([k, v]) => ({ deviceId: f.ID, capability: k, value: v }));
+            if (!batch.length) {
+              note(`${item.name} · 状态与触发前一致，无需恢复`);
+              recordEval(n.id, '无需恢复', true);
+              break;
+            }
+            const allowed = emitActions(batch, 3);
+            if (allowed.length) {
+              note(`${item.name} · 已恢复触发前状态`);
+              recordEval(n.id, '已恢复', true);
+            }
+            break;
+          }
+          case 'toggle_automation': {
+            const targetRule = home.repo.read_automations(key).find((r) => r.id === f.RULE);
+            if (!targetRule) throw Error('找不到目标自动化规则');
+            const enable = f.ENABLE !== 'off';
+            home.repo.save_automation(key, targetRule.id, { ...targetRule, enabled: enable });
+            note(`${enable ? '已启用' : '已停用'}自动化 · ${targetRule.name}`);
+            recordEval(n.id, enable ? '已启用' : '已停用', true);
             break;
           }
           case 'set_security': {
@@ -747,6 +1061,60 @@ export function advance(home: Home, key: string, m: Row, s: Row, time: number, m
             recordEval(n.id, f.ACTION, true);
             break;
           }
+          case 'energy_shed': {
+            const mode = String(f.MODE ?? 'turn_off_waste');
+            const types = get_types(home);
+            const batch: Row[] = [];
+            if (mode === 'turn_off_waste') {
+              for (const item of m.plan.items) {
+                const d = s.devices?.[item.id];
+                const spec = types[item.type];
+                if (!spec || spec.risk_level === 'high' || item.type === 'lock') continue;
+                const room = room_for_item(m.plan, item);
+                const sleepers = room && (m.members ?? []).some((mb: Row) => mb.presence === 'home' && mb.sleeping && mb.bedroom_id === room.id);
+                const vacant = room && !m.occupied?.[room.id] && !room.sleep && !sleepers;
+                const isWaste = d ? Boolean(d.waste) : Boolean(item.power && vacant && ['ac', 'lamp', 'fan', 'floor_heat', 'purifier'].includes(item.type));
+                if (isWaste && item.power && Object.hasOwn(spec.caps ?? {}, 'power')) {
+                  batch.push({ deviceId: item.id, capability: 'power', value: false });
+                }
+              }
+            } else if (mode === 'shed_non_essential') {
+              for (const item of m.plan.items) {
+                const spec = types[item.type];
+                if (!spec || spec.risk_level === 'high' || !item.power) continue;
+                if (['floor_heat', 'dehumidifier', 'purifier'].includes(item.type) && Object.hasOwn(spec.caps ?? {}, 'power')) {
+                  batch.push({ deviceId: item.id, capability: 'power', value: false });
+                } else if (item.type === 'ac' && Object.hasOwn(spec.caps ?? {}, 'target')) {
+                  const [lo, hi] = spec.caps.target;
+                  const delta = item.mode === '制热' ? -2 : 2;
+                  const next = Math.min(hi, Math.max(lo, Number(item.target ?? 25) + delta));
+                  if (next !== item.target) batch.push({ deviceId: item.id, capability: 'target', value: next });
+                }
+              }
+            } else if (mode === 'eco_hvac') {
+              for (const item of m.plan.items) {
+                const spec = types[item.type];
+                if (item.type !== 'ac' || !item.power || !Object.hasOwn(spec?.caps ?? {}, 'target')) continue;
+                const room = room_for_item(m.plan, item);
+                if (room?.sleep) continue;
+                const [lo, hi] = spec.caps.target;
+                const cur = Number(item.target ?? 25);
+                const next = item.mode === '制热' ? Math.min(cur, Math.max(lo, 20)) : Math.max(cur, Math.min(hi, 26));
+                if (next !== cur) batch.push({ deviceId: item.id, capability: 'target', value: next });
+              }
+            } else {
+              throw Error('无效节能策略');
+            }
+            const allowed = emitActions(batch, 0, true);
+            const labelMap: Record<string, string> = {
+              turn_off_waste: '关闭闲置设备',
+              shed_non_essential: '高负荷降载',
+              eco_hvac: '空调切节能',
+            };
+            note(`${labelMap[mode]} · ${allowed.length} 项`);
+            recordEval(n.id, `${allowed.length} 项`, true);
+            break;
+          }
           default:
             throw Error('需要动作');
         }
@@ -759,7 +1127,7 @@ export function advance(home: Home, key: string, m: Row, s: Row, time: number, m
       }
     }
     if (debug && jobs.length) throw Error('调试步数超限');
-    if (dirty) home.repo.write_model(key, m);
+    if (dirty && !s.deferWrite) home.repo.write_model(key, m);
   } catch (e: any) {
     throw new Problem(JSON.stringify({ id: current, message: e.message, trace: s.trace.slice(-20) }));
   }

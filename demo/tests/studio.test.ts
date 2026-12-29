@@ -150,8 +150,13 @@ test('all built-in room scopes, triggers and actions round-trip through the inte
           enabled: record.enabled,
         });
         const after = records().find((r) => r.id === saved);
-        assert.ok(!after.program);
-        for (const field of Object.keys(record).filter((k) => k !== 'customized'))
+        const isStageScene = kind === 'scenes' && ['arriving', 'home', 'away', 'sleep'].includes(record.id);
+        if (isStageScene) {
+          assert.ok(after.program?.blocks?.blocks?.some((b: any) => b.type === 'when'));
+        } else {
+          assert.ok(!after.program);
+        }
+        for (const field of Object.keys(record).filter((k) => k !== 'customized' && k !== 'auto_trigger'))
           assert.deepEqual(after[field], record[field], record.id + ':' + field);
       }
     }
@@ -730,4 +735,65 @@ test('room privacy strictly gates guest projection/access/passes and all auto be
     workspace: privGraph,
   });
   assert.ok(Object.values<any>(prev.evals).some((e) => e.value === 'private_on'));
+});
+
+test('ramp_device, restore_device, toggle_automation compile & run in sandbox; built-in scenes expose editable when triggers', (t) => {
+  const h = home(),
+    key = 'house';
+  t.after(() => h.repo.db.close());
+
+  // 1. Built-in stage scene exposes an editable `when` block when auto_trigger !== false
+  const arrivingLoad = studio(h, key, h.repo.read_model(key), { kind: 'scenes', id: 'arriving', op: 'load' });
+  const wsBlocks = arrivingLoad.workspace.blocks.blocks;
+  assert.ok(wsBlocks.some((b: any) => b.type === 'manual'));
+  assert.ok(wsBlocks.some((b: any) => b.type === 'when'));
+
+  // 2. ramp_device -> restore_device -> toggle_automation compile cleanly & execute with rollback
+  const m = h.repo.read_model(key);
+  const lamp = m.plan.items.find((i: any) => i.type === 'lamp' && i.id === 'living-lamp') ?? m.plan.items.find((i: any) => i.type === 'lamp');
+  assert.ok(lamp);
+  lamp.power = true;
+  lamp.level = 20;
+  h.repo.write_model(key, m);
+  const targetRule = h.repo.read_automations(key)[0];
+  assert.ok(targetRule);
+
+  const origEnabled = targetRule.enabled;
+  const flow = workspace(
+    block(
+      'manual',
+      { NAME: '渐亮并还原演示' },
+      {},
+      block(
+        'ramp_device',
+        { ID: lamp.id, CAP: 'level' },
+        { SECONDS: block('math_number', { NUM: 15 }), VALUE: block('math_number', { NUM: 85 }) },
+        block(
+          'restore_device',
+          { ID: lamp.id },
+          {},
+          block('toggle_automation', { ENABLE: origEnabled ? 'off' : 'on', RULE: targetRule.id }),
+        ),
+      ),
+    ),
+  );
+  const loaded = studio(h, key, m, { kind: 'scenes', id: '__new__', op: 'load' });
+  const comp = studio(h, key, m, { kind: 'scenes', id: '__new__', op: 'compile', workspace: flow, name: '渐亮并还原演示' });
+  assert.equal(comp.ok, true, JSON.stringify(comp.diagnostics));
+
+  const prev = studio(h, key, m, {
+    kind: 'scenes',
+    id: '__new__',
+    op: 'preview',
+    version: loaded.version,
+    workspace: flow,
+  });
+  assert.equal(prev.ok, true);
+  assert.ok(prev.trace.some((x: any) => String(x.message).includes('渐变')));
+  assert.ok(prev.trace.some((x: any) => String(x.message).includes('恢复触发前状态') || String(x.message).includes('无需恢复')));
+  assert.ok(prev.trace.some((x: any) => String(x.message).includes(targetRule.name)));
+
+  // Sandbox rolled back toggle_automation cleanly
+  const ruleAfter = h.repo.read_automations(key).find((r) => r.id === targetRule.id);
+  assert.equal(ruleAfter?.enabled, origEnabled);
 });

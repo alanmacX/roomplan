@@ -46,6 +46,10 @@ import {
   Minimize2,
   OctagonX,
   HeartHandshake,
+  MapPin,
+  KeyRound,
+  Radio,
+  BedDouble,
 } from 'lucide-vue-next';
 
 export type Category = 'trigger' | 'condition' | 'action' | 'control' | 'data' | 'var';
@@ -61,6 +65,10 @@ export const labels: Record<string, string> = {
   at_time: '每天定时',
   member_event: '有人回家 / 离家 / 入睡',
   person_event: '某人回家 / 离家 / 入睡',
+  geofence_distance: '距家距离（地理围栏）',
+  lock_unlock: '成员通过门锁开门',
+  button_press: '无线开关按键触发',
+  sleep_detect: '睡眠监测带状态',
   changed: '状态发生变化',
   changed_to: '状态变为指定值',
   member_state: '某位成员状态',
@@ -72,11 +80,16 @@ export const labels: Record<string, string> = {
   room_state: '房间免打扰 / 隐私',
   clock: '当前时刻 (小时)',
   meter: '功率 / 用电量',
+  energy_state: '用电 / 峰谷电 / 预算状态',
+  energy_shed: '节能降载策略',
   device_multi: '控制单台设备',
   set_device: '按表达式设置属性',
   set_group: '批量控制房间设备',
   toggle_device: '开关反转',
   step_device: '调高 / 调低',
+  ramp_device: '渐变调节（缓亮/缓暗）',
+  restore_device: '恢复设备原状',
+  toggle_automation: '启用 / 停用规则',
   scene: '启动场景',
   set_security: '切换布防状态',
   set_room_policy: '免打扰与隐私',
@@ -123,6 +136,10 @@ export const keywords: Record<string, string> = {
   at_time: '几点 定时 闹钟 每天',
   member_event: '回家 离家 入睡 起床 成员',
   person_event: '谁 爸爸 妈妈 长辈 回家 离家',
+  geofence_distance: '距离 围栏 米 快到家 回家 离家 手机 定位 GPS',
+  lock_unlock: '开门 开锁 指纹 人脸 NFC 密码 门锁 身份',
+  button_press: '无线开关 按钮 单击 双击 长按 旋转',
+  sleep_detect: '睡眠 在床 浅睡 深睡 起床 监测带',
   changed: '变化 改变 变动',
   changed_to: '变成 切换',
   member_state: '在家 离家 睡觉 成员',
@@ -133,12 +150,17 @@ export const keywords: Record<string, string> = {
   presence: '人 在场 有人 无人 传感器',
   room_state: '房间 免打扰 手动 接管 隐私 访客',
   clock: '时间 小时 钟点',
-  meter: '功耗 功率 用电 电费 电池 电量',
+  meter: '功耗 功率 用电 电费 电池 电量 预算',
+  energy_state: '功率 超上限 预算 峰电 谷电 浪费 低电量 用电',
+  energy_shed: '节能 降载 省电 关闭 闲置 空调',
   device_multi: '灯 空调 窗帘 摄像头 净化器 多个 属性',
   set_device: '灯 空调 窗帘 摄像头 开关 亮度 温度 模式',
   set_group: '全屋 卧室 客厅 批量 全部 灯光 空调 窗帘',
   toggle_device: '开关 反转 切换',
   step_device: '调高 调低 加 减 亮度 温度 偏移',
+  ramp_device: '渐变 缓亮 缓暗 唤醒 助眠 过渡 调光',
+  restore_device: '恢复 还原 复原 之前 状态 原状',
+  toggle_automation: '启用 停用 开启 关闭 自动化 规则 联动',
   scene: '观影 睡眠 回家 离家 联动',
   set_security: '安防 警戒 撤防 夜间',
   set_room_policy: '隐私 访客 开放 免打扰',
@@ -175,6 +197,10 @@ export const icons: Record<string, any> = {
   at_time: Clock3,
   member_event: UserCheck,
   person_event: UserRound,
+  geofence_distance: MapPin,
+  lock_unlock: KeyRound,
+  button_press: Radio,
+  sleep_detect: BedDouble,
   changed: RefreshCw,
   changed_to: RefreshCw,
   member_state: Users,
@@ -186,11 +212,16 @@ export const icons: Record<string, any> = {
   room_state: Settings2,
   clock: Clock3,
   meter: Activity,
+  energy_state: Zap,
+  energy_shed: Zap,
   device_multi: Sliders,
   set_device: Lightbulb,
   set_group: Layers,
   toggle_device: ToggleRight,
   step_device: ArrowUpDown,
+  ramp_device: Sunrise,
+  restore_device: RefreshCw,
+  toggle_automation: ToggleRight,
   scene: Sparkles,
   set_security: ShieldCheck,
   set_room_policy: Settings2,
@@ -228,11 +259,28 @@ export const icons: Record<string, any> = {
 export const icon = (t: string) => icons[t] ?? Sparkles;
 
 export const categoryOf = (t: string): Category => {
-  if (['manual', 'when', 'weekday', 'window', 'sun_event', 'interval', 'held', 'at_time', 'member_event', 'person_event'].includes(t))
+  if (
+    [
+      'manual',
+      'when',
+      'weekday',
+      'window',
+      'sun_event',
+      'interval',
+      'held',
+      'at_time',
+      'member_event',
+      'person_event',
+      'geofence_distance',
+      'lock_unlock',
+      'button_press',
+      'sleep_detect',
+    ].includes(t)
+  )
     return 'trigger';
-  if (['changed', 'changed_to', 'member_state', 'member_pref', 'family_state', 'read_device', 'climate', 'presence', 'room_state', 'clock', 'meter'].includes(t))
+  if (['changed', 'changed_to', 'member_state', 'member_pref', 'family_state', 'read_device', 'climate', 'presence', 'room_state', 'clock', 'meter', 'energy_state'].includes(t))
     return 'condition';
-  if (['device_multi', 'set_device', 'set_group', 'toggle_device', 'step_device', 'scene', 'set_security', 'set_room_policy', 'notify', 'show'].includes(t))
+  if (['device_multi', 'set_device', 'set_group', 'toggle_device', 'step_device', 'ramp_device', 'restore_device', 'toggle_automation', 'energy_shed', 'scene', 'set_security', 'set_room_policy', 'notify', 'show'].includes(t))
     return 'action';
   if (['controls_if', 'controls_repeat_ext', 'controls_whileUntil', 'wait', 'wait_until', 'guard', 'parallel'].includes(t))
     return 'control';
@@ -242,9 +290,14 @@ export const categoryOf = (t: string): Category => {
 };
 
 export const groups: Record<string, string[]> = {
-  常用操作: ['device_multi', 'set_group', 'toggle_device', 'step_device', 'scene', 'set_security', 'set_room_policy', 'notify'],
+  常用操作: ['device_multi', 'set_group', 'toggle_device', 'step_device', 'ramp_device', 'restore_device', 'toggle_automation', 'energy_shed', 'scene', 'set_security', 'set_room_policy', 'notify'],
   逻辑与等待: ['controls_if', 'wait', 'wait_until', 'guard', 'controls_repeat_ext', 'parallel'],
   环境与状态: [
+    'geofence_distance',
+    'lock_unlock',
+    'button_press',
+    'sleep_detect',
+    'read_device',
     'climate',
     'presence',
     'family_state',
@@ -256,12 +309,12 @@ export const groups: Record<string, string[]> = {
     'sun_event',
     'weekday',
     'held',
-    'read_device',
     'changed',
     'changed_to',
     'room_state',
     'member_pref',
     'meter',
+    'energy_state',
     'interval',
     'clock',
   ],
@@ -512,8 +565,12 @@ export function flow(data: any, notify: () => void) {
     }
     if (type === 'procedures_callnoreturn') n.extraState = { name: procedures.value[0]?.fields?.NAME };
     if (type === 'procedures_callreturn') n.extraState = { name: returnProcedures.value[0]?.fields?.NAME };
-    if (type === 'set_device' || type === 'read_device')
+    if (type === 'set_device')
       fields.CAP = Object.keys(data.devicesList.find((d) => d.id === fields.ID)?.caps ?? {})[0];
+    if (type === 'read_device') {
+      const dev = data.devicesList.find((d) => d.id === fields.ID);
+      fields.CAP = Object.keys(dev?.readCaps ?? dev?.caps ?? {})[0];
+    }
     if (type === 'step_device') {
       const dev = data.devicesList.find((d) => d.id === fields.ID);
       const numCap = Object.entries<any>(dev?.caps ?? {}).find(([, dom]) => typeof dom?.[0] === 'number');
@@ -521,6 +578,20 @@ export function flow(data: any, notify: () => void) {
       const delta = create('math_number');
       delta.fields!.NUM = numCap?.[0] === 'target' ? 1 : 10;
       n.inputs = { DELTA: { block: delta } };
+    }
+    if (type === 'ramp_device') {
+      const dev = data.devicesList.find((d) => d.id === fields.ID);
+      const numCap = Object.entries<any>(dev?.caps ?? {}).find(([, dom]) => typeof dom?.[0] === 'number');
+      fields.CAP = numCap?.[0] ?? Object.keys(dev?.caps ?? {})[0];
+      const sec = create('math_number');
+      sec.fields!.NUM = 30;
+      const val = create('math_number');
+      val.fields!.NUM = numCap?.[0] === 'target' ? 25 : 80;
+      n.inputs = { SECONDS: { block: sec }, VALUE: { block: val } };
+    }
+    if (type === 'toggle_automation') {
+      fields.ENABLE = 'on';
+      fields.RULE = data.automations?.[0]?.[1] ?? '';
     }
     if (type === 'device_multi') {
       const dev = data.devicesList.find((d) => d.id === fields.ID);
@@ -834,6 +905,55 @@ export function flow(data: any, notify: () => void) {
     target.value = undefined;
     selectedOperand.value = undefined;
   }
+  function findSlotOf(nodeId: string): Target | undefined {
+    for (const b of indexWorkspace(doc.value).values()) {
+      for (const k of Object.keys(b.inputs ?? {})) {
+        if (child(b, k)?.id === nodeId) return { parent: b, key: k, value: true };
+      }
+    }
+  }
+  function removeExprAt(at: Target) {
+    if (!at?.value) return;
+    commit(() => {
+      // Deleting one side of A 且/或 B cleanly collapses the operator to the surviving side.
+      if (at.parent.type === 'logic_operation' && (at.key === 'A' || at.key === 'B')) {
+        const siblingKey = at.key === 'A' ? 'B' : 'A';
+        const sibling = child(at.parent, siblingKey);
+        const parentSlot = findSlotOf(at.parent.id);
+        if (sibling && parentSlot) {
+          put(parentSlot, sibling);
+          return;
+        }
+      }
+      // On device capability slots, restore the smart default literal instead of leaving an empty hole.
+      if (
+        ['set_device', 'set_group', 'device_multi'].includes(at.parent.type) &&
+        (at.key === 'VALUE' || at.key.startsWith('VAL_'))
+      ) {
+        const cap = at.parent.type === 'device_multi' ? at.key.slice(4) : at.parent.fields?.CAP;
+        let domain: any;
+        if (at.parent.type === 'set_group') {
+          const dev = data.devicesList.find(
+            (d: any) =>
+              !d.high &&
+              d.type !== 'lock' &&
+              (at.parent.fields?.ROLE === 'all' || d.roles?.includes(at.parent.fields?.ROLE)) &&
+              Object.hasOwn(d.caps, cap),
+          );
+          domain = dev?.caps?.[cap];
+        } else {
+          domain = data.devicesList.find((d: any) => d.id === at.parent.fields?.ID)?.caps?.[cap];
+        }
+        if (domain?.length) {
+          put(at, makeLiteralForCap(domain));
+          return;
+        }
+      }
+      put(at);
+    });
+    target.value = undefined;
+    selectedOperand.value = undefined;
+  }
   function toggleCollapse(id: string) {
     if (collapsed.has(id)) collapsed.delete(id);
     else collapsed.add(id);
@@ -885,6 +1005,7 @@ export function flow(data: any, notify: () => void) {
     deleteVar,
     drop,
     remove,
+    removeExprAt,
     toggleCollapse,
     expression,
     expectedCheck,

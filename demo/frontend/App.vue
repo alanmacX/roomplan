@@ -93,8 +93,10 @@
       <!-- Bottom-Center Floating Assistant Island -->
       <div class="assistant-island">
         <div id="replyBubble" class="siri-card glass" hidden></div>
+        <div id="slashMenu" class="slash-menu glass" role="listbox" aria-label="快捷命令" hidden></div>
         <form id="butlerForm" class="ask-bar glass">
-          <input id="butlerInput" type="text" placeholder="你好！" autocomplete="off">
+          <button id="askModeChip" type="button" class="ask-mode-chip" title="点击或按退格取消模式" hidden></button>
+          <input id="butlerInput" type="text" placeholder="你好！输入 / 查看快捷命令" autocomplete="off">
           <button type="submit" class="ask-send-btn" aria-label="发送">
             <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M5 12l7-7 7 7"/></svg>
           </button>
@@ -194,6 +196,7 @@
         <button type="button" data-tab="rooms" aria-pressed="false">房间</button>
         <button type="button" data-tab="members" aria-pressed="false">成员</button>
         <button type="button" data-tab="guest" aria-pressed="false">访客</button>
+        <button type="button" data-tab="llm" aria-pressed="false">AI 模型</button>
         <button type="button" data-tab="logs" aria-pressed="false">操作日志</button>
       </nav>
     </aside>

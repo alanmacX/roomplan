@@ -1,11 +1,11 @@
 import { evaluate_ambient_and_occupancy } from '../strategy/occupancy.ts';
+import { studioTick } from '../studio/service.ts';
 import { type Row, type Home, Problem, hasValue, contains, take, integer } from '../domain.ts';
 import { update_environment } from '../strategy/engine.ts';
 import { sync_live_weather } from '../strategy/climate.ts';
 import { run_home_inspection, apply_inspection } from '../strategy/scheduler.ts';
 import {
   upsert_scene,
-  capture_room_as_scene,
   delete_scene,
   reset_scene,
   exit_activity,
@@ -92,10 +92,6 @@ export function planAction(
     return { ...info, ...project_snapshot(home, key, role, sim_model) };
   }
   let saved: any;
-  if (action === 'scenes/capture' && method === 'POST') {
-    saved = capture_room_as_scene(home, key, m, body, role);
-    return { scene: saved, snapshot: project_snapshot(home, key, role) };
-  }
   if (action === 'scenes') {
     if (method === 'GET') {
       return { scenes: home.repo.read_scenes(key) };
@@ -292,6 +288,9 @@ export function planAction(
     }
     if (leaf == null && method === 'PUT') {
       item = update_device(home, key, m, dev_id, body, role, ambient);
+      if (hasValue(body.telemetry) || hasValue(body.trigger_event)) {
+        studioTick(home, key, Date.now(), true);
+      }
       return { item: item, snapshot: project_snapshot(home, key, role) };
     }
     if (leaf == null && method === 'DELETE') {

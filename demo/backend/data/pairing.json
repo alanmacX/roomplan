@@ -133,5 +133,61 @@
     "name": "智能地暖",
     "category": "hvac",
     "ts": 0
+  },
+  "10248801": {
+    "setup_code": "1024-8801",
+    "code": "sensor",
+    "name": "环境存在传感器",
+    "category": "sensor",
+    "ts": 0
+  },
+  "20481102": {
+    "setup_code": "2048-1102",
+    "code": "phone_tracker",
+    "name": "手机地理围栏",
+    "category": "sensor",
+    "ts": 0
+  },
+  "30962203": {
+    "setup_code": "3096-2203",
+    "code": "contact_sensor",
+    "name": "门窗磁传感器",
+    "category": "sensor",
+    "ts": 0
+  },
+  "41283304": {
+    "setup_code": "4128-3304",
+    "code": "bed_sensor",
+    "name": "睡眠监测带",
+    "category": "sensor",
+    "ts": 0
+  },
+  "52104405": {
+    "setup_code": "5210-4405",
+    "code": "wireless_button",
+    "name": "无线情景开关",
+    "category": "trigger",
+    "ts": 0
+  },
+  "63205506": {
+    "setup_code": "6320-5506",
+    "code": "water_leak",
+    "name": "水浸传感器",
+    "category": "sensor",
+    "ts": 0
+  },
+  "74306607": {
+    "setup_code": "7430-6607",
+    "code": "smoke_gas",
+    "name": "烟雾燃气报警器",
+    "category": "sensor",
+    "ts": 0
+  },
+  "85407708": {
+    "setup_code": "8540-7708",
+    "code": "air_sensor",
+    "name": "空气质量传感器",
+    "category": "sensor",
+    "ts": 0
   }
 }

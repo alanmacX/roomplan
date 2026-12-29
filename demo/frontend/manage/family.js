@@ -172,17 +172,11 @@ export function createFamilyView({ ctx, state, esc, getRooms, getItems = () => [
                   <div class="mg-setting-section">
                     <div class="mg-setting-row">
                       <span class="mg-setting-lbl">访客隐私保护${isPrivate ? ' <em class="mg-setting-ro">(访客不可见且不可控)</em>' : ''}</span>
-                      <div class="mg-inline-pills">
-                        <button type="button" class="mg-mini-pill ${!isPrivate ? 'is-on' : ''}" data-set-room-private="${esc(r.id)}:0">对访客开放</button>
-                        <button type="button" class="mg-mini-pill ${isPrivate ? 'is-on' : ''}" data-set-room-private="${esc(r.id)}:1">隐私保护（访客不可见）</button>
-                      </div>
+                      <button type="button" role="switch" class="ui-switch" aria-checked="${isPrivate}" data-set-room-private="${esc(r.id)}:${isPrivate ? 0 : 1}" aria-label="访客隐私保护"></button>
                     </div>
                     <div class="mg-setting-row">
                       <span class="mg-setting-lbl">睡眠免打扰保护${r.sleep ? ' <em class="mg-setting-ro">(屏蔽自动开灯与窗帘联动)</em>' : ''}</span>
-                      <div class="mg-inline-pills">
-                        <button type="button" class="mg-mini-pill ${!r.sleep ? 'is-on' : ''}" data-set-dnd="${esc(r.id)}:0">常规模式</button>
-                        <button type="button" class="mg-mini-pill ${r.sleep ? 'is-on' : ''}" data-set-dnd="${esc(r.id)}:1">免打扰保护</button>
-                      </div>
+                      <button type="button" role="switch" class="ui-switch" aria-checked="${Boolean(r.sleep)}" data-set-dnd="${esc(r.id)}:${r.sleep ? 0 : 1}" aria-label="睡眠免打扰保护"></button>
                     </div>
                     ${hasOv ? `
                     <div class="mg-setting-row">
@@ -346,16 +340,16 @@ export function createFamilyView({ ctx, state, esc, getRooms, getItems = () => [
                 <label class="field-box"><span>入睡时间</span><input name="bedtime" type="time" value="${esc(draft.bedtime || '23:00')}"></label>
                 <label class="field-box"><span>起床时间</span><input name="waketime" type="time" value="${esc(draft.waketime || '07:30')}"></label>
               </div>
-              <div class="mg-member-toggles">
-                <label class="mg-check-pill"><input type="checkbox" name="auto_schedule" ${draft.auto_schedule !== false ? 'checked' : ''}><span>按作息自动切换睡眠 / 起床</span></label>
-                <label class="mg-check-pill"><input type="checkbox" name="auto_off_on_leave" ${draft.auto_off_on_leave !== false ? 'checked' : ''}><span>离房自动关闭专属卧室</span></label>
+              <div class="mg-pe-group">
+                <label class="ui-switch-row"><span>按作息自动切换睡眠 / 起床</span><input type="checkbox" class="ui-switch" name="auto_schedule" ${draft.auto_schedule !== false ? 'checked' : ''}></label>
+                <label class="ui-switch-row"><span>离房自动关闭专属卧室</span><input type="checkbox" class="ui-switch" name="auto_off_on_leave" ${draft.auto_off_on_leave !== false ? 'checked' : ''}></label>
               </div>
             </div>
           </div>
         </div>
 
         <div class="modal-foot">
-          <button type="button" class="mg-act-btn" data-member-cancel>取消</button>
+          <button type="button" class="mg-pill-btn" data-member-cancel>取消</button>
           <button type="submit" class="mg-pill-btn primary" ${state.memberBusy || !rooms.length ? 'disabled' : ''}>保存偏好</button>
         </div>
       </form>`;

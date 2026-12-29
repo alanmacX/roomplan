@@ -16,6 +16,14 @@ function deviceIcon(type) {
     fan: ICONS.fan,
     speaker: ICONS.speaker,
     vacuum: ICONS.vacuum,
+    sensor: ICONS.sensor,
+    phone_tracker: ICONS.phone_tracker,
+    contact_sensor: ICONS.contact_sensor,
+    bed_sensor: ICONS.bed_sensor,
+    wireless_button: ICONS.wireless_button,
+    water_leak: ICONS.water_leak,
+    smoke_gas: ICONS.smoke_gas,
+    air_sensor: ICONS.air_sensor,
   };
   return map[type] || ICONS.power;
 }
@@ -64,7 +72,7 @@ export function createAssetsView({ ctx, state, esc, getItems, getRooms, NEARBY_D
     ['shade', '窗帘遮阳', ['curtain']],
     ['security', '安防监控', ['camera', 'lock']],
     ['power', '家电插座', ['outlet', 'speaker', 'vacuum']],
-    ['sensor', '传感器', ['sensor']],
+    ['sensor', '传感器与触发器', ['sensor', 'phone_tracker', 'contact_sensor', 'bed_sensor', 'wireless_button', 'water_leak', 'smoke_gas', 'air_sensor']],
   ];
 
   function matchesTypeGroup(it, groupKey) {
@@ -88,6 +96,7 @@ export function createAssetsView({ ctx, state, esc, getItems, getRooms, NEARBY_D
 
   function renderDeviceCapabilities(it, tspec, rm) {
     const snap = ctx.getSnapshot();
+    const members = snap?.members || [];
     if (it.type === 'sensor') {
       const clim = snap?.climate || {};
       const occ = rm ? Boolean(snap?.occupied?.[rm.id]) : false;
@@ -99,6 +108,233 @@ export function createAssetsView({ ctx, state, esc, getItems, getRooms, NEARBY_D
             <div class="mg-sensor-stat"><span>当前温度</span><strong>${clim.indoor != null ? `${Number(clim.indoor).toFixed(1)}°C` : '—'}</strong></div>
             <div class="mg-sensor-stat"><span>当前湿度</span><strong>${clim.humidity != null ? `${Math.round(Number(clim.humidity))}%` : '—'}</strong></div>
             <div class="mg-sensor-stat"><span>环境照度</span><strong>${clim.lux != null ? `${Math.round(Number(clim.lux))} lx` : '—'}</strong></div>
+          </div>
+        </div>`;
+    }
+
+    if (it.type === 'phone_tracker') {
+      const dist = Math.round(Number(it.distance_m ?? 20));
+      const toward = Boolean(it.moving_toward_home ?? false);
+      const zone = dist <= 80 ? '在家' : dist <= 300 ? '近家' : (dist <= 2000 && toward) ? '归途' : '外出';
+      return `
+        <div class="mg-setting-section">
+          <div class="mg-setting-row">
+            <span class="mg-setting-lbl">绑定成员</span>
+            <div class="mg-inline-pills">
+              ${members.map(mb => `<button type="button" class="mg-mini-pill ${it.owner_member === mb.id ? 'is-on' : ''}" data-dev-tele-set="${esc(it.id)}" data-tkey="owner_member" data-tval="${esc(mb.id)}">${esc(mb.name)}</button>`).join('')}
+            </div>
+          </div>
+          <div class="mg-setting-row">
+            <span class="mg-setting-lbl">快捷位置模拟</span>
+            <div class="mg-inline-pills">
+              <button type="button" class="mg-mini-pill ${zone === '在家' ? 'is-on' : ''}" data-phone-preset="${esc(it.id)}" data-dist="20" data-toward="0">到家 20m</button>
+              <button type="button" class="mg-mini-pill ${zone === '归途' ? 'is-on' : ''}" data-phone-preset="${esc(it.id)}" data-dist="800" data-toward="1">快到家 800m</button>
+              <button type="button" class="mg-mini-pill ${zone === '外出' ? 'is-on' : ''}" data-phone-preset="${esc(it.id)}" data-dist="3000" data-toward="0">外出 3000m</button>
+            </div>
+          </div>
+          <div class="mg-setting-row">
+            <span class="mg-setting-lbl">距家距离（${esc(zone)}）</span>
+            <div class="mg-setting-range">
+              <input type="range" min="0" max="5000" step="20" value="${esc(dist)}" data-dev-tele-range="${esc(it.id)}" data-tkey="distance_m" data-unit=" m" aria-label="距家距离">
+              <output>${esc(dist)} m</output>
+            </div>
+          </div>
+          <div class="mg-setting-row">
+            <span class="mg-setting-lbl">正在回家途中</span>
+            <button type="button" role="switch" class="ui-switch" aria-checked="${toward}" data-dev-tele-bool="${esc(it.id)}" data-tkey="moving_toward_home" data-tval="${toward ? 0 : 1}" aria-label="正在回家途中"></button>
+          </div>
+        </div>`;
+    }
+
+    if (it.type === 'contact_sensor') {
+      const open = Boolean(it.open);
+      const dur = Math.round(Number(it.open_duration_s ?? 0));
+      return `
+        <div class="mg-setting-section">
+          <div class="mg-setting-row">
+            <span class="mg-setting-lbl">门窗状态</span>
+            <div class="mg-inline-pills">
+              <button type="button" class="mg-mini-pill ${!open ? 'is-on' : ''}" data-dev-tele-bool="${esc(it.id)}" data-tkey="open" data-tval="0">已闭合</button>
+              <button type="button" class="mg-mini-pill ${open ? 'is-on' : ''}" data-dev-tele-bool="${esc(it.id)}" data-tkey="open" data-tval="1">已打开</button>
+            </div>
+          </div>
+          <div class="mg-setting-row">
+            <span class="mg-setting-lbl">开启时长</span>
+            <div class="mg-setting-range">
+              <input type="range" min="0" max="1800" step="10" value="${esc(dur)}" data-dev-tele-range="${esc(it.id)}" data-tkey="open_duration_s" data-unit=" 秒" aria-label="开启时长">
+              <output>${esc(dur)} 秒</output>
+            </div>
+          </div>
+        </div>`;
+    }
+
+    if (it.type === 'bed_sensor') {
+      const inBed = Boolean(it.in_bed);
+      const stage = it.sleep_stage || '清醒';
+      const hr = Math.round(Number(it.heart_rate ?? 68));
+      return `
+        <div class="mg-setting-section">
+          <div class="mg-setting-row">
+            <span class="mg-setting-lbl">绑定成员</span>
+            <div class="mg-inline-pills">
+              ${members.map(mb => `<button type="button" class="mg-mini-pill ${it.owner_member === mb.id ? 'is-on' : ''}" data-dev-tele-set="${esc(it.id)}" data-tkey="owner_member" data-tval="${esc(mb.id)}">${esc(mb.name)}</button>`).join('')}
+            </div>
+          </div>
+          <div class="mg-setting-row">
+            <span class="mg-setting-lbl">在床状态</span>
+            <div class="mg-inline-pills">
+              <button type="button" class="mg-mini-pill ${!inBed ? 'is-on' : ''}" data-dev-tele-bool="${esc(it.id)}" data-tkey="in_bed" data-tval="0">离床</button>
+              <button type="button" class="mg-mini-pill ${inBed ? 'is-on' : ''}" data-dev-tele-bool="${esc(it.id)}" data-tkey="in_bed" data-tval="1">在床</button>
+            </div>
+          </div>
+          <div class="mg-setting-row">
+            <span class="mg-setting-lbl">睡眠阶段</span>
+            <div class="mg-inline-pills">
+              ${['清醒', '浅睡', '深睡'].map(st => `<button type="button" class="mg-mini-pill ${stage === st ? 'is-on' : ''}" data-dev-tele-set="${esc(it.id)}" data-tkey="sleep_stage" data-tval="${esc(st)}">${esc(st)}</button>`).join('')}
+            </div>
+          </div>
+          <div class="mg-setting-row">
+            <span class="mg-setting-lbl">心率模拟</span>
+            <div class="mg-setting-range">
+              <input type="range" min="45" max="120" step="1" value="${esc(hr)}" data-dev-tele-range="${esc(it.id)}" data-tkey="heart_rate" data-unit=" bpm" aria-label="心率">
+              <output>${esc(hr)} bpm</output>
+            </div>
+          </div>
+        </div>`;
+    }
+
+    if (it.type === 'wireless_button') {
+      const bat = Math.round(Number(it.battery ?? 92));
+      return `
+        <div class="mg-setting-section">
+          <div class="mg-setting-row">
+            <span class="mg-setting-lbl">模拟按键触发</span>
+            <div class="mg-inline-pills">
+              ${['单击', '双击', '长按', '旋转'].map(act => `<button type="button" class="mg-mini-pill" data-dev-trigger-btn="${esc(it.id)}" data-action="${esc(act)}">${esc(act)}</button>`).join('')}
+            </div>
+          </div>
+          <div class="mg-setting-row">
+            <span class="mg-setting-lbl">电池电量</span>
+            <div class="mg-setting-range">
+              <input type="range" min="0" max="100" step="1" value="${esc(bat)}" data-dev-tele-range="${esc(it.id)}" data-tkey="battery" data-unit="%" aria-label="电池电量">
+              <output>${esc(bat)}%</output>
+            </div>
+          </div>
+        </div>`;
+    }
+
+    if (it.type === 'water_leak') {
+      const leak = Boolean(it.leak);
+      const bat = Math.round(Number(it.battery ?? 90));
+      return `
+        <div class="mg-setting-section">
+          <div class="mg-setting-row">
+            <span class="mg-setting-lbl">漏水检测模拟</span>
+            <div class="mg-inline-pills">
+              <button type="button" class="mg-mini-pill ${!leak ? 'is-on' : ''}" data-dev-tele-bool="${esc(it.id)}" data-tkey="leak" data-tval="0">干燥正常</button>
+              <button type="button" class="mg-mini-pill ${leak ? 'is-on' : ''}" data-dev-tele-bool="${esc(it.id)}" data-tkey="leak" data-tval="1">检测到漏水</button>
+            </div>
+          </div>
+          <div class="mg-setting-row">
+            <span class="mg-setting-lbl">电池电量</span>
+            <div class="mg-setting-range">
+              <input type="range" min="0" max="100" step="1" value="${esc(bat)}" data-dev-tele-range="${esc(it.id)}" data-tkey="battery" data-unit="%" aria-label="电池电量">
+              <output>${esc(bat)}%</output>
+            </div>
+          </div>
+        </div>`;
+    }
+
+    if (it.type === 'smoke_gas') {
+      const alarm = Boolean(it.smoke_alarm);
+      const gas = Math.round(Number(it.gas_ppm ?? 12));
+      return `
+        <div class="mg-setting-section">
+          <div class="mg-setting-row">
+            <span class="mg-setting-lbl">烟雾告警模拟</span>
+            <div class="mg-inline-pills">
+              <button type="button" class="mg-mini-pill ${!alarm ? 'is-on' : ''}" data-dev-tele-bool="${esc(it.id)}" data-tkey="smoke_alarm" data-tval="0">正常</button>
+              <button type="button" class="mg-mini-pill ${alarm ? 'is-on' : ''}" data-dev-tele-bool="${esc(it.id)}" data-tkey="smoke_alarm" data-tval="1">烟雾告警</button>
+            </div>
+          </div>
+          <div class="mg-setting-row">
+            <span class="mg-setting-lbl">燃气浓度</span>
+            <div class="mg-setting-range">
+              <input type="range" min="0" max="2000" step="10" value="${esc(gas)}" data-dev-tele-range="${esc(it.id)}" data-tkey="gas_ppm" data-unit=" ppm" aria-label="燃气浓度">
+              <output>${esc(gas)} ppm</output>
+            </div>
+          </div>
+        </div>`;
+    }
+
+    if (it.type === 'air_sensor') {
+      const co2 = Math.round(Number(it.co2_ppm ?? 520));
+      const pm25 = Math.round(Number(it.pm25 ?? 22));
+      const voc = it.voc || '优';
+      return `
+        <div class="mg-setting-section">
+          <div class="mg-setting-row">
+            <span class="mg-setting-lbl">CO₂ 浓度</span>
+            <div class="mg-setting-range">
+              <input type="range" min="400" max="3000" step="20" value="${esc(co2)}" data-dev-tele-range="${esc(it.id)}" data-tkey="co2_ppm" data-unit=" ppm" aria-label="CO2浓度">
+              <output>${esc(co2)} ppm</output>
+            </div>
+          </div>
+          <div class="mg-setting-row">
+            <span class="mg-setting-lbl">PM2.5</span>
+            <div class="mg-setting-range">
+              <input type="range" min="0" max="300" step="2" value="${esc(pm25)}" data-dev-tele-range="${esc(it.id)}" data-tkey="pm25" data-unit=" μg/m³" aria-label="PM2.5">
+              <output>${esc(pm25)} μg/m³</output>
+            </div>
+          </div>
+          <div class="mg-setting-row">
+            <span class="mg-setting-lbl">TVOC 等级</span>
+            <div class="mg-inline-pills">
+              ${['优', '良', '轻污', '重污'].map(v => `<button type="button" class="mg-mini-pill ${voc === v ? 'is-on' : ''}" data-dev-tele-set="${esc(it.id)}" data-tkey="voc" data-tval="${esc(v)}">${esc(v)}</button>`).join('')}
+            </div>
+          </div>
+        </div>`;
+    }
+
+    if (it.type === 'lock') {
+      const activeMember = snap?.active_member_id || members[0]?.id || '';
+      const doorOpen = Boolean(it.door_open);
+      const tamper = Boolean(it.tamper);
+      const simMember = state.lockSimMember?.[it.id] || activeMember;
+      return `
+        <div class="mg-setting-section">
+          <div class="mg-setting-row">
+            <span class="mg-setting-lbl">离门自动上锁</span>
+            <div class="mg-inline-pills">
+              <button type="button" class="mg-mini-pill ${it.auto_lock !== false ? 'is-on' : ''}" data-dev-cap-set="${esc(it.id)}" data-cap="auto_lock" data-val="true">开启</button>
+              <button type="button" class="mg-mini-pill ${it.auto_lock === false ? 'is-on' : ''}" data-dev-cap-set="${esc(it.id)}" data-cap="auto_lock" data-val="false">关闭</button>
+            </div>
+          </div>
+          <div class="mg-setting-row">
+            <span class="mg-setting-lbl">模拟开门成员</span>
+            <div class="mg-inline-pills">
+              ${members.map(mb => `<button type="button" class="mg-mini-pill ${simMember === mb.id ? 'is-on' : ''}" data-lock-sim-member="${esc(it.id)}" data-mid="${esc(mb.id)}">${esc(mb.name)}</button>`).join('')}
+            </div>
+          </div>
+          <div class="mg-setting-row">
+            <span class="mg-setting-lbl">模拟身份开门</span>
+            <div class="mg-inline-pills">
+              ${['指纹', '人脸', 'NFC', '密码'].map(m => `<button type="button" class="mg-mini-pill" data-lock-sim-unlock="${esc(it.id)}" data-method="${esc(m)}" data-mid="${esc(simMember)}">${esc(m)}</button>`).join('')}
+            </div>
+          </div>
+          <div class="mg-setting-row">
+            <span class="mg-setting-lbl">门扇状态</span>
+            <div class="mg-inline-pills">
+              <button type="button" class="mg-mini-pill ${!doorOpen ? 'is-on' : ''}" data-dev-tele-bool="${esc(it.id)}" data-tkey="door_open" data-tval="0">已闭合</button>
+              <button type="button" class="mg-mini-pill ${doorOpen ? 'is-on' : ''}" data-dev-tele-bool="${esc(it.id)}" data-tkey="door_open" data-tval="1">已打开</button>
+            </div>
+          </div>
+          <div class="mg-setting-row">
+            <span class="mg-setting-lbl">防撬告警</span>
+            <div class="mg-inline-pills">
+              <button type="button" class="mg-mini-pill ${!tamper ? 'is-on' : ''}" data-dev-tele-bool="${esc(it.id)}" data-tkey="tamper" data-tval="0">正常</button>
+              <button type="button" class="mg-mini-pill ${tamper ? 'is-on' : ''}" data-dev-tele-bool="${esc(it.id)}" data-tkey="tamper" data-tval="1">告警</button>
+            </div>
           </div>
         </div>`;
     }
@@ -175,7 +411,9 @@ export function createAssetsView({ ctx, state, esc, getItems, getRooms, NEARBY_D
     const rooms = getRooms();
     const types = ctx.getTypes() || {};
     const devOvs = ctx.getSnapshot()?.device_overrides || {};
-    const smartItems = getItems().filter(it => Object.keys(types[it.type]?.caps || {}).length > 0 || it.type === 'sensor');
+    const smartItems = getItems().filter(
+      it => Object.keys(types[it.type]?.caps || {}).length > 0 || Boolean(types[it.type]?.readonly) || it.type === 'sensor',
+    );
     const q = state.search.trim().toLowerCase();
     const typeFilter = state.typeFilter || '__all__';
     const statusFilter = state.statusFilter || '__all__';
@@ -322,7 +560,14 @@ export function createAssetsView({ ctx, state, esc, getItems, getRooms, NEARBY_D
           const ov = devOvs[it.id];
           const isPinned = ov?.kind === 'pinned';
           const fault = it.sim_fault || 'ok';
-          const isOn = Boolean(it.power ?? (it.position != null ? it.position > 0 : it.running));
+          const isReadonly = Boolean(tspec.readonly || it.type === 'sensor');
+          const isNonSpatial = Boolean(tspec.non_spatial);
+          const isOn = isReadonly
+            ? Boolean(it.leak || it.smoke_alarm || it.open || it.in_bed || (it.type === 'phone_tracker' && Number(it.distance_m ?? 20) <= 80))
+            : Boolean(it.power ?? (it.position != null ? it.position > 0 : it.running));
+          const membersList = ctx.getSnapshot()?.members || [];
+          const ownerObj = it.owner_member ? membersList.find(mb => mb.id === it.owner_member) : null;
+          const placeBadge = isNonSpatial ? (ownerObj ? ownerObj.name : '随身') : (rm ? ctx.shortRoomLabel(rm) : '公共区');
           const isEditing = state.editingId === it.id;
           const isHist = state.expandedHistoryId === it.id;
           const isDelConf = state.confirmDeleteId === it.id;
@@ -343,13 +588,13 @@ export function createAssetsView({ ctx, state, esc, getItems, getRooms, NEARBY_D
                 <div class="mg-asset-info">
                   <div class="mg-asset-name-row">
                     <strong>${esc(it.name)}</strong>
-                    <span class="mg-badge muted">${esc(rm ? ctx.shortRoomLabel(rm) : '公共区')}</span>
+                    <span class="mg-badge muted">${esc(placeBadge)}</span>
                   </div>
                   <div class="mg-asset-sub">${esc(statusText)}</div>
                 </div>
               </div>
               <div class="mg-asset-acts">
-                <button type="button" class="mg-act-btn" data-locate-dev="${esc(it.id)}">定位</button>
+                ${isNonSpatial ? '' : `<button type="button" class="mg-act-btn" data-locate-dev="${esc(it.id)}">定位</button>`}
                 <button type="button" class="mg-act-btn ${isHist ? 'is-on' : ''}" data-hist-dev="${esc(it.id)}">记录</button>
                 <button type="button" class="mg-act-btn ${isEditing ? 'is-on' : ''}" data-edit-dev="${esc(it.id)}">设置</button>
                 <button type="button" class="mg-act-btn danger" data-del-dev="${esc(it.id)}">移除</button>
@@ -360,6 +605,7 @@ export function createAssetsView({ ctx, state, esc, getItems, getRooms, NEARBY_D
                     <input type="text" class="mg-input" id="mgEditName-${esc(it.id)}" value="${esc(it.name)}" placeholder="设备名称">
                     <button type="button" class="mg-pill-btn primary" data-save-edit="${esc(it.id)}">保存名称</button>
                   </div>
+                  ${isNonSpatial ? '' : `
                   <div class="mg-setting-row">
                     <span class="mg-setting-lbl">所属房间</span>
                     <div class="mg-inline-pills">
@@ -367,7 +613,7 @@ export function createAssetsView({ ctx, state, esc, getItems, getRooms, NEARBY_D
                         `<button type="button" class="mg-mini-pill ${(rm?.id === r.id) ? 'is-on' : ''}" data-edit-room-pick="${esc(it.id)}" data-rid="${esc(r.id)}">${esc(ctx.shortRoomLabel(r))}</button>`
                       ).join('')}
                     </div>
-                  </div>
+                  </div>`}
                   ${renderDeviceCapabilities(it, tspec, rm)}
                   <div class="mg-setting-section">
                     ${tspec.caps && 'power' in tspec.caps ? `
@@ -387,13 +633,10 @@ export function createAssetsView({ ctx, state, esc, getItems, getRooms, NEARBY_D
                         ).join('')}
                       </div>
                     </div>
-                    ${it.type !== 'sensor' ? `
+                    ${!isReadonly ? `
                     <div class="mg-setting-row">
                       <span class="mg-setting-lbl">手动锁定保护</span>
-                      <div class="mg-inline-pills">
-                        <button type="button" class="mg-mini-pill ${!isPinned ? 'is-on' : ''}" data-edit-pin="${esc(it.id)}" data-pin="0">允许自动联动</button>
-                        <button type="button" class="mg-mini-pill ${isPinned ? 'is-on' : ''}" data-edit-pin="${esc(it.id)}" data-pin="1">已锁定</button>
-                      </div>
+                      <button type="button" role="switch" class="ui-switch" aria-checked="${isPinned}" data-edit-pin="${esc(it.id)}" data-pin="${isPinned ? 0 : 1}" aria-label="手动锁定保护"></button>
                     </div>` : ''}
                   </div>
                   <div class="mg-setting-foot">
@@ -485,9 +728,7 @@ export function createAssetsView({ ctx, state, esc, getItems, getRooms, NEARBY_D
       <section class="mg-scan-hero">
         <div class="mg-scan-frame" data-camera-scan title="开启摄像头扫码">
           <video id="mgScanVideo" class="mg-scan-video" autoplay playsinline muted hidden></video>
-          <div class="mg-scan-corners"></div>
-          <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="3" y="3" width="7" height="7" rx="1.2"/><rect x="14" y="3" width="7" height="7" rx="1.2"/><rect x="3" y="14" width="7" height="7" rx="1.2"/><path d="M14 14h3v3h-3zM19 14h2v2h-2zM14 19h2v2h-2zM18 18h3v3h-3z"/></svg>
-          <span id="mgScanHint">点击开启摄像头扫码</span>
+          <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="3" y="3" width="7" height="7" rx="1.2"/><rect x="14" y="3" width="7" height="7" rx="1.2"/><rect x="3" y="14" width="7" height="7" rx="1.2"/><path d="M14 14h3v3h-3zM19 14h2v2h-2zM14 19h2v2h-2zM18 18h3v3h-3z"/></svg>
         </div>
         <div class="mg-scan-code-col">
           <h4>输入 8 位配对码</h4>
@@ -503,7 +744,6 @@ export function createAssetsView({ ctx, state, esc, getItems, getRooms, NEARBY_D
       <section class="mg-card">
         <div class="mg-card-head">
           <h4>附近可添加设备</h4>
-          <span class="mg-muted">点击即可配对并摆放到房间</span>
         </div>
         <div class="mg-nearby-grid">
           ${NEARBY_DEVICES.map(d => `

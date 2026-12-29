@@ -15,6 +15,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import urllib.error
 import urllib.request
 
 from ai_service.tools import Problem, room_for_item
@@ -55,6 +56,7 @@ HARNESS_TRIGGER_CUES: tuple[str, ...] = (
     "创建场景", "新建场景", "做一个场景", "做个场景", "设计场景", "创建自动化", "新建自动化",
     "新建规则", "创建规则", "建一条规则", "编排场景", "编排自动化", "以后只要",
     "用电", "耗电", "省电", "节能", "电费", "功率", "最费电", "浪费", "冲突", "震荡", "诊断", "编译", "断电恢复",
+    "距离", "围栏", "门磁", "水浸", "漏水", "烟雾", "燃气", "睡眠带", "无线开关", "二氧化碳", "CO2",
 )
 
 
@@ -215,16 +217,26 @@ class HomeToolset:
             "outlet": ("outlet",),
             "cleaning": ("vacuum",),
             "vacuum": ("vacuum",),
-            "sensor": ("sensor",),
+            "sensor": (
+                "sensor",
+                "phone_tracker",
+                "contact_sensor",
+                "bed_sensor",
+                "wireless_button",
+                "water_leak",
+                "smoke_gas",
+                "air_sensor",
+            ),
+            "trigger": ("wireless_button",),
         }
         allowed_types = cat_aliases.get(category or "", None)
         dev_ovs = self.m.get("device_overrides") or {}
         res = []
         for it in self.vis_plan["items"]:
             tspec = types_map.get(it["type"], {})
-            is_sensor = it["type"] == "sensor"
+            is_readonly_sensor = bool(tspec.get("readonly")) or it["type"] == "sensor"
             caps = tspec.get("caps") or {}
-            if not caps and not is_sensor:
+            if not caps and not is_readonly_sensor:
                 continue
             if category:
                 if allowed_types:
@@ -236,29 +248,43 @@ class HomeToolset:
             rid = rm["id"] if rm else ("living" if it.get("mount") == "ceiling" else None)
             if room_id and rid != room_id:
                 continue
-            if is_sensor:
+            if is_readonly_sensor:
                 offline = it.get("sim_fault") in ("offline", "timeout")
-                clim = self.m.get("climate") or {}
-                occ = bool((self.m.get("occupied") or {}).get(rid, False)) if (rid and not offline) else False
                 if only_on and offline:
                     continue
-                res.append({
-                    "id": it["id"],
-                    "name": it["name"],
-                    "type": "sensor",
-                    "category": "sensor",
-                    "readonly": True,
-                    "room_id": rid,
-                    "room_name": rm["name"] if rm else "公共区",
-                    "on": not offline,
-                    "state": {
+                if it["type"] == "sensor":
+                    clim = self.m.get("climate") or {}
+                    occ = bool((self.m.get("occupied") or {}).get(rid, False)) if (rid and not offline) else False
+                    state_map = {
                         "online": not offline,
                         "occupied": occ,
                         "temperature": clim.get("indoor"),
                         "humidity": clim.get("humidity"),
                         "lux": clim.get("lux"),
-                    },
-                    "caps": ["online", "occupied", "temperature", "humidity", "lux"],
+                    }
+                    cap_list = ["online", "occupied", "temperature", "humidity", "lux"]
+                else:
+                    rc = tspec.get("read_caps") or {}
+                    defs = tspec.get("telemetry_defaults") or {}
+                    state_map = {"online": not offline}
+                    for rk in rc:
+                        if rk == "online":
+                            continue
+                        state_map[rk] = it.get(rk, defs.get(rk))
+                    if it.get("owner_member"):
+                        state_map["owner_member"] = it.get("owner_member")
+                    cap_list = list(state_map.keys())
+                res.append({
+                    "id": it["id"],
+                    "name": it["name"],
+                    "type": it["type"],
+                    "category": tspec.get("category", "sensor"),
+                    "readonly": True,
+                    "room_id": rid,
+                    "room_name": rm["name"] if rm else "公共区",
+                    "on": not offline,
+                    "state": state_map,
+                    "caps": cap_list,
                 })
                 continue
             if "power" in caps:
@@ -499,6 +525,14 @@ class HomeToolset:
         self.add_trace("probe", f"编译诊断 {target_id}", f"{err_c} 错误 / {warn_c} 提示")
         return report
 
+    def update_energy_config(self, **kwargs) -> dict:
+        """Update electricity pricing, power threshold, daily kWh budget, or long-running hours."""
+        self.control.check_edit_permission(self.role)
+        patch = {k: v for k, v in kwargs.items() if v is not None}
+        res = self.control.update_energy_config(self.key, **patch)
+        self.add_trace("act", "更新用电配置", f"上限 {res.get('threshold')}W · 预算 {res.get('daily_budget')}kWh")
+        return res
+
     def update_device_settings(
         self,
         device_id: str,
@@ -676,13 +710,14 @@ class HomeAgentHarness:
             camera_b64: str | None = None, camera_room: str | None = None,
             room_Normalizer=None, actor_id: str | None = None,
             history: list[dict] | None = None,
-            focus_ctx: dict | None = None) -> dict | None:
+            focus_ctx: dict | None = None,
+            force_external_llm: bool = False) -> dict | None:
         tools = HomeToolset(key, m, vis_plan, role, self.control, self.strategy, self.analyze_cam_fn, actor_id=actor_id)
 
         # 1. Try external OpenAI-compatible Tool-Calling LLM when an API key (or local Ollama URL) is configured
         api_key = (
-            os.environ.get("DEEPSEEK_API_KEY")
-            or os.environ.get("HOME_LLM_API_KEY")
+            os.environ.get("HOME_LLM_API_KEY")
+            or os.environ.get("DEEPSEEK_API_KEY")
             or os.environ.get("OPENAI_API_KEY")
             or ""
         ).strip()
@@ -695,6 +730,32 @@ class HomeAgentHarness:
             )
             if llm_res is not None:
                 return llm_res
+            if force_external_llm:
+                return {
+                    "tier_used": "error",
+                    "actions_applied": [],
+                    "touched_ids": [],
+                    "trace": tools.trace,
+                    "pending_high_risk": [],
+                    "pending_scene_requests": [],
+                    "high_risk_reasons": [],
+                    "ui_widgets": [],
+                    "reply": "LLM 调用失败，请检查「家庭管理 → AI 模型」中的地址、Key 或模型名。",
+                    "explanation": "强制 LLM 推理失败，未降级到本地规则。",
+                }
+        elif force_external_llm:
+            return {
+                "tier_used": "error",
+                "actions_applied": [],
+                "touched_ids": [],
+                "trace": [],
+                "pending_high_risk": [],
+                "pending_scene_requests": [],
+                "high_risk_reasons": [],
+                "ui_widgets": [],
+                "reply": "尚未配置 LLM，请在「家庭管理 → AI 模型」填写 URL 与 API Key。",
+                "explanation": "未配置外部 LLM。",
+            }
 
         # 2. Built-in Symbolic Multi-Step Tool-Calling Planner (100% functional offline/local)
         return self._run_symbolic_planner(
@@ -1158,8 +1219,8 @@ class HomeAgentHarness:
                                history: list[dict] | None = None,
                                focus_ctx: dict | None = None) -> dict | None:
         api_key = (
-            os.environ.get("DEEPSEEK_API_KEY")
-            or os.environ.get("HOME_LLM_API_KEY")
+            os.environ.get("HOME_LLM_API_KEY")
+            or os.environ.get("DEEPSEEK_API_KEY")
             or os.environ.get("OPENAI_API_KEY")
             or "ollama"
         ).strip()
@@ -1517,6 +1578,20 @@ class HomeAgentHarness:
             {
                 "type": "function",
                 "function": {
+                    "name": "update_energy_config",
+                    "description": "修改家庭用电上限：功率上限W(threshold)、日预算上限kWh(daily_budget)",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "threshold": {"type": "number"},
+                            "daily_budget": {"type": "number"},
+                        },
+                    },
+                },
+            },
+            {
+                "type": "function",
+                "function": {
                     "name": "update_device_settings",
                     "description": "调整设备底层模拟设置：断电来电恢复策略（off/restore/on）或故障模拟（none/offline/timeout）",
                     "parameters": {
@@ -1591,7 +1666,15 @@ class HomeAgentHarness:
                 messages.append({"role": r_role, "content": r_cnt})
         messages.append({"role": "user", "content": user_prompt})
         is_deepseek = ("deepseek" in base_url.lower()) or ("deepseek" in model.lower())
-        thinking_mode = os.environ.get("HOME_LLM_THINKING", "").strip().lower()
+        raw_budget = os.environ.get("HOME_LLM_THINKING_BUDGET", "").strip()
+        if raw_budget != "":
+            try:
+                thinking_budget = max(0, min(32768, int(raw_budget)))
+            except ValueError:
+                thinking_budget = 0
+        else:
+            thinking_mode = os.environ.get("HOME_LLM_THINKING", "").strip().lower()
+            thinking_budget = 1024 if thinking_mode == "low" else 0
         usage_acc = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0, "calls": 0}
         try:
             for _ in range(5):
@@ -1600,22 +1683,43 @@ class HomeAgentHarness:
                     "messages": messages,
                     "tools": tool_schemas,
                     "temperature": 0.1,
-                    "max_tokens": 640,
+                    "max_tokens": max(640, min(8192, thinking_budget + 640)) if thinking_budget > 0 else 640,
                 }
-                if is_deepseek:
-                    if thinking_mode == "low":
-                        payload["thinking"] = {"type": "enabled"}
-                        payload["reasoning_effort"] = "low"
+                extra_thinking_keys = False
+                if thinking_budget > 0:
+                    effort = "low" if thinking_budget <= 2048 else ("medium" if thinking_budget <= 6144 else "high")
+                    if is_deepseek:
+                        payload["thinking"] = {"type": "enabled", "budget_tokens": thinking_budget}
+                        payload["reasoning_effort"] = effort
                     else:
-                        payload["thinking"] = {"type": "disabled"}
-                req = urllib.request.Request(
-                    base_url.rstrip("/") + "/chat/completions",
-                    data=json.dumps(payload).encode("utf-8"),
-                    headers={"Content-Type": "application/json", "Authorization": f"Bearer {api_key}"},
-                    method="POST",
-                )
-                with urllib.request.urlopen(req, timeout=15.0) as resp:
-                    raw_body = json.loads(resp.read().decode("utf-8"))
+                        payload["reasoning_effort"] = effort
+                    extra_thinking_keys = True
+                elif is_deepseek:
+                    payload["thinking"] = {"type": "disabled"}
+                try:
+                    req = urllib.request.Request(
+                        base_url.rstrip("/") + "/chat/completions",
+                        data=json.dumps(payload).encode("utf-8"),
+                        headers={"Content-Type": "application/json", "Authorization": f"Bearer {api_key}"},
+                        method="POST",
+                    )
+                    with urllib.request.urlopen(req, timeout=25.0) as resp:
+                        raw_body = json.loads(resp.read().decode("utf-8"))
+                except urllib.error.HTTPError as he:
+                    if he.code == 400 and extra_thinking_keys:
+                        payload.pop("thinking", None)
+                        payload.pop("reasoning_effort", None)
+                        payload["max_tokens"] = 640
+                        req = urllib.request.Request(
+                            base_url.rstrip("/") + "/chat/completions",
+                            data=json.dumps(payload).encode("utf-8"),
+                            headers={"Content-Type": "application/json", "Authorization": f"Bearer {api_key}"},
+                            method="POST",
+                        )
+                        with urllib.request.urlopen(req, timeout=25.0) as resp:
+                            raw_body = json.loads(resp.read().decode("utf-8"))
+                    else:
+                        raise
                 u = raw_body.get("usage") or {}
                 usage_acc["calls"] += 1
                 usage_acc["prompt_tokens"] += int(u.get("prompt_tokens") or 0)
@@ -1735,6 +1839,8 @@ class HomeAgentHarness:
                             kind=str(args.get("kind", "automations")),
                             target_id=str(args.get("target_id", "")),
                         )
+                    elif fn == "update_energy_config":
+                        obs = tools.update_energy_config(**args)
                     elif fn == "update_device_settings":
                         obs = tools.update_device_settings(
                             device_id=str(args.get("device_id", "")),

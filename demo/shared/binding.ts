@@ -105,7 +105,33 @@ export function fromRecord(kind: string, r: Row): Workspace {
     else list.push(...yes);
   }
   chain(list);
-  return { blocks: { languageVersion: 0, blocks: [Object.assign(root, { x: 36, y: 36 })] } };
+  const BUILTIN_STAGE_TRIGGERS: Record<string, () => B> = {
+    arriving: () =>
+      node('when', {}, { IF: node('geofence_distance', { WHO: 'any', OP: 'LTE', METERS: 1500, DIR: 'approaching' }) }),
+    home: () =>
+      node(
+        'when',
+        {},
+        {
+          IF: node(
+            'logic_operation',
+            { OP: 'OR' },
+            {
+              A: node('geofence_distance', { WHO: 'any', OP: 'LTE', METERS: 80, DIR: 'any' }),
+              B: node('lock_unlock', { WHO: 'any', METHOD: 'any' }),
+            },
+          ),
+        },
+      ),
+    away: () =>
+      node('when', {}, { IF: node('geofence_distance', { WHO: 'all', OP: 'GTE', METERS: 300, DIR: 'leaving' }) }),
+    sleep: () => node('when', {}, { IF: node('sleep_detect', { WHO: 'any', STATE: 'asleep' }) }),
+  };
+  const blocks = [Object.assign(root, { x: 36, y: 36 })];
+  if (scene && r.auto_trigger !== false && r.id && BUILTIN_STAGE_TRIGGERS[r.id]) {
+    blocks.push(Object.assign(BUILTIN_STAGE_TRIGGERS[r.id](), { x: 36, y: 240 }));
+  }
+  return { blocks: { languageVersion: 0, blocks } };
 }
 
 // Preserve native scheduling, priority and room policy for representable graphs.

@@ -31,6 +31,9 @@ export function apply_state_internal(
   const types = get_types(home);
   const tspec = types[item.type] ?? {};
   const caps = tspec.caps ?? {};
+  if (item.sim_fault === 'offline' || item.sim_fault === 'timeout') {
+    return false;
+  }
   if (!contains(caps, cap) || !valid_cap_value(caps[cap], val)) {
     return false;
   }

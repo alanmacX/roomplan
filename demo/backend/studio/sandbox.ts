@@ -18,7 +18,11 @@ export interface SandboxScenario {
   faults?: Record<string, string | null>;
   manualOverrides?: Record<string, { kind: 'manual' | 'pinned' }>;
   memberEvent?: { event: string; member_id?: string };
+  lockUnlock?: { member_id?: string; method?: string; device_id?: string };
+  buttonPress?: { device_id?: string; action: string };
+  telemetry?: Record<string, Record<string, any>>;
   forceTrigger?: boolean;
+  strictOfflineProbe?: boolean;
 }
 
 export interface SandboxDiff {
@@ -121,6 +125,40 @@ function applyScenario(m: Row, scenario: SandboxScenario | undefined, now: numbe
       { event: scenario.memberEvent.event, member_id: memberId, at: now },
     ].slice(-20);
   }
+  if (scenario.telemetry && typeof scenario.telemetry === 'object') {
+    for (const [id, patch] of Object.entries(scenario.telemetry)) {
+      const it = m.plan.items.find((x: Row) => x.id === id);
+      if (it && patch && typeof patch === 'object') Object.assign(it, patch);
+    }
+  }
+  if (scenario.lockUnlock) {
+    const memberId = scenario.lockUnlock.member_id ?? m.members?.[0]?.id ?? '';
+    const deviceId =
+      scenario.lockUnlock.device_id ?? m.plan.items.find((x: Row) => x.type === 'lock')?.id ?? '';
+    m.studioEvents = [
+      ...(m.studioEvents ?? []),
+      {
+        event: 'lock_unlock',
+        device_id: deviceId,
+        member_id: memberId,
+        method: scenario.lockUnlock.method ?? '指纹',
+        at: now,
+      },
+    ].slice(-20);
+  }
+  if (scenario.buttonPress?.action) {
+    const deviceId =
+      scenario.buttonPress.device_id ?? m.plan.items.find((x: Row) => x.type === 'wireless_button')?.id ?? '';
+    m.studioEvents = [
+      ...(m.studioEvents ?? []),
+      {
+        event: 'button_press',
+        device_id: deviceId,
+        action: scenario.buttonPress.action,
+        at: now,
+      },
+    ].slice(-20);
+  }
 }
 
 export function runSandboxScenario(
@@ -168,6 +206,7 @@ export function runSandboxScenario(
       blocked: [],
       matched: false,
       forceTrigger: forced,
+      strictOfflineProbe: Boolean(scenario?.strictOfflineProbe),
     };
 
     try {
@@ -366,6 +405,7 @@ export function runSandboxMatrix(
         pm25: 25,
         lux: 100,
         faults: sensorFaults,
+        strictOfflineProbe: true,
       },
     });
     results.push(faultRes);

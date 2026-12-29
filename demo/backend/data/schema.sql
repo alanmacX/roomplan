@@ -1,4 +1,5 @@
 PRAGMA journal_mode=WAL;
+CREATE TABLE IF NOT EXISTS settings(k TEXT PRIMARY KEY, v TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS studio(plan TEXT PRIMARY KEY, state TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS usage_daily(plan TEXT, day TEXT, device TEXT, room TEXT, kwh REAL, cost REAL, PRIMARY KEY(plan,day,device,room));
 CREATE TABLE IF NOT EXISTS plans(

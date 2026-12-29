@@ -363,6 +363,8 @@
     "name": "四维环境与存在传感器",
     "matter": "Occupancy & Climate 0x0107",
     "category": "sensor",
+    "readonly": true,
+    "hide_in_main": true,
     "clusters": [
       {
         "id": "0x0406",
@@ -392,7 +394,65 @@
     "lumens_gain": 0,
     "svg": "<circle cx='16' cy='16' r='9' fill='#dcfce7' stroke='#15803d' stroke-width='1.6'/><circle cx='16' cy='16' r='3.5' fill='#15803d'/>",
     "caps": {},
-    "cap_meta": {}
+    "cap_meta": {},
+    "read_caps": {
+      "occupied": [
+        true,
+        false
+      ],
+      "temperature": [
+        -5,
+        48
+      ],
+      "humidity": [
+        5,
+        100
+      ],
+      "lux": [
+        0,
+        2000
+      ],
+      "online": [
+        true,
+        false
+      ]
+    },
+    "read_meta": {
+      "occupied": {
+        "label": "人体存在",
+        "kind": "bool",
+        "readonly": true
+      },
+      "temperature": {
+        "label": "室内温度",
+        "kind": "range",
+        "min": -5,
+        "max": 48,
+        "unit": "°C",
+        "readonly": true
+      },
+      "humidity": {
+        "label": "相对湿度",
+        "kind": "range",
+        "min": 5,
+        "max": 100,
+        "unit": "%",
+        "readonly": true
+      },
+      "lux": {
+        "label": "环境照度",
+        "kind": "range",
+        "min": 0,
+        "max": 2000,
+        "unit": " lx",
+        "readonly": true
+      },
+      "online": {
+        "label": "在线状态",
+        "kind": "bool",
+        "readonly": true
+      }
+    }
   },
   "sofa": {
     "name": "布艺沙发",
@@ -498,6 +558,69 @@
         "kind": "bool",
         "default": true
       }
+    },
+    "read_caps": {
+      "last_unlock_method": [
+        "无",
+        "指纹",
+        "人脸",
+        "NFC",
+        "密码",
+        "钥匙",
+        "App"
+      ],
+      "last_unlock_member": [
+        "无"
+      ],
+      "door_open": [
+        true,
+        false
+      ],
+      "tamper": [
+        true,
+        false
+      ]
+    },
+    "read_meta": {
+      "last_unlock_method": {
+        "label": "最近开锁方式",
+        "kind": "enum",
+        "options": [
+          "无",
+          "指纹",
+          "人脸",
+          "NFC",
+          "密码",
+          "钥匙",
+          "App"
+        ],
+        "readonly": true
+      },
+      "last_unlock_member": {
+        "label": "最近开锁成员",
+        "kind": "text",
+        "readonly": true
+      },
+      "door_open": {
+        "label": "门扇开启",
+        "kind": "bool",
+        "true_label": "已打开",
+        "false_label": "已闭合",
+        "readonly": true
+      },
+      "tamper": {
+        "label": "防撬告警",
+        "kind": "bool",
+        "true_label": "异常告警",
+        "false_label": "正常",
+        "readonly": true
+      }
+    },
+    "telemetry_defaults": {
+      "last_unlock_method": "无",
+      "last_unlock_member": "",
+      "door_open": false,
+      "tamper": false
     }
   },
   "outlet": {
@@ -1068,6 +1191,588 @@
         ],
         "default": "标准"
       }
+    }
+  },
+  "phone_tracker": {
+    "name": "手机地理围栏",
+    "matter": "Geofence Beacon · 0x0F01",
+    "category": "sensor",
+    "readonly": true,
+    "hide_in_main": true,
+    "non_spatial": true,
+    "risk_level": "normal",
+    "mark": "位",
+    "w": 18,
+    "h": 18,
+    "height3d": 4,
+    "color": "#bae6fd",
+    "lumens_gain": 0,
+    "clusters": [
+      {
+        "id": "0x0F01",
+        "name": "地理围栏"
+      },
+      {
+        "id": "0x0F02",
+        "name": "位置测距"
+      }
+    ],
+    "automation_roles": [
+      "sensor",
+      "geofence"
+    ],
+    "svg": "<path d='M16 4c-5 0-9 4-9 9 0 6.5 9 15 9 15s9-8.5 9-15c0-5-4-9-9-9z' fill='#e0f2fe' stroke='#0284c7' stroke-width='1.7'/><circle cx='16' cy='13' r='3' fill='#0284c7'/>",
+    "caps": {},
+    "cap_meta": {},
+    "read_caps": {
+      "distance_m": [
+        0,
+        50000
+      ],
+      "moving_toward_home": [
+        true,
+        false
+      ],
+      "zone": [
+        "在家",
+        "近家",
+        "归途",
+        "外出"
+      ],
+      "speed_kmh": [
+        0,
+        160
+      ],
+      "online": [
+        true,
+        false
+      ]
+    },
+    "read_meta": {
+      "distance_m": {
+        "label": "距家距离",
+        "kind": "range",
+        "min": 0,
+        "max": 50000,
+        "unit": " 米",
+        "readonly": true
+      },
+      "moving_toward_home": {
+        "label": "回家途中",
+        "kind": "bool",
+        "true_label": "接近家",
+        "false_label": "未接近",
+        "readonly": true
+      },
+      "zone": {
+        "label": "围栏分区",
+        "kind": "enum",
+        "options": [
+          "在家",
+          "近家",
+          "归途",
+          "外出"
+        ],
+        "readonly": true
+      },
+      "speed_kmh": {
+        "label": "移动速度",
+        "kind": "range",
+        "min": 0,
+        "max": 160,
+        "unit": " km/h",
+        "readonly": true
+      },
+      "online": {
+        "label": "在线状态",
+        "kind": "bool",
+        "readonly": true
+      }
+    },
+    "telemetry_defaults": {
+      "distance_m": 20,
+      "moving_toward_home": false,
+      "zone": "在家",
+      "speed_kmh": 0
+    }
+  },
+  "contact_sensor": {
+    "name": "门窗磁传感器",
+    "matter": "Contact Sensor · 0x0015",
+    "category": "sensor",
+    "readonly": true,
+    "hide_in_main": true,
+    "risk_level": "normal",
+    "mark": "磁",
+    "w": 16,
+    "h": 16,
+    "height3d": 6,
+    "color": "#fde68a",
+    "lumens_gain": 0,
+    "clusters": [
+      {
+        "id": "0x0045",
+        "name": "开关状态"
+      }
+    ],
+    "automation_roles": [
+      "sensor",
+      "contact"
+    ],
+    "svg": "<rect x='6' y='6' width='9' height='20' rx='2' fill='#fef3c7' stroke='#b45309' stroke-width='1.6'/><rect x='17' y='9' width='9' height='14' rx='2' fill='#fde68a' stroke='#b45309' stroke-width='1.6'/>",
+    "caps": {},
+    "cap_meta": {},
+    "read_caps": {
+      "open": [
+        true,
+        false
+      ],
+      "open_duration_s": [
+        0,
+        86400
+      ],
+      "online": [
+        true,
+        false
+      ]
+    },
+    "read_meta": {
+      "open": {
+        "label": "门窗开启",
+        "kind": "bool",
+        "true_label": "已打开",
+        "false_label": "已闭合",
+        "readonly": true
+      },
+      "open_duration_s": {
+        "label": "开启时长",
+        "kind": "range",
+        "min": 0,
+        "max": 86400,
+        "unit": " 秒",
+        "readonly": true
+      },
+      "online": {
+        "label": "在线状态",
+        "kind": "bool",
+        "readonly": true
+      }
+    },
+    "telemetry_defaults": {
+      "open": false,
+      "open_duration_s": 0
+    }
+  },
+  "bed_sensor": {
+    "name": "睡眠监测带",
+    "matter": "Sleep Presence · 0x0F03",
+    "category": "sensor",
+    "readonly": true,
+    "hide_in_main": true,
+    "risk_level": "normal",
+    "mark": "眠",
+    "w": 42,
+    "h": 18,
+    "height3d": 4,
+    "color": "#e9d5ff",
+    "lumens_gain": 0,
+    "clusters": [
+      {
+        "id": "0x0406",
+        "name": "在床检测"
+      },
+      {
+        "id": "0x0F03",
+        "name": "睡眠分期"
+      }
+    ],
+    "automation_roles": [
+      "sensor",
+      "sleep"
+    ],
+    "svg": "<rect x='4' y='11' width='24' height='12' rx='3' fill='#f3e8ff' stroke='#7e22ce' stroke-width='1.6'/><path d='M8 17h3l2-4 3 8 2-4h6' fill='none' stroke='#7e22ce' stroke-width='1.5'/>",
+    "caps": {},
+    "cap_meta": {},
+    "read_caps": {
+      "in_bed": [
+        true,
+        false
+      ],
+      "sleep_stage": [
+        "清醒",
+        "浅睡",
+        "深睡"
+      ],
+      "heart_rate": [
+        40,
+        140
+      ],
+      "online": [
+        true,
+        false
+      ]
+    },
+    "read_meta": {
+      "in_bed": {
+        "label": "在床状态",
+        "kind": "bool",
+        "true_label": "在床",
+        "false_label": "离床",
+        "readonly": true
+      },
+      "sleep_stage": {
+        "label": "睡眠阶段",
+        "kind": "enum",
+        "options": [
+          "清醒",
+          "浅睡",
+          "深睡"
+        ],
+        "readonly": true
+      },
+      "heart_rate": {
+        "label": "心率",
+        "kind": "range",
+        "min": 40,
+        "max": 140,
+        "unit": " bpm",
+        "readonly": true
+      },
+      "online": {
+        "label": "在线状态",
+        "kind": "bool",
+        "readonly": true
+      }
+    },
+    "telemetry_defaults": {
+      "in_bed": false,
+      "sleep_stage": "清醒",
+      "heart_rate": 68
+    }
+  },
+  "wireless_button": {
+    "name": "无线情景开关",
+    "matter": "Generic Switch · 0x000F",
+    "category": "trigger",
+    "readonly": true,
+    "hide_in_main": true,
+    "risk_level": "normal",
+    "mark": "键",
+    "w": 18,
+    "h": 18,
+    "height3d": 5,
+    "color": "#e2e8f0",
+    "lumens_gain": 0,
+    "clusters": [
+      {
+        "id": "0x003B",
+        "name": "按键事件"
+      }
+    ],
+    "automation_roles": [
+      "trigger",
+      "button"
+    ],
+    "svg": "<rect x='6' y='6' width='20' height='20' rx='6' fill='#f8fafc' stroke='#475569' stroke-width='1.6'/><circle cx='16' cy='16' r='4.5' fill='#cbd5e1' stroke='#334155' stroke-width='1.4'/>",
+    "caps": {},
+    "cap_meta": {},
+    "read_caps": {
+      "last_action": [
+        "无",
+        "单击",
+        "双击",
+        "长按",
+        "旋转"
+      ],
+      "battery": [
+        0,
+        100
+      ],
+      "online": [
+        true,
+        false
+      ]
+    },
+    "read_meta": {
+      "last_action": {
+        "label": "最近按键",
+        "kind": "enum",
+        "options": [
+          "无",
+          "单击",
+          "双击",
+          "长按",
+          "旋转"
+        ],
+        "readonly": true
+      },
+      "battery": {
+        "label": "剩余电量",
+        "kind": "range",
+        "min": 0,
+        "max": 100,
+        "unit": "%",
+        "readonly": true
+      },
+      "online": {
+        "label": "在线状态",
+        "kind": "bool",
+        "readonly": true
+      }
+    },
+    "telemetry_defaults": {
+      "last_action": "无",
+      "battery": 92
+    }
+  },
+  "water_leak": {
+    "name": "水浸传感器",
+    "matter": "Water Leak · 0x0043",
+    "category": "sensor",
+    "readonly": true,
+    "hide_in_main": true,
+    "risk_level": "normal",
+    "mark": "水",
+    "w": 18,
+    "h": 18,
+    "height3d": 4,
+    "color": "#bae6fd",
+    "lumens_gain": 0,
+    "clusters": [
+      {
+        "id": "0x0045",
+        "name": "水浸告警"
+      }
+    ],
+    "automation_roles": [
+      "sensor",
+      "safety"
+    ],
+    "svg": "<path d='M16 5c4 5.5 7 9.5 7 13a7 7 0 0 1-14 0c0-3.5 3-7.5 7-13z' fill='#e0f2fe' stroke='#0369a1' stroke-width='1.6'/>",
+    "caps": {},
+    "cap_meta": {},
+    "read_caps": {
+      "leak": [
+        true,
+        false
+      ],
+      "battery": [
+        0,
+        100
+      ],
+      "online": [
+        true,
+        false
+      ]
+    },
+    "read_meta": {
+      "leak": {
+        "label": "漏水告警",
+        "kind": "bool",
+        "true_label": "检测到漏水",
+        "false_label": "干燥正常",
+        "readonly": true
+      },
+      "battery": {
+        "label": "剩余电量",
+        "kind": "range",
+        "min": 0,
+        "max": 100,
+        "unit": "%",
+        "readonly": true
+      },
+      "online": {
+        "label": "在线状态",
+        "kind": "bool",
+        "readonly": true
+      }
+    },
+    "telemetry_defaults": {
+      "leak": false,
+      "battery": 90
+    }
+  },
+  "smoke_gas": {
+    "name": "烟雾燃气报警器",
+    "matter": "Smoke & Gas · 0x0076",
+    "category": "sensor",
+    "readonly": true,
+    "hide_in_main": true,
+    "risk_level": "normal",
+    "mark": "烟",
+    "w": 22,
+    "h": 22,
+    "height3d": 6,
+    "color": "#fecaca",
+    "lumens_gain": 0,
+    "clusters": [
+      {
+        "id": "0x005C",
+        "name": "烟雾与燃气"
+      }
+    ],
+    "automation_roles": [
+      "sensor",
+      "safety"
+    ],
+    "svg": "<circle cx='16' cy='16' r='9' fill='#fef2f2' stroke='#dc2626' stroke-width='1.6'/><path d='M16 10c2 2.6 3.2 4.3 3.2 6.2a3.2 3.2 0 0 1-6.4 0c0-1.9 1.2-3.6 3.2-6.2z' fill='#ef4444'/>",
+    "caps": {},
+    "cap_meta": {},
+    "read_caps": {
+      "smoke_alarm": [
+        true,
+        false
+      ],
+      "gas_ppm": [
+        0,
+        5000
+      ],
+      "online": [
+        true,
+        false
+      ]
+    },
+    "read_meta": {
+      "smoke_alarm": {
+        "label": "烟雾告警",
+        "kind": "bool",
+        "true_label": "烟雾告警",
+        "false_label": "正常",
+        "readonly": true
+      },
+      "gas_ppm": {
+        "label": "燃气浓度",
+        "kind": "range",
+        "min": 0,
+        "max": 5000,
+        "unit": " ppm",
+        "readonly": true
+      },
+      "online": {
+        "label": "在线状态",
+        "kind": "bool",
+        "readonly": true
+      }
+    },
+    "telemetry_defaults": {
+      "smoke_alarm": false,
+      "gas_ppm": 12
+    }
+  },
+  "air_sensor": {
+    "name": "空气质量传感器",
+    "matter": "Air Quality · 0x002C",
+    "category": "sensor",
+    "readonly": true,
+    "hide_in_main": true,
+    "risk_level": "normal",
+    "mark": "气",
+    "w": 22,
+    "h": 22,
+    "height3d": 8,
+    "color": "#bbf7d0",
+    "lumens_gain": 0,
+    "clusters": [
+      {
+        "id": "0x005B",
+        "name": "空气质量"
+      },
+      {
+        "id": "0x040D",
+        "name": "二氧化碳"
+      }
+    ],
+    "automation_roles": [
+      "sensor",
+      "air_quality"
+    ],
+    "svg": "<circle cx='16' cy='16' r='9' fill='#f0fdf4' stroke='#15803d' stroke-width='1.6'/><path d='M10 15h8a2 2 0 1 0-2-2M10 19h10' fill='none' stroke='#15803d' stroke-width='1.5'/>",
+    "caps": {},
+    "cap_meta": {},
+    "read_caps": {
+      "co2_ppm": [
+        350,
+        5000
+      ],
+      "pm25": [
+        0,
+        500
+      ],
+      "voc": [
+        "优",
+        "良",
+        "轻污",
+        "重污"
+      ],
+      "temperature": [
+        -5,
+        48
+      ],
+      "humidity": [
+        5,
+        100
+      ],
+      "online": [
+        true,
+        false
+      ]
+    },
+    "read_meta": {
+      "co2_ppm": {
+        "label": "CO₂ 浓度",
+        "kind": "range",
+        "min": 350,
+        "max": 5000,
+        "unit": " ppm",
+        "readonly": true
+      },
+      "pm25": {
+        "label": "PM2.5",
+        "kind": "range",
+        "min": 0,
+        "max": 500,
+        "unit": " μg/m³",
+        "readonly": true
+      },
+      "voc": {
+        "label": "TVOC 等级",
+        "kind": "enum",
+        "options": [
+          "优",
+          "良",
+          "轻污",
+          "重污"
+        ],
+        "readonly": true
+      },
+      "temperature": {
+        "label": "温度",
+        "kind": "range",
+        "min": -5,
+        "max": 48,
+        "unit": "°C",
+        "readonly": true
+      },
+      "humidity": {
+        "label": "湿度",
+        "kind": "range",
+        "min": 5,
+        "max": 100,
+        "unit": "%",
+        "readonly": true
+      },
+      "online": {
+        "label": "在线状态",
+        "kind": "bool",
+        "readonly": true
+      }
+    },
+    "telemetry_defaults": {
+      "co2_ppm": 520,
+      "pm25": 22,
+      "voc": "优",
+      "temperature": 24,
+      "humidity": 52
     }
   }
 }

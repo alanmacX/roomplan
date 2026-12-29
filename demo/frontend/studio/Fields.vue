@@ -165,8 +165,12 @@ function capLabel(cap: string) {
 }
 
 function options(a) {
-  if (n.type === 'meter' && a.name === 'KEY' && !f.data.devices[fields.value.ID]?.capacity)
-    return a.options.filter(([, k]) => k !== 'battery');
+  if (n.type === 'meter' && a.name === 'KEY') {
+    let opts = a.options;
+    if (!f.data.devices[fields.value.ID]?.capacity) opts = opts.filter(([, k]) => k !== 'battery');
+    if (fields.value.ID !== '*') opts = opts.filter(([, k]) => k !== 'budget_pct');
+    return opts;
+  }
   if (n.type === 'set_group' && a.name === 'CAP') {
     const devices = f.data.devicesList.filter(
       (d) =>
@@ -184,6 +188,11 @@ function options(a) {
   if (a.name === 'CAP' && n.type !== 'set_group') {
     const d = deviceFor(fields.value.ID);
     if (d) {
+      if (n.type === 'read_device') {
+        const rc = d.readCaps ?? d.caps ?? {};
+        const rm = d.readMeta ?? d.meta ?? {};
+        return Object.keys(rc).map((k) => [rm?.[k]?.label ?? d.meta?.[k]?.label ?? k, k]);
+      }
       const keys =
         n.type === 'step_device'
           ? Object.keys(d.caps).filter((k) => typeof d.caps[k]?.[0] === 'number')
@@ -212,7 +221,7 @@ function change(a, e) {
     return;
   }
   if (props.slotTarget && v === '__clear') {
-    f.commit(() => f.put(props.slotTarget!));
+    f.removeExprAt(props.slotTarget);
     return;
   }
   if ((a.type === 'time' || a.name === 'HOUR') && !v) {
@@ -250,8 +259,10 @@ function change(a, e) {
         )
           b.extraState.name = v;
     (n.fields ??= {})[a.name] = a.type === 'var' ? { id: v } : v;
-    if (n.type === 'meter' && a.name === 'ID' && n.fields.KEY === 'battery' && !f.data.devices[v]?.capacity)
-      n.fields.KEY = 'watts';
+    if (n.type === 'meter' && a.name === 'ID') {
+      if (n.fields.KEY === 'battery' && !f.data.devices[v]?.capacity) n.fields.KEY = 'watts';
+      if (n.fields.KEY === 'budget_pct' && v !== '*') n.fields.KEY = 'kwh';
+    }
     if (n.type === 'device_multi' && a.name === 'ID') {
       const d = deviceFor(v);
       const firstCap = Object.keys(d?.caps ?? {})[0];
@@ -265,14 +276,14 @@ function change(a, e) {
     }
     if (n.type === 'read_device' && a.name === 'ID') {
       const d = deviceFor(v);
-      const caps = Object.keys(d?.caps ?? {});
+      const caps = Object.keys(d?.readCaps ?? d?.caps ?? {});
       if (caps.length && !caps.includes(n.fields.CAP)) n.fields.CAP = caps[0];
     }
     if (n.type === 'set_group' && a.name === 'ROLE') {
       const caps = options(spec.args0.find((x) => x.name === 'CAP'));
       if (!caps.some(([, key]) => key === n.fields.CAP)) n.fields.CAP = caps[0]?.[1] ?? 'power';
     }
-    if (a.name === 'ID' && ['read_device', 'set_device'].includes(n.type)) {
+    if (a.name === 'ID' && n.type === 'set_device') {
       const caps = deviceFor(v)?.caps ?? {};
       if (!(n.fields.CAP in caps)) n.fields.CAP = Object.keys(caps)[0];
     }
@@ -400,12 +411,27 @@ const size = (v: any) =>
         @contextmenu.prevent.stop="child(n, a.name) && f.choose({ parent: n, key: a.name, value: true })"
       >
         <template v-if="child(n, a.name)">
-          <Fields
-            :node="child(n, a.name)"
-            :key="child(n, a.name)!.id"
-            :slot-target="{ parent: n, key: a.name, value: true }"
-            :depth="depth + (isCompound(child(n, a.name)) ? 1 : 0)"
-          />
+          <span
+            class="expr-chip"
+            :class="{ 'is-op': child(n, a.name)?.type === 'logic_operation' }"
+          >
+            <Fields
+              :node="child(n, a.name)"
+              :key="child(n, a.name)!.id"
+              :slot-target="{ parent: n, key: a.name, value: true }"
+              :depth="depth + (isCompound(child(n, a.name)) ? 1 : 0)"
+            />
+            <button
+              v-if="child(n, a.name)?.type !== 'logic_operation'"
+              type="button"
+              class="expr-del-btn"
+              title="移除此项"
+              aria-label="移除此项"
+              @click.stop="f.removeExprAt({ parent: n, key: a.name, value: true })"
+            >
+              <X :size="10" />
+            </button>
+          </span>
           <button
             v-if="isSmartCapSlot(a.name) && smartSpec(a.name)"
             type="button"

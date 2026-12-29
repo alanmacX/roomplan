@@ -11,8 +11,11 @@ const drop = (name: string, options: any[]) => ({
 const action = { previousStatement: null, nextStatement: null };
 const reporter = { output: null };
 export function catalog(data: Data) {
-  const devices = data.devicesList.filter((d) => Object.keys(d.caps).length);
-  const names = devices.map((d) => [d.name, d.id]);
+  const readableDevices = data.devicesList.filter(
+    (d) => Object.keys(d.readCaps ?? d.caps ?? {}).length > 0,
+  );
+  const devices = data.devicesList.filter((d) => Object.keys(d.caps ?? {}).length > 0);
+  const names = readableDevices.map((d) => [d.name, d.id]);
   const writable = devices
     .filter((d) => !d.high && !d.readonly && d.type !== 'lock' && d.type !== 'sensor')
     .map((d) => [d.name, d.id]);
@@ -26,26 +29,49 @@ export function catalog(data: Data) {
         Object.values<any>(d.caps).some((dom) => Array.isArray(dom) && typeof dom[0] === 'number'),
     )
     .map((d) => [d.name, d.id]);
+  const wirelessButtons = [
+    ['任意无线开关', 'any'],
+    ...data.devicesList.filter((d) => d.type === 'wireless_button').map((d) => [d.name, d.id]),
+  ];
+  const whoAnyAll = [['任意成员', 'any'], ['全员', 'all'], ...(data.members ?? [])];
+  const whoAny = [['任意家庭成员', 'any'], ...(data.members ?? [])];
   // Never let a removed device silently bind to the first remaining one on reload.
   for (const n of indexWorkspace(data.workspace).values()) {
-    const id = n.fields?.ID;
+    const id = n.type === 'toggle_automation' ? n.fields?.RULE : n.fields?.ID;
     const list =
       n.type === 'read_device'
         ? names
-        : ['set_device', 'device_multi', 'toggle_device'].includes(n.type)
-          ? writable
-          : n.type === 'step_device'
-            ? numericWritable
-            : n.type === 'scene'
-              ? data.scenes
-              : null;
-    if (list && id && !list.some((pair) => pair[1] === id)) list.push(['⚠ ' + id, id]);
+        : n.type === 'button_press'
+          ? wirelessButtons
+          : ['set_device', 'device_multi', 'toggle_device', 'restore_device'].includes(n.type)
+            ? writable
+            : ['step_device', 'ramp_device'].includes(n.type)
+              ? numericWritable
+              : n.type === 'scene'
+                ? data.scenes
+                : n.type === 'toggle_automation'
+                  ? data.automations
+                  : null;
+    if (list && id && id !== 'any' && !list.some((pair) => pair[1] === id)) list.push(['⚠ ' + id, id]);
   }
   const labels = (entries: Data) => Object.entries(entries).map(([k, v]) => [v, k]);
   const caps = labels(
     Object.assign(
       {},
       ...devices.map((d) => Object.fromEntries(Object.keys(d.caps).map((k) => [k, d.meta?.[k]?.label || k]))),
+    ),
+  );
+  const readCapsOptions = labels(
+    Object.assign(
+      {},
+      ...readableDevices.map((d) =>
+        Object.fromEntries(
+          Object.keys(d.readCaps ?? d.caps ?? {}).map((k) => [
+            k,
+            d.readMeta?.[k]?.label || d.meta?.[k]?.label || k,
+          ]),
+        ),
+      ),
     ),
   );
   const defs: any[] = [];
@@ -185,7 +211,73 @@ export function catalog(data: Data) {
     ],
     bool,
   );
-  add('read_device', sky, '%1 的 %2', [drop('ID', names), drop('CAP', caps)], reporter);
+  add(
+    'geofence_distance',
+    amber,
+    '%1 距家距离 %2 %3 米 · %4',
+    [
+      drop('WHO', whoAnyAll),
+      drop('OP', [
+        ['≤', 'LTE'],
+        ['≥', 'GTE'],
+      ]),
+      { type: 'field_number', name: 'METERS', value: 1500, min: 0, max: 50000 },
+      drop('DIR', [
+        ['任意方向', 'any'],
+        ['回家途中', 'approaching'],
+        ['离家途中', 'leaving'],
+      ]),
+    ],
+    bool,
+  );
+  add(
+    'lock_unlock',
+    amber,
+    '%1 通过 %2 开门',
+    [
+      drop('WHO', whoAny),
+      drop('METHOD', [
+        ['任意方式', 'any'],
+        ['指纹', '指纹'],
+        ['人脸', '人脸'],
+        ['NFC', 'NFC'],
+        ['密码', '密码'],
+        ['App', 'App'],
+      ]),
+    ],
+    bool,
+  );
+  add(
+    'button_press',
+    amber,
+    '%1 被 %2',
+    [
+      drop('ID', wirelessButtons),
+      drop('ACTION', [
+        ['单击', '单击'],
+        ['双击', '双击'],
+        ['长按', '长按'],
+        ['旋转', '旋转'],
+      ]),
+    ],
+    bool,
+  );
+  add(
+    'sleep_detect',
+    amber,
+    '%1 睡眠状态为 %2',
+    [
+      drop('WHO', whoAnyAll),
+      drop('STATE', [
+        ['已入睡', 'asleep'],
+        ['深睡', 'deep_sleep'],
+        ['在床', 'in_bed'],
+        ['离床清醒', 'out_of_bed'],
+      ]),
+    ],
+    bool,
+  );
+  add('read_device', sky, '%1 的 %2', [drop('ID', names), drop('CAP', readCapsOptions)], reporter);
   add(
     'climate',
     sky,
@@ -231,9 +323,50 @@ export function catalog(data: Data) {
     '%1 · %2',
     [
       drop('ID', [['全屋', '*'], ...Object.values<any>(data.devices).map((d) => [d.name, d.id])]),
-      drop('KEY', labels({ watts: '实时功率 W', kwh: '今日电量 kWh', cost: '今日电费 ¥', battery: '剩余电量 %' })),
+      drop(
+        'KEY',
+        labels({
+          watts: '实时功率 W',
+          kwh: '今日电量 kWh',
+          budget_pct: '预算占用 %',
+          battery: '剩余电量 %',
+        }),
+      ),
     ],
     num,
+  );
+  add(
+    'energy_state',
+    sky,
+    '%1',
+    [
+      drop(
+        'KEY',
+        labels({
+          over_threshold: '全屋功率超上限',
+          over_budget: '今日用电超预算',
+          has_waste: '有无人运行设备',
+          any_low_battery: '有设备低电量',
+        }),
+      ),
+    ],
+    bool,
+  );
+  add(
+    'energy_shed',
+    emerald,
+    '节能降载：%1',
+    [
+      drop(
+        'MODE',
+        labels({
+          turn_off_waste: '关闭无人闲置高耗电设备',
+          shed_non_essential: '超功率降载（关地暖/净化，空调调2°C）',
+          eco_hvac: '空调切入节能温度',
+        }),
+      ),
+    ],
+    action,
   );
 
   // --- Device & System Actions ---
@@ -289,6 +422,32 @@ export function catalog(data: Data) {
       drop('CAP', caps),
       drop('DIR', labels({ up: '增加', down: '减少' })),
       input('DELTA', 'Number'),
+    ],
+    action,
+  );
+  add(
+    'ramp_device',
+    emerald,
+    '让 %1 的 %2 在 %3 秒内渐变到 %4',
+    [
+      drop('ID', numericWritable.length ? numericWritable : writable),
+      drop('CAP', caps),
+      input('SECONDS', 'Number'),
+      input('VALUE', 'Number'),
+    ],
+    action,
+  );
+  add('restore_device', emerald, '将 %1 恢复到触发前状态', [drop('ID', writable)], action);
+  add(
+    'toggle_automation',
+    emerald,
+    '%1 自动化 %2',
+    [
+      drop('ENABLE', [
+        ['启用', 'on'],
+        ['停用', 'off'],
+      ]),
+      drop('RULE', data.automations ?? []),
     ],
     action,
   );

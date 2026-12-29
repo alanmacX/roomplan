@@ -10,7 +10,7 @@ import { member_event, apply_member_comfort } from '../strategy/household.ts';
 import { run_home_inspection } from '../strategy/scheduler.ts';
 import { update_environment } from '../strategy/engine.ts';
 import { upsert_automation, delete_automation } from '../strategy/rule_schema.ts';
-import { studio } from '../studio/service.ts';
+import { studio, readEnergyConfig, saveEnergyConfig } from '../studio/service.ts';
 import { compileWorkspace } from '../studio/compiler.ts';
 import { fromRecord } from '../../shared/binding.ts';
 import { update_device } from '../control/assets.ts';
@@ -93,6 +93,14 @@ function invoke(home: Home, key: string, role: string, m: Row, call: Row) {
         .map((d) => ({ day: d.day, kwh: Number(d.kwh.toFixed(4)), cost: Number(d.cost.toFixed(4)) }));
       return { total: data.total, alerts: data.alerts ?? [], devices, daily_history };
     }
+    case 'update_energy_config': {
+      check_edit_permission(home, role);
+      return saveEnergyConfig(home, key, m, k);
+    }
+    case 'get_energy_config': {
+      check_edit_permission(home, role);
+      return readEnergyConfig(home, key, m);
+    }
     case 'diagnose_automation': {
       check_edit_permission(home, role);
       const kind: 'automations' | 'scenes' = k.kind === 'scenes' ? 'scenes' : 'automations';
@@ -157,11 +165,17 @@ function invoke(home: Home, key: string, role: string, m: Row, call: Row) {
 export class Inference {
   private queue: Promise<unknown> = Promise.resolve();
   private worker: ReturnType<typeof start> | null = null;
+  private llmConfig: Row | null = null;
   run(req: Row, tool?: (call: Row) => Row): Promise<Row> {
     const task = this.queue.then(async () => {
+      const fresh = !this.worker;
       const w = (this.worker ??= start());
       const timer = setTimeout(() => w.child.kill(), 90000);
       try {
+        if (fresh && this.llmConfig) {
+          w.send({ set_llm_config: this.llmConfig });
+          await w.lines.next();
+        }
         w.send(req);
         while (true) {
           const { value, done } = await w.lines.next();
@@ -187,6 +201,17 @@ export class Inference {
     });
     this.queue = task.catch(() => {});
     return task;
+  }
+  async setLlmConfig(cfg: Row): Promise<Row> {
+    this.llmConfig = { ...cfg };
+    if (!this.worker) return this.run({ status: true });
+    return this.run({ set_llm_config: this.llmConfig });
+  }
+  async testLlm(): Promise<Row> {
+    return this.run({ test_llm: true });
+  }
+  async listLlmModels(cfg: Row = {}): Promise<Row> {
+    return this.run({ list_llm_models: cfg });
   }
   chat(home: Home, key: string, role: string, body: Row, session: string, validate: () => void) {
     const { repo } = home;

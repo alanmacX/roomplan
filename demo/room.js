@@ -1559,6 +1559,7 @@ import { SHORT_ROOM, categories, ICONS } from './frontend/spatial/icons.js';
       }
 
       for (const it of (localPlan.items || [])) {
+        if (types[it.type]?.hide_in_main) continue;
         if (isScanMode() && it.type === 'scanned') continue;
         if (isScanMode() && !Object.keys(types[it.type]?.caps || {}).length && !it.id.startsWith('user-')) continue;
 
@@ -2159,7 +2160,25 @@ import { SHORT_ROOM, categories, ICONS } from './frontend/spatial/icons.js';
       } else if (it.type === 'camera') {
         base = !it.power ? '已休眠' : (it.mode || '实时看护');
       } else if (it.type === 'lock' || ('locked' in it && !('power' in it))) {
-        base = it.locked ? '已上锁' : '已开锁';
+        base = it.locked ? '已上锁' : (it.last_unlock_method && it.last_unlock_method !== '无' ? `已开锁 · ${it.last_unlock_method}` : '已开锁');
+      } else if (it.type === 'phone_tracker') {
+        const d = Math.round(Number(it.distance_m ?? 20));
+        const z = d <= 80 ? '在家' : d <= 300 ? '近家' : (d <= 2000 && it.moving_toward_home) ? '归途' : '外出';
+        base = `${z} · ${d}m`;
+      } else if (it.type === 'contact_sensor') {
+        base = it.open ? '已打开' : '已闭合';
+      } else if (it.type === 'bed_sensor') {
+        base = it.in_bed ? (it.sleep_stage || '在床') : '离床';
+      } else if (it.type === 'wireless_button') {
+        base = it.last_action && it.last_action !== '无' ? `最近${it.last_action}` : '待命';
+      } else if (it.type === 'water_leak') {
+        base = it.leak ? '检测到漏水' : '干燥正常';
+      } else if (it.type === 'smoke_gas') {
+        base = it.smoke_alarm ? '烟雾告警' : `燃气 ${Math.round(Number(it.gas_ppm ?? 0))} ppm`;
+      } else if (it.type === 'air_sensor') {
+        base = `CO₂ ${Math.round(Number(it.co2_ppm ?? 520))} · ${it.voc || '优'}`;
+      } else if (it.type === 'sensor') {
+        base = '环境监测中';
       } else if ('power' in it) {
         if (!it.power) base = '关闭';
         else if (it.type === 'floor_heat' && it.heat_temp != null) base = `${it.heat_temp}°`;
@@ -3729,9 +3748,291 @@ import { SHORT_ROOM, categories, ICONS } from './frontend/spatial/icons.js';
       api, applySnapshot, showToast, submitUtterance, getState: () => ({ localPlan, snapshot, currentKey })
     });
 
+    const SLASH_COMMANDS = [
+      { cmd: '/llm', desc: '强制 LLM 推理', arg: '<指令>', instant: false },
+      { cmd: '/old', desc: '强制本地规则匹配', arg: '<指令>', instant: false },
+      { cmd: '/scene', desc: '快速切换场景', arg: '[场景名]', instant: true },
+      { cmd: '/status', desc: '全屋状态速览', arg: '', instant: true },
+      { cmd: '/energy', desc: '实时功耗与今日用电', arg: '', instant: true },
+      { cmd: '/inspect', desc: '全屋忘关巡检', arg: '', instant: true },
+      { cmd: '/undo', desc: '撤回最近一次操作', arg: '', instant: true },
+      { cmd: '/model', desc: '打开 AI 模型配置', arg: '', instant: true },
+      { cmd: '/clear', desc: '清空当前对话', arg: '', instant: true },
+    ];
+    let slashIdx = 0;
+    let slashFiltered = [];
+    let activeRouterMode = null; // null | 'force_llm' | 'force_offline'
+    const DEFAULT_ASK_PLACEHOLDER = '你好！输入 / 查看快捷命令';
+    const CHIP_CLOSE_SVG = '<svg width="10" height="10" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M3 3l6 6M9 3l-6 6"/></svg>';
+
+    function setAskRouterMode(mode) {
+      activeRouterMode = mode || null;
+      const chip = el('askModeChip');
+      const form = el('butlerForm');
+      const inp = el('butlerInput');
+      if (form) form.classList.toggle('has-mode', Boolean(activeRouterMode));
+      if (!chip) return;
+      if (activeRouterMode === 'force_llm') {
+        chip.innerHTML = `<span>LLM</span>${CHIP_CLOSE_SVG}`;
+        chip.className = 'ask-mode-chip is-llm';
+        chip.setAttribute('aria-label', '取消强制 LLM 模式');
+        chip.hidden = false;
+        if (inp) inp.placeholder = '输入指令，强制走 LLM 推理';
+      } else if (activeRouterMode === 'force_offline') {
+        chip.innerHTML = `<span>本地</span>${CHIP_CLOSE_SVG}`;
+        chip.className = 'ask-mode-chip is-old';
+        chip.setAttribute('aria-label', '取消强制本地规则模式');
+        chip.hidden = false;
+        if (inp) inp.placeholder = '输入指令，强制走本地规则';
+      } else {
+        chip.hidden = true;
+        chip.innerHTML = '';
+        if (inp) inp.placeholder = DEFAULT_ASK_PLACEHOLDER;
+      }
+    }
+
+    if (el('askModeChip')) {
+      el('askModeChip').onclick = () => {
+        setAskRouterMode(null);
+        el('butlerInput')?.focus();
+      };
+    }
+
+    function hideSlashMenu() {
+      const menu = el('slashMenu');
+      if (menu) menu.hidden = true;
+      slashFiltered = [];
+    }
+
+    function renderSlashMenu(raw) {
+      const menu = el('slashMenu');
+      if (!menu) return;
+      if (!raw.startsWith('/') || raw.includes(' ')) {
+        hideSlashMenu();
+        return;
+      }
+      const q = raw.toLowerCase();
+      slashFiltered = SLASH_COMMANDS.filter(c => c.cmd.startsWith(q) || c.desc.includes(q.slice(1)));
+      if (!slashFiltered.length) {
+        hideSlashMenu();
+        return;
+      }
+      slashIdx = Math.max(0, Math.min(slashIdx, slashFiltered.length - 1));
+      menu.innerHTML = slashFiltered.map((c, i) => `
+        <button type="button" class="slash-item ${i === slashIdx ? 'is-active' : ''}" role="option" aria-selected="${i === slashIdx}" data-slash-cmd="${esc(c.cmd)}">
+          <span class="slash-cmd">${esc(c.cmd)}${c.arg ? ` <em>${esc(c.arg)}</em>` : ''}</span>
+          <span class="slash-desc">${esc(c.desc)}</span>
+        </button>`).join('');
+      menu.hidden = false;
+      menu.querySelectorAll('[data-slash-cmd]').forEach(btn => {
+        btn.onmousedown = ev => {
+          ev.preventDefault();
+          pickSlashCommand(btn.dataset.slashCmd);
+        };
+      });
+    }
+
+    function pickSlashCommand(cmdName) {
+      const spec = SLASH_COMMANDS.find(c => c.cmd === cmdName);
+      const inp = el('butlerInput');
+      if (!spec || !inp) return;
+      hideSlashMenu();
+      if (spec.cmd === '/llm') {
+        setAskRouterMode('force_llm');
+        inp.value = '';
+        inp.focus();
+      } else if (spec.cmd === '/old') {
+        setAskRouterMode('force_offline');
+        inp.value = '';
+        inp.focus();
+      } else if (!spec.instant) {
+        inp.value = spec.cmd + ' ';
+        inp.focus();
+      } else {
+        inp.value = '';
+        setAskRouterMode(null);
+        submitUtterance(spec.cmd);
+      }
+    }
+
+    async function runSlashUtility(cmd, rest) {
+      const quote = rest ? `${cmd} ${rest}` : cmd;
+      if (cmd === '/clear') {
+        const box = el('replyBubble');
+        if (box) box.hidden = true;
+        return true;
+      }
+      if (cmd === '/model') {
+        if (!snapshot?.permissions?.canEditLayout) {
+          showToast('访客模式不可配置 AI 模型', true);
+        } else {
+          manageStudio?.open('llm');
+        }
+        return true;
+      }
+      if (cmd === '/undo') {
+        const top = snapshot?.undo_stack?.[0];
+        if (!top) {
+          renderSiriCard(quote, { reply: '暂无可撤回的操作。', cards: [] });
+          return true;
+        }
+        try {
+          const res = await api.undoChange(currentKey, top.id);
+          applySnapshot(res.snapshot, false);
+          renderSiriCard(quote, { reply: res.restored || '已撤回最近操作。', cards: [] });
+        } catch (err) {
+          renderSiriCard(quote, { reply: err.message, cards: [] });
+        }
+        return true;
+      }
+      if (cmd === '/status') {
+        const items = localPlan?.items || [];
+        const onCnt = items.filter(i => i.power || i.running).length;
+        const offCnt = items.filter(i => i.sim_fault === 'offline' || i.sim_fault === 'timeout').length;
+        const clim = snapshot?.climate || {};
+        const modeMap = { normal: '在家', away: '离家', sleep: '睡眠', arriving: '归途中' };
+        const actNames = Object.values(snapshot?.active_activities || {}).map(a => a.name).filter(Boolean);
+        renderSiriCard(quote, {
+          reply: `当前**${modeMap[snapshot?.mode] || snapshot?.mode || '在家'}**，${onCnt} 台运行中` +
+            (offCnt ? `，**${offCnt} 台离线**` : '') +
+            (actNames.length ? ` · 活动：${actNames.join('、')}` : '') + '。',
+          cards: [],
+          ui_widgets: [{
+            kind: 'metrics',
+            title: '全屋状态',
+            items: [
+              { label: '室温', value: `${clim.indoor ?? '—'}°C` },
+              { label: '湿度', value: `${clim.humidity ?? '—'}%` },
+              { label: '照度', value: `${clim.lux ?? '—'} lx` },
+              { label: '在线/离线', value: `${items.length - offCnt} / ${offCnt}` },
+            ],
+          }],
+        });
+        return true;
+      }
+      if (cmd === '/energy') {
+        renderSiriThinking(quote);
+        try {
+          const res = await api.getEnergyConfig(currentKey);
+          const t = res.total || {};
+          const cfg = res.config || {};
+          const alerts = res.alerts || [];
+          renderSiriCard(quote, {
+            reply: alerts.length
+              ? `当前 **${Math.round(t.watts || 0)} W**，今日 **${(t.kwh || 0).toFixed(2)} kWh**，${alerts.length} 项超限或异常提醒。`
+              : `当前 **${Math.round(t.watts || 0)} W**，今日 **${(t.kwh || 0).toFixed(2)} kWh**，运行在上限内。`,
+            cards: [],
+            ui_widgets: [
+              {
+                kind: 'metrics',
+                title: '全屋用电',
+                items: [
+                  { label: '实时功率', value: `${Math.round(t.watts || 0)} W`, sub: `上限 ${cfg.threshold || 2500} W` },
+                  { label: '今日电量', value: `${(t.kwh || 0).toFixed(2)} kWh`, sub: `预算 ${cfg.daily_budget || 15} kWh` },
+                  { label: '预算占用', value: `${t.budget_pct ?? 0}%` },
+                  { label: '状态', value: (t.over_threshold || t.over_budget) ? '超限' : '正常' },
+                ],
+              },
+              {
+                kind: 'actions',
+                items: [
+                  { label: '巡检忘关设备', prompt: '/inspect' },
+                  { label: '分析省电建议', prompt: '/llm 分析当前用电并给出节能建议' },
+                ],
+              },
+            ],
+          });
+        } catch (err) {
+          renderSiriCard(quote, { reply: err.message, cards: [] });
+        }
+        return true;
+      }
+      if (cmd === '/inspect') {
+        renderSiriThinking(quote);
+        try {
+          const res = await api.runInspection(currentKey);
+          applySnapshot(res.snapshot, false);
+          const al = res.alert;
+          renderSiriCard(quote, {
+            reply: al?.summary || '全屋巡检完毕，暂未发现忘关或空转设备。',
+            cards: [],
+            inspection_alert: al || null,
+          });
+        } catch (err) {
+          renderSiriCard(quote, { reply: err.message, cards: [] });
+        }
+        return true;
+      }
+      if (cmd === '/scene') {
+        const scenes = snapshot?.scenes || {};
+        const entries = Object.entries(scenes);
+        if (!rest) {
+          renderSiriCard(quote, {
+            reply: '选择要切换的场景：',
+            cards: [],
+            ui_widgets: [{
+              kind: 'actions',
+              items: entries.map(([sid, sc]) => ({ label: sc.name || sid, prompt: `/scene ${sc.name || sid}` })),
+            }],
+          });
+          return true;
+        }
+        const hit = entries.find(([sid, sc]) => sid === rest || (sc.name || '').includes(rest));
+        if (!hit) {
+          renderSiriCard(quote, { reply: `未找到场景「${rest}」。`, cards: [] });
+          return true;
+        }
+        try {
+          const res = await api.scene(currentKey, hit[0], { active_room: selectedRoom || activeResidentRoom() });
+          applySnapshot(res.snapshot || res, false);
+          renderSiriCard(quote, { reply: res.explanation || `已切换至「${hit[1].name || hit[0]}」。`, cards: [] });
+        } catch (err) {
+          renderSiriCard(quote, { reply: err.message, cards: [] });
+        }
+        return true;
+      }
+      return false;
+    }
+
     async function submitUtterance(rawText) {
-      const text = (rawText || '').trim();
-      if (!text && !camAttachment) return;
+      let text = (rawText || '').trim();
+      let routerMode = activeRouterMode || 'auto';
+      if (!text && !camAttachment) {
+        if (routerMode !== 'auto') showToast('请输入要发送的指令', true);
+        return;
+      }
+      hideSlashMenu();
+
+      let displayQuote = text;
+      const slashMatch = text.match(/^(\/[a-z]+)\b\s*(.*)$/i);
+      if (slashMatch) {
+        const cmd = slashMatch[1].toLowerCase();
+        const rest = slashMatch[2].trim();
+        if (await runSlashUtility(cmd, rest)) {
+          el('butlerInput').value = '';
+          setAskRouterMode(null);
+          return;
+        }
+        if (cmd === '/llm') {
+          if (!rest && !camAttachment) {
+            setAskRouterMode('force_llm');
+            el('butlerInput').value = '';
+            return;
+          }
+          routerMode = 'force_llm';
+          text = rest;
+          displayQuote = rest;
+        } else if (cmd === '/old') {
+          if (!rest && !camAttachment) {
+            setAskRouterMode('force_offline');
+            el('butlerInput').value = '';
+            return;
+          }
+          routerMode = 'force_offline';
+          text = rest;
+          displayQuote = rest;
+        }
+      }
 
       // Auto-capture indoor room camera when user asks to visually inspect a room!
       const wantsVisual = ['看看', '看一眼', '你看', '画面', '镜头', '摄像头', '监控', '光线怎么样'].some(w => text.includes(w))
@@ -3748,8 +4049,9 @@ import { SHORT_ROOM, categories, ICONS } from './frontend/spatial/icons.js';
       }
       camAttachment = null;
 
-      const displayQuote = text || `${snapCam?.label || '室内摄像头'}画面分析`;
+      displayQuote = displayQuote || `${snapCam?.label || '室内摄像头'}画面分析`;
       el('butlerInput').value = '';
+      setAskRouterMode(null);
       renderSiriThinking(displayQuote);
       try {
         const res = await api.butlerChat(currentKey, {
@@ -3758,7 +4060,7 @@ import { SHORT_ROOM, categories, ICONS } from './frontend/spatial/icons.js';
           camera_room: snapCam?.room || selectedRoom || null,
           active_room: selectedRoom || activeResidentRoom() || null,
           active_member_id: snapshot?.active_member_id || null,
-          router_mode: 'auto'
+          router_mode: routerMode
         });
         applySnapshot(res.snapshot, false);
         renderSiriCard(displayQuote, res);
@@ -3783,6 +4085,74 @@ import { SHORT_ROOM, categories, ICONS } from './frontend/spatial/icons.js';
         };
         reader.readAsDataURL(file);
       };
+    }
+
+    const butlerInputEl = el('butlerInput');
+    if (butlerInputEl) {
+      butlerInputEl.addEventListener('input', () => {
+        const v = butlerInputEl.value;
+        if (!activeRouterMode) {
+          const m = v.match(/^\/(llm|old)\s+(.*)$/i);
+          if (m) {
+            setAskRouterMode(m[1].toLowerCase() === 'llm' ? 'force_llm' : 'force_offline');
+            butlerInputEl.value = m[2];
+            hideSlashMenu();
+            return;
+          }
+        }
+        slashIdx = 0;
+        if (activeRouterMode && v.startsWith('/')) {
+          const q = v.toLowerCase();
+          if (q.startsWith('/llm') || q.startsWith('/old')) {
+            hideSlashMenu();
+            return;
+          }
+        }
+        renderSlashMenu(v);
+      });
+      butlerInputEl.addEventListener('keydown', e => {
+        if (
+          e.key === 'Backspace' &&
+          activeRouterMode &&
+          butlerInputEl.selectionStart === 0 &&
+          butlerInputEl.selectionEnd === 0
+        ) {
+          e.preventDefault();
+          setAskRouterMode(null);
+          return;
+        }
+        const menu = el('slashMenu');
+        if (!menu || menu.hidden || !slashFiltered.length) return;
+        if (e.key === 'ArrowDown') {
+          e.preventDefault();
+          slashIdx = (slashIdx + 1) % slashFiltered.length;
+          renderSlashMenu(butlerInputEl.value);
+        } else if (e.key === 'ArrowUp') {
+          e.preventDefault();
+          slashIdx = (slashIdx - 1 + slashFiltered.length) % slashFiltered.length;
+          renderSlashMenu(butlerInputEl.value);
+        } else if (e.key === 'Tab') {
+          e.preventDefault();
+          const chosen = slashFiltered[slashIdx];
+          if (chosen) {
+            if (chosen.cmd === '/llm' || chosen.cmd === '/old') {
+              pickSlashCommand(chosen.cmd);
+            } else {
+              butlerInputEl.value = chosen.instant ? chosen.cmd : chosen.cmd + ' ';
+              hideSlashMenu();
+            }
+          }
+        } else if (e.key === 'Enter' && !butlerInputEl.value.includes(' ')) {
+          const chosen = slashFiltered[slashIdx];
+          if (chosen) {
+            e.preventDefault();
+            pickSlashCommand(chosen.cmd);
+          }
+        } else if (e.key === 'Escape') {
+          hideSlashMenu();
+        }
+      });
+      butlerInputEl.addEventListener('blur', () => setTimeout(hideSlashMenu, 140));
     }
 
     el('butlerForm').onsubmit = e => {

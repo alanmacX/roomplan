@@ -1,4 +1,4 @@
-import { type Row, type Home, room_for_item, hasValue } from '../domain.ts';
+import { type Row, type Home, Problem, room_for_item, hasValue } from '../domain.ts';
 import { get_types } from '../device/registry.ts';
 
 // Rated W, standby W, battery Wh. These are simulation defaults, not meter readings.
@@ -27,9 +27,43 @@ export function day(t: number) {
     String(d.getDate()).padStart(2, '0'),
   ].join('-');
 }
+function hhmmToMinutes(s: string, fallback: number) {
+  const m = /^(\d{2}):(\d{2})$/.exec(String(s ?? ''));
+  if (!m) return fallback;
+  return Number(m[1]) * 60 + Number(m[2]);
+}
+export function isPeakTariff(s: Row, now: number): boolean {
+  if (!s.tou_enabled) return true;
+  const d = new Date(now);
+  const cur = d.getHours() * 60 + d.getMinutes();
+  const start = hhmmToMinutes(s.peak_start ?? '08:00', 8 * 60);
+  const end = hhmmToMinutes(s.peak_end ?? '22:00', 22 * 60);
+  if (start === end) return true;
+  return start < end ? cur >= start && cur < end : cur >= start || cur < end;
+}
+export function energyConfigView(s: Row) {
+  return {
+    threshold: Number(s.threshold ?? 2500),
+    daily_budget: Number(s.daily_budget ?? 15),
+  };
+}
+export function applyEnergyConfigPatch(s: Row, patch: Row) {
+  const checkRange = (val: any, min: number, max: number, label: string) => {
+    const n = Number(val);
+    if (!Number.isFinite(n) || n < min || n > max) throw new Problem(`${label}范围：${min} ~ ${max}`, 400);
+    return n;
+  };
+  if (patch.threshold !== undefined) s.threshold = Math.round(checkRange(patch.threshold, 100, 25000, '功率上限'));
+  if (patch.daily_budget !== undefined) s.daily_budget = checkRange(patch.daily_budget, 0.5, 500, '日预算上限');
+}
 export function measure(home: Home, key: string, m: Row, s: Row, now: number) {
   const db = home.repo.db,
     types = get_types(home);
+  const peak = isPeakTariff(s, now);
+  const unitPrice = peak ? Number(s.price ?? 0.6) : Number(s.valley_price ?? 0.35);
+  const threshold = Number(s.threshold ?? 2500);
+  const dailyBudget = Number(s.daily_budget ?? 15);
+  const longHours = Number(s.hours ?? 4);
   const devices: Row[] = [];
   const add = db.prepare(
     'INSERT INTO usage_daily VALUES (?,?,?,?,?,?) ON CONFLICT DO UPDATE SET kwh=kwh+excluded.kwh,cost=cost+excluded.cost',
@@ -49,7 +83,7 @@ export function measure(home: Home, key: string, m: Row, s: Row, now: number) {
       const end = Math.min(now, date.setHours(24, 0, 0, 0));
       const wh = (d.watts * (end - t)) / 3600000;
       if (d.capacity) d.battery = Math.max(0, d.battery - (wh * 100) / d.capacity);
-      else if (wh) add.run(key, day(t), item.id, d.room, wh / 1000, (wh * s.price) / 1000);
+      else if (wh) add.run(key, day(t), item.id, d.room, wh / 1000, (wh * unitPrice) / 1000);
       t = end;
     }
     const on = item.power ?? item.running ?? ['lock', 'sensor'].includes(item.type);
@@ -77,9 +111,9 @@ export function measure(home: Home, key: string, m: Row, s: Row, now: number) {
     const waste = on && vacant && ['ac', 'lamp', 'fan', 'floor_heat', 'purifier'].includes(item.type);
     const alerts: string[] = [];
     if (waste) alerts.push('无人运行');
-    if (on && now - d.since >= s.hours * 3600000) alerts.push('长时间运行');
+    if (on && now - d.since >= longHours * 3600000) alerts.push('长时间运行');
     if (d.capacity && d.battery <= 20) alerts.push('低电量');
-    if (!d.capacity && watts >= s.threshold) alerts.push('功率过高');
+    if (!d.capacity && watts >= threshold) alerts.push('功率过高');
     if (alerts.length && alerts.join() !== d.alerts?.join())
       home.repo.record_event(key, item.id, 'ok', item.name + ' · ' + alerts.join(' · '), null, 'strategy');
     devices.push(
@@ -106,10 +140,22 @@ export function measure(home: Home, key: string, m: Row, s: Row, now: number) {
   const byId = new Map(totals.map((x) => [x.device, x]));
   for (const d of devices)
     Object.assign(d, { kwh: byId.get(d.id)?.kwh ?? 0, cost: byId.get(d.id)?.cost ?? 0 });
+  const totalWatts = devices.reduce((a, d) => a + (d.capacity ? 0 : d.watts), 0);
+  const totalKwh = totals.reduce((a, d) => a + Number(d.kwh), 0);
+  const totalCost = totals.reduce((a, d) => a + Number(d.cost), 0);
   s.total = {
-    watts: devices.reduce((a, d) => a + (d.capacity ? 0 : d.watts), 0),
-    kwh: totals.reduce((a, d) => a + Number(d.kwh), 0),
-    cost: totals.reduce((a, d) => a + Number(d.cost), 0),
+    watts: totalWatts,
+    kwh: totalKwh,
+    cost: totalCost,
+    unit_price: unitPrice,
+    peak_tariff: peak,
+    threshold,
+    daily_budget: dailyBudget,
+    budget_pct: Math.round((totalKwh / Math.max(0.1, dailyBudget)) * 1000) / 10,
+    over_threshold: totalWatts >= threshold,
+    over_budget: totalKwh >= dailyBudget,
+    has_waste: devices.some((d) => d.waste),
+    any_low_battery: devices.some((d) => d.capacity && d.battery <= 20),
   };
 }
 export function history(home: Home, key: string) {

@@ -6,6 +6,7 @@ import { reset_scene, upsert_scene } from '../strategy/scenes.ts';
 import { compileWorkspace } from './compiler.ts';
 import { runSandboxScenario } from './sandbox.ts';
 import { advance } from './runtime.ts';
+import { type ArbitrationIntent, applyArbitratedIntents } from './arbiter.ts';
 
 export function binding(home: Home, key: string, s: Row, b: Row) {
   const scene = b.kind === 'scenes';
@@ -115,6 +116,12 @@ export function binding(home: Home, key: string, s: Row, b: Row) {
   if (!good_name(name))
     throw new Problem(scene ? '请输入合法的场景标识 ID 与场景中文名称。' : '请输入合法的自动化规则名称。');
   const id = old?.id ?? (scene ? 'scene_' : 'rule_') + token(6);
+  const sceneNative =
+    scene &&
+    manualRoots.length === 1 &&
+    !Array.from(nodes.values()).some((n) => n.disabledReasons?.length)
+      ? nativeScene(root)
+      : null;
   const native =
     !workspace.cooldown &&
     (!workspace.policy || workspace.policy === 'parallel') &&
@@ -124,7 +131,7 @@ export function binding(home: Home, key: string, s: Row, b: Row) {
     whenRoots.length === (scene ? 0 : 1) &&
     !Array.from(nodes.values()).some((n) => n.disabledReasons?.length)
       ? scene
-        ? nativeScene(root)
+        ? sceneNative
         : nativeRule(root)
       : null;
   let saved: Row;
@@ -136,7 +143,7 @@ export function binding(home: Home, key: string, s: Row, b: Row) {
         id,
         name,
         description: b.description ?? record.description ?? '',
-        auto_trigger: whenRoots.length > 0 ? { enabled: true } : null,
+        auto_trigger: whenRoots.length > 0 ? { enabled: true } : false,
         pinned: b.pinned,
         scope: record.scope ?? 'whole_home',
         kind: record.builtin ? record.kind : b.restore ? 'activity' : 'stage',
@@ -146,9 +153,9 @@ export function binding(home: Home, key: string, s: Row, b: Row) {
               ...(b.security === 'none' ? [] : [{ security: b.security }]),
             ]
           : record.global_actions,
-        ...native,
-        actions: native?.actions ?? [],
-        group_actions: native?.group_actions ?? [],
+        ...(native ?? sceneNative),
+        actions: (native ?? sceneNative)?.actions ?? [],
+        group_actions: (native ?? sceneNative)?.group_actions ?? [],
       },
       'admin',
     );
@@ -178,17 +185,27 @@ export function binding(home: Home, key: string, s: Row, b: Row) {
 }
 
 export function runBindings(home: Home, key: string, s: Row, now: number) {
-  const m = home.repo.read_model(key);
-  const starts = m.studioStarts ?? [];
+  const baseModel = home.repo.read_model(key);
+  const starts: string[] = baseModel.studioStarts ?? [];
+  const workingModel = structuredClone(baseModel);
+  let workingDirty = false;
   if (starts.length) {
-    delete m.studioStarts;
-    home.repo.write_model(key, m);
+    delete workingModel.studioStarts;
+    workingDirty = true;
   }
   const programs = [
     ...home.repo.read_automations(key).filter((r) => r.enabled),
     ...Object.values<Row>(home.repo.read_scenes(key)),
   ].filter((r) => r.program);
   const next: Row = {};
+  const tickIntents: ArbitrationIntent[] = [];
+  const activityRuns: Row[] = [];
+  const baseItemsById = new Map<string, Row>(baseModel.plan.items.map((i: Row) => [i.id, i]));
+  const baseRoomsById = new Map<string, Row>(baseModel.plan.rooms.map((r: Row) => [r.id, r]));
+  const baseNoticeKeys = new Set<string>(
+    (baseModel.automationNotices ?? []).map((n: Row) => `${n.at}\0${n.message}`),
+  );
+
   for (const p of programs) {
     const manual = p.program.blocks.blocks.some((n) => n.type === 'manual');
     const hasAutoTrigger = p.program.blocks.blocks.some((n) => n.type === 'when');
@@ -200,49 +217,96 @@ export function runBindings(home: Home, key: string, s: Row, now: number) {
     const launch = starts.includes(p.id);
     if ((state.retryAt > now && !launch) || (manual && !hasAutoTrigger && !launch && !state.jobs.length))
       continue;
+    if (manual && !hasAutoTrigger && p.kind === 'activity' && !launch && !baseModel.active_activities?.[p.id]) {
+      state.jobs = [];
+      continue;
+    }
+
+    const ruleIntents: ArbitrationIntent[] = [];
+    const evalModel = structuredClone(baseModel);
     const rev = home.repo.revisions[key];
     home.repo.db.exec('SAVEPOINT script');
     try {
-      const before = home.repo.read_model(key);
       const run: Row = {
         ...structuredClone(state),
         workspace: p.program,
         devices: s.devices,
         total: s.total,
-        sharedVars: (s.sharedVars ??= {}),
+        sharedVars: structuredClone((s.sharedVars ??= {})),
+        intentCollector: ruleIntents,
+        deferWrite: true,
+        noticeHost: s,
+        ruleMeta: { id: p.id, name: p.name || p.id, builtin: Boolean(p.builtin) },
       };
-      if (manual && !hasAutoTrigger && p.kind === 'activity' && !launch && !before.active_activities?.[p.id]) {
-        state.jobs = [];
-        continue;
-      }
       advance(
         home,
         key,
-        structuredClone(before),
+        evalModel,
         run,
         now,
         manual ? (launch ? '__all__' : hasAutoTrigger ? '' : '-') : '',
       );
       s.sharedVars = run.sharedVars;
-      if (manual && p.kind === 'activity') {
-        const after = home.repo.read_model(key);
-        const activity = ((after.active_activities ??= {})[p.id] ??= {
-          name: p.name,
-          rooms: [],
-          snapshot: {},
-          ts: now / 1000,
-        });
-        const previous = new Map<string, Row>(before.plan.items.map((i) => [i.id, i]));
-        for (const item of after.plan.items) {
-          const old = previous.get(item.id);
-          if (!old) continue;
-          for (const cap of Object.keys(item)) {
-            if (typeof item[cap] === 'object' || item[cap] === old[cap]) continue;
-            (activity.snapshot[item.id] ??= {})[cap] ??= old[cap];
-            (after.device_scene_owner ??= {})[item.id] = { scene_id: p.id, ts: now / 1000 };
-          }
+      tickIntents.push(...ruleIntents);
+
+      // Merge non-device mutations made during this isolated rule evaluation into workingModel.
+      if (evalModel.security !== baseModel.security) {
+        workingModel.security = evalModel.security;
+        workingDirty = true;
+      }
+      if (evalModel.mode !== baseModel.mode) {
+        workingModel.mode = evalModel.mode;
+        workingDirty = true;
+      }
+      if (evalModel.guest_pass?.allowed_rooms && JSON.stringify(evalModel.guest_pass.allowed_rooms) !== JSON.stringify(baseModel.guest_pass?.allowed_rooms)) {
+        if (workingModel.guest_pass) workingModel.guest_pass.allowed_rooms = evalModel.guest_pass.allowed_rooms;
+        workingDirty = true;
+      }
+      for (const r of evalModel.plan.rooms) {
+        const br = baseRoomsById.get(r.id);
+        if (!br) continue;
+        const wr = workingModel.plan.rooms.find((x: Row) => x.id === r.id);
+        if (!wr) continue;
+        if (r.sleep !== br.sleep) {
+          wr.sleep = r.sleep;
+          workingDirty = true;
         }
-        home.repo.write_model(key, after);
+        if (r.private !== br.private) {
+          wr.private = r.private;
+          workingDirty = true;
+        }
+      }
+      // Forward any direct item mutations (e.g., from nested trigger_scene) into the unified arbiter,
+      // skipping (deviceId, cap) pairs already captured with accurate scope/policy in ruleIntents.
+      const collectedKeys = new Set(ruleIntents.map((ri) => `${ri.deviceId}\0${ri.capability}`));
+      for (const it of evalModel.plan.items) {
+        const bi = baseItemsById.get(it.id);
+        if (!bi) continue;
+        for (const cap of Object.keys(it)) {
+          if (typeof it[cap] === 'object' || it[cap] === bi[cap]) continue;
+          if (collectedKeys.has(`${it.id}\0${cap}`)) continue;
+          tickIntents.push({
+            deviceId: it.id,
+            capability: cap,
+            value: it[cap],
+            ruleId: p.id,
+            ruleName: p.name || p.id,
+            scopeLevel: 3,
+            isCustom: !p.builtin,
+            isSceneFlow: manual || evalModel.mode !== baseModel.mode,
+            manualPolicy: p.program?.manual_policy === 'takeover' ? 'takeover' : 'yield',
+          });
+        }
+      }
+      // Propagate deduplicated notices emitted during evalModel (e.g., notify, sensor degradation).
+      const evalNotices: Row[] = evalModel.automationNotices ?? [];
+      const freshNotices = evalNotices.filter((n: Row) => !baseNoticeKeys.has(`${n.at}\0${n.message}`));
+      if (freshNotices.length) {
+        workingModel.automationNotices = [...(workingModel.automationNotices ?? []), ...freshNotices].slice(-12);
+        workingDirty = true;
+      }
+      if (manual && p.kind === 'activity') {
+        activityRuns.push(p);
       }
       state.memory = run.memory;
       state.jobs = run.jobs;
@@ -266,6 +330,35 @@ export function runBindings(home: Home, key: string, s: Row, now: number) {
     } finally {
       home.repo.db.exec('RELEASE script');
     }
+  }
+
+  // Unified high-pressure arbitration & single batch commit across all rules in this tick.
+  const arb = applyArbitratedIntents(home, key, workingModel, s, tickIntents, now);
+  if (arb.dirty) workingDirty = true;
+
+  if (activityRuns.length) {
+    for (const p of activityRuns) {
+      const activity = ((workingModel.active_activities ??= {})[p.id] ??= {
+        name: p.name,
+        rooms: [],
+        snapshot: {},
+        ts: now / 1000,
+      });
+      for (const item of workingModel.plan.items) {
+        const old = baseItemsById.get(item.id);
+        if (!old) continue;
+        for (const cap of Object.keys(item)) {
+          if (typeof item[cap] === 'object' || item[cap] === old[cap]) continue;
+          (activity.snapshot[item.id] ??= {})[cap] ??= old[cap];
+          (workingModel.device_scene_owner ??= {})[item.id] = { scene_id: p.id, ts: now / 1000 };
+        }
+      }
+      workingDirty = true;
+    }
+  }
+
+  if (workingDirty) {
+    home.repo.write_model(key, workingModel);
   }
   s.bound = next;
   s.active = programs.length > 0;

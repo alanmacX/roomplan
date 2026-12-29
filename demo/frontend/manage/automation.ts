@@ -255,7 +255,7 @@ export function createAutomationEditor({ ctx, state, esc, stage, render, getItem
         <article class="mg-rule-card" data-rule-id="${esc(rule.id)}">
           <div><h4>${esc(rule.name)} ${rule.builtin ? '<span class="mg-badge">默认</span>' : ''}</h4>
           <p>${esc(describeRule(rule))}</p></div>
-          <div class="mg-head-links"><div class="mg-part-seg">${pill(rule.enabled ? '已开启' : '已关闭', `data-rule-toggle ${busy}`, rule.enabled)}</div>
+          <div class="mg-head-links"><button type="button" role="switch" class="ui-switch" aria-checked="${Boolean(rule.enabled)}" data-rule-toggle ${busy} aria-label="${rule.enabled ? '停用' : '启用'}规则"></button>
             <button type="button" class="mg-act-btn" data-rule-edit ${busy}>编辑</button>
             ${rule.builtin ? '' : `<button type="button" class="mg-act-btn danger" data-rule-delete ${busy}>删除</button>`}
           </div>

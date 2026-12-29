@@ -29,8 +29,8 @@
 }
 /* Editor layout; color and control tokens come from the home theme. */
 .manage-modal {
-  width: min(1040px, 94vw);
-  height: min(810px, 90dvh);
+  width: min(1320px, 94vw);
+  height: min(860px, 92dvh);
   border-radius: var(--r-shell);
   background-color: rgba(25, 37, 54, .88);
 }

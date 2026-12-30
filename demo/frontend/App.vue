@@ -13,6 +13,7 @@
       <div class="viewport" id="viewport" aria-label="2D 与 3D 连续视图">
         <img id="fallback" src="/assets/apple-roomplan/original-perspective.png" alt="客厅预览" hidden>
         <p id="renderError" class="render-error" role="status" hidden>无法启动 3D 渲染</p>
+        <svg id="editOverlay" class="edit-overlay" hidden></svg>
       </div>
 
       <!-- Top-Left Viewport & Circular Watch Complications -->
@@ -131,7 +132,7 @@
           </div>
         </div>
       </div>
-      <aside class="details glass" aria-label="家庭控制">
+      <aside id="homeControlPanel" class="details glass" aria-label="家庭控制">
         <header class="panel-top">
           <button id="homeMenuBtn" type="button" class="home-picker" aria-haspopup="listbox" aria-expanded="false">
             <span id="homeTitleText">我的家</span>
@@ -169,6 +170,40 @@
         </section>
       </aside>
 
+      <!-- Right-Rail 2D Spatial Edit Panel (Replaces normal control panel during editing) -->
+      <aside id="spatialEditPanel" class="details glass spatial-edit-panel" aria-label="编辑户型" hidden>
+        <header class="panel-top">
+          <h3 class="edit-panel-title">编辑户型</h3>
+          <button type="button" id="editDoneBtn" class="edit-done-btn">完成</button>
+        </header>
+        <div id="spatialEditTools" class="edit-seg" role="group" aria-label="编辑工具">
+          <button type="button" data-edit-tool="select" aria-pressed="true">选择</button>
+          <button type="button" data-edit-tool="wall" aria-pressed="false">画墙</button>
+          <button type="button" data-edit-tool="place" aria-pressed="false">布放</button>
+        </div>
+        <section id="editSelectBody" class="panel-block edit-body">
+          <div id="editSelEmpty" class="edit-empty-hint">未选中设备</div>
+          <div id="editSelCard" class="edit-sel-card" hidden>
+            <div class="edit-sel-head">
+              <strong id="editSelName">设备</strong>
+              <span id="editSelMeta" class="edit-sel-meta">0°</span>
+            </div>
+            <div id="spatialSelActions" class="edit-sel-actions">
+              <button type="button" id="editRotLeft" class="edit-act-btn" title="逆时针旋转 45°">↺ -45°</button>
+              <button type="button" id="editRotRight" class="edit-act-btn" title="顺时针旋转 45°">↻ +45°</button>
+              <button type="button" id="editDeleteItem" class="edit-act-btn is-danger">删除</button>
+            </div>
+          </div>
+        </section>
+        <section id="editWallBody" class="panel-block edit-body" hidden>
+          <div id="editWallList" class="edit-wall-list"></div>
+          <button type="button" id="editDeleteWall" class="edit-act-btn is-danger" hidden>删除选中墙体</button>
+        </section>
+        <section id="editPlaceBody" class="panel-block edit-body" hidden>
+          <div id="spatialLibPop" class="edit-lib-grid"></div>
+        </section>
+      </aside>
+
       <!-- Bottom-Right Notification Dock (Pushes Right Panel Smoothly Upward When Active) -->
       <div id="notifDock" class="notif-dock" aria-live="polite">
         <div class="notif-dock-inner">
@@ -188,7 +223,7 @@
       </div>
       <nav id="manageNav" class="manage-nav" aria-label="家庭管理分区">
         <button type="button" data-tab="assets" aria-pressed="true">设备</button>
-        <button type="button" data-tab="pair" aria-pressed="false">添加配件</button>
+        <button type="button" data-tab="pair" aria-pressed="false">添加设备</button>
         <button type="button" data-tab="scenes" aria-pressed="false">场景</button>
         <button type="button" data-tab="automations" aria-pressed="false">自动化</button>
         <button type="button" data-tab="energy" aria-pressed="false">用电</button>

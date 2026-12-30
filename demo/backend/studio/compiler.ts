@@ -501,7 +501,8 @@ function collectWrites(
     ctx.visitedNodes.add(b.id);
     const f = b.fields ?? {};
     if (b.type === 'set_device' && f.ID && f.CAP) {
-      const lit = readLiteral(child(b, 'VALUE'));
+      const isRel = f.OP === 'inc' || f.OP === 'dec';
+      const lit = isRel ? { ok: false, value: undefined } : readLiteral(child(b, 'VALUE'));
       out.push({
         deviceIds: [String(f.ID)],
         cap: String(f.CAP),
@@ -521,7 +522,8 @@ function collectWrites(
         });
       }
     } else if (b.type === 'set_group' && f.CAP) {
-      const lit = readLiteral(child(b, 'VALUE'));
+      const isRel = f.OP === 'inc' || f.OP === 'dec';
+      const lit = isRel ? { ok: false, value: undefined } : readLiteral(child(b, 'VALUE'));
       const ids = expandGroupDevices(home, m, String(f.SCOPE ?? 'whole_home'), String(f.ROLE ?? 'all'), String(f.CAP));
       if (ids.length) {
         out.push({
@@ -531,6 +533,15 @@ function collectWrites(
           isLiteral: lit.ok,
           nodeId: b.id,
         });
+      }
+    } else if (b.type === 'toggle_group') {
+      const powerIds = expandGroupDevices(home, m, String(f.SCOPE ?? 'whole_home'), String(f.ROLE ?? 'all'), 'power');
+      const posIds = expandGroupDevices(home, m, String(f.SCOPE ?? 'whole_home'), String(f.ROLE ?? 'all'), 'position');
+      if (powerIds.length) {
+        out.push({ deviceIds: powerIds, cap: 'power', value: undefined, isLiteral: false, nodeId: b.id });
+      }
+      if (posIds.length) {
+        out.push({ deviceIds: posIds, cap: 'position', value: undefined, isLiteral: false, nodeId: b.id });
       }
     } else if (b.type === 'ramp_device' && f.ID && f.CAP) {
       const lit = readLiteral(child(b, 'VALUE'));
@@ -1083,10 +1094,10 @@ export function compileWorkspace(
       continue;
     }
 
-    // Room & member references (`presence` also accepts virtual scopes 'corridor' and 'any')
-    if (['set_room_policy', 'room_state', 'presence'].includes(n.type)) {
+    // Room & member references (`presence` / `member_in_room` also accept virtual scopes 'corridor' and 'any')
+    if (['set_room_policy', 'room_state', 'presence', 'room_env', 'member_in_room'].includes(n.type)) {
       const rid = String(f.ROOM ?? '');
-      const validVirtual = n.type === 'presence' && ['corridor', 'any'].includes(rid);
+      const validVirtual = ['presence', 'member_in_room'].includes(n.type) && ['corridor', 'any'].includes(rid);
       if (!validVirtual && !roomsById.has(rid)) {
         push({
           code: 'E_MISSING_ROOM',
@@ -1094,6 +1105,17 @@ export function compileWorkspace(
           nodeId: n.id,
           message: '目标房间不存在',
           suggestion: '重选有效房间',
+        });
+      }
+    }
+    if (n.type === 'cooldown') {
+      const sec = Number(f.SECONDS ?? 0);
+      if (!Number.isFinite(sec) || sec < 1 || sec > 86400) {
+        push({
+          code: 'E_VALUE_OUT_OF_RANGE',
+          severity: 'error',
+          nodeId: n.id,
+          message: '冷却时间需在 1 ~ 86400 秒之间',
         });
       }
     }
@@ -1203,11 +1225,38 @@ export function compileWorkspace(
       }
     } else if (n.type === 'set_device') {
       const item = itemsById.get(String(f.ID ?? ''));
+      const isRel = f.OP === 'inc' || f.OP === 'dec';
       const lit = readLiteral(child(n, 'VALUE'));
-      const checks = validateDeviceWrite(home, item, String(f.CAP ?? ''), lit.ok ? lit.value : undefined, lit.ok);
+      const checks = validateDeviceWrite(
+        home,
+        item,
+        String(f.CAP ?? ''),
+        !isRel && lit.ok ? lit.value : undefined,
+        !isRel && lit.ok,
+      );
       for (const c of checks) push({ code: c.code, severity: c.severity, nodeId: n.id, message: c.message, suggestion: c.suggestion });
+      if (isRel && item && checks.every((c) => c.severity !== 'error')) {
+        const dc = getDeviceContract(home, item);
+        const dom = dc?.caps?.[String(f.CAP ?? '')];
+        if (!Array.isArray(dom) || typeof dom[0] !== 'number') {
+          push({
+            code: 'E_UNKNOWN_CAP',
+            severity: 'error',
+            nodeId: n.id,
+            message: `「${item.name} · ${f.CAP}」不是数值属性，不支持调高/调低`,
+            suggestion: '改用「设为」或选择数值型属性',
+          });
+        } else if (lit.ok && (typeof lit.value !== 'number' || lit.value <= 0)) {
+          push({
+            code: 'E_VALUE_OUT_OF_RANGE',
+            severity: 'error',
+            nodeId: n.id,
+            message: '相对调节幅度需大于 0',
+          });
+        }
+      }
       warnIfOffline(item, n.id);
-      if (item && lit.ok && !isScene) {
+      if (item && !isRel && lit.ok && !isScene) {
         const room = room_for_item(m.plan, item);
         if (room?.sleep) {
           if (f.CAP === 'power' && lit.value === true && ['lamp', 'switch'].includes(item.type)) {
@@ -1355,8 +1404,25 @@ export function compileWorkspace(
           suggestion: '请确认是否需要由其他规则重新启用',
         });
       }
+    } else if (n.type === 'toggle_group') {
+      const scope = String(f.SCOPE ?? 'whole_home');
+      const role = String(f.ROLE ?? 'all');
+      const matched = [
+        ...expandGroupDevices(home, m, scope, role, 'power'),
+        ...expandGroupDevices(home, m, scope, role, 'position'),
+      ];
+      if (!matched.length) {
+        push({
+          code: 'W_EMPTY_GROUP',
+          severity: 'warning',
+          nodeId: n.id,
+          message: '当前范围与品类下没有可切换开关的设备',
+          suggestion: '请检查房间范围或设备品类',
+        });
+      }
     } else if (n.type === 'set_group') {
       const cap = String(f.CAP ?? '');
+      const isRel = f.OP === 'inc' || f.OP === 'dec';
       if (cap === 'locked') {
         push({
           code: 'E_HIGH_RISK_TARGET',
@@ -1379,7 +1445,30 @@ export function compileWorkspace(
           });
         } else {
           const lit = readLiteral(child(n, 'VALUE'));
-          if (lit.ok) {
+          if (isRel) {
+            const types = get_types(home);
+            const anyNumeric = matchingIds.some((did) => {
+              const it = itemsById.get(did);
+              const dom = it ? types[it.type]?.caps?.[cap] : null;
+              return Array.isArray(dom) && typeof dom[0] === 'number';
+            });
+            if (!anyNumeric) {
+              push({
+                code: 'E_UNKNOWN_CAP',
+                severity: 'error',
+                nodeId: n.id,
+                message: `「${cap}」不是数值属性，不支持批量调高/调低`,
+                suggestion: '请改用「设为」或选择温度/亮度/开合度等数值属性',
+              });
+            } else if (lit.ok && (typeof lit.value !== 'number' || lit.value <= 0)) {
+              push({
+                code: 'E_VALUE_OUT_OF_RANGE',
+                severity: 'error',
+                nodeId: n.id,
+                message: '相对调节幅度需大于 0',
+              });
+            }
+          } else if (lit.ok) {
             const types = get_types(home);
             const anyValid = matchingIds.some((did) => {
               const it = itemsById.get(did);

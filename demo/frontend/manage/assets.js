@@ -28,36 +28,148 @@ function deviceIcon(type) {
   return map[type] || ICONS.power;
 }
 
-export function createAssetsView({ ctx, state, esc, getItems, getRooms, NEARBY_DEVICES }) {
-  function renderSparkline(events) {
-    const pts = [];
-    for (const ev of [...events].reverse()) {
-      const st = ev.state;
-      if (!st) continue;
-      if (typeof st.level === 'number') pts.push({ v: st.level, unit: '%', t: ev.time });
-      else if (typeof st.target === 'number') pts.push({ v: st.target, unit: '°C', t: ev.time });
-      else if (typeof st.position === 'number') pts.push({ v: st.position, unit: '%', t: ev.time });
-      else if (typeof st.power === 'boolean') pts.push({ v: st.power ? 100 : 0, unit: '', t: ev.time });
+export function createAssetsView({ ctx, state, esc, getItems, getRooms, NEARBY_DEVICES, renderCustomTypesBody, renderTemplateTrigger }) {
+  const PRESET_CATS = [
+    ['all', '全部'],
+    ['lighting', '照明'],
+    ['climate', '气候'],
+    ['security', '安防'],
+    ['appliance', '家电'],
+    ['sensor', '传感'],
+    ['custom', '自定义'],
+  ];
+  function presetCategory(code) {
+    if (code === 'lamp') return 'lighting';
+    if (['ac', 'dehumidifier', 'purifier', 'floor_heat', 'humidifier', 'fan'].includes(code)) return 'climate';
+    if (['camera', 'lock'].includes(code)) return 'security';
+    if (['outlet', 'speaker', 'vacuum'].includes(code)) return 'appliance';
+    return 'sensor';
+  }
+  function renderSparkline(events, item = null) {
+    const numKeys = [
+      ['level', '%', '亮度'],
+      ['target', '°C', '目标温度'],
+      ['position', '%', '开合度'],
+      ['heat_temp', '°C', '地暖温度'],
+      ['target_rh', '%', '目标湿度'],
+      ['volume', '%', '音量'],
+      ['fan_level', '档', '风速'],
+      ['fan_speed', '档', '风速'],
+      ['temperature', '°C', '温度'],
+      ['humidity', '%', '湿度'],
+      ['co2_ppm', 'ppm', 'CO₂'],
+      ['pm25', 'μg/m³', 'PM2.5'],
+      ['lux', 'lx', '照度'],
+      ['distance_m', 'm', '距家距离'],
+    ];
+    const boolKeys = [
+      ['power', '电源'],
+      ['occupied', '有人'],
+      ['open', '开闭'],
+      ['locked', '门锁'],
+    ];
+    const chronological = [...(events || [])].reverse();
+    const lastEv = (events || [])[0];
+    const lastTime = lastEv?.time || '';
+
+    let seriesLabel = '';
+    let unit = '';
+    let isBool = false;
+    let pts = [];
+
+    for (const [k, u, lbl] of numKeys) {
+      const found = [];
+      for (const ev of chronological) {
+        if (ev.state && typeof ev.state[k] === 'number' && Number.isFinite(ev.state[k])) {
+          found.push({ v: ev.state[k], t: ev.time || '' });
+        }
+      }
+      if (found.length) {
+        pts = found;
+        unit = u;
+        seriesLabel = lbl;
+        break;
+      }
     }
-    if (pts.length < 2) return '';
-    const W = 200, H = 36, pad = 5;
+    if (!pts.length) {
+      for (const [k, lbl] of boolKeys) {
+        const found = [];
+        for (const ev of chronological) {
+          if (ev.state && typeof ev.state[k] === 'boolean') {
+            found.push({ v: ev.state[k] ? 1 : 0, t: ev.time || '' });
+          }
+        }
+        if (found.length) {
+          pts = found;
+          seriesLabel = lbl;
+          isBool = true;
+          break;
+        }
+      }
+    }
+    // Synthesize baseline if only 1 state sample exists so the history curve still renders cleanly.
+    if (pts.length === 1) {
+      pts = [{ v: pts[0].v, t: pts[0].t }, { v: pts[0].v, t: pts[0].t }];
+    }
+
+    if (!pts.length && !lastTime) return '';
+    if (!pts.length) {
+      return `
+        <div class="mg-spark-wrap is-meta-only">
+          <span class="mg-spark-meta">最近更新 ${esc(lastTime)}</span>
+        </div>`;
+    }
+
+    const STEP = 44, H = 64, padX = 12, padY = 10;
+    const W = Math.max(132, padX * 2 + (pts.length - 1) * STEP);
     const vals = pts.map(p => p.v);
-    const minV = Math.min(...vals), maxV = Math.max(...vals);
+    const minV = isBool ? 0 : Math.min(...vals);
+    const maxV = isBool ? 1 : Math.max(...vals);
     const span = maxV === minV ? 1 : (maxV - minV);
     const coords = pts.map((p, i) => {
-      const x = pad + (i / (pts.length - 1)) * (W - pad * 2);
-      const y = H - pad - ((p.v - minV) / span) * (H - pad * 2);
-      return [x.toFixed(1), y.toFixed(1)];
+      const x = padX + i * STEP;
+      const y = H - padY - ((p.v - minV) / span) * (H - padY * 2);
+      return [x, y];
     });
-    const pathD = coords.map((c, i) => `${i === 0 ? 'M' : 'L'}${c[0]},${c[1]}`).join(' ');
-    const last = pts[pts.length - 1];
+
+    let lineD = '';
+    if (isBool) {
+      coords.forEach(([x, y], i) => {
+        if (i === 0) lineD = `M${x.toFixed(1)},${y.toFixed(1)}`;
+        else lineD += ` H${x.toFixed(1)} V${y.toFixed(1)}`;
+      });
+    } else {
+      lineD = coords.map(([x, y], i) => `${i === 0 ? 'M' : 'L'}${x.toFixed(1)},${y.toFixed(1)}`).join(' ');
+    }
+    const lastPt = coords[coords.length - 1];
+    const firstPt = coords[0];
+    const areaD = `${lineD} L${lastPt[0].toFixed(1)},${(H - padY).toFixed(1)} L${firstPt[0].toFixed(1)},${(H - padY).toFixed(1)} Z`;
+    const fmt = (v) => (isBool ? (v ? '开' : '关') : `${Math.round(v * 10) / 10}${unit}`);
+    const rangeText = isBool
+      ? `${seriesLabel}状态阶跃`
+      : `<strong>${esc(seriesLabel)}</strong> <em>${esc(fmt(Math.min(...vals)))} – ${esc(fmt(Math.max(...vals)))}</em>`;
+    const circles = pts.map((p, i) => {
+      const [x, y] = coords[i];
+      const isLast = i === pts.length - 1;
+      const tip = `${p.t ? p.t + ' ' : ''}${fmt(p.v)}`;
+      return `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${isLast ? 4 : 3}" class="mg-spark-circ${isLast ? ' is-last' : ''}"><title>${esc(tip)}</title></circle>`;
+    }).join('');
+
     return `
       <div class="mg-spark-wrap">
-        <svg viewBox="0 0 ${W} ${H}" class="mg-spark" aria-hidden="true">
-          <path d="${pathD}" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
-          ${coords.map(c => `<circle cx="${c[0]}" cy="${c[1]}" r="2.2" fill="currentColor"/>`).join('')}
-        </svg>
-        <span class="mg-spark-meta">${minV}${esc(last.unit)} – ${maxV}${esc(last.unit)} · ${esc(last.t)}</span>
+        <div class="mg-spark-head">
+          <span class="mg-spark-label">${rangeText}</span>
+          <span class="mg-spark-meta">最近更新 ${esc(lastTime || pts[pts.length - 1].t)}</span>
+        </div>
+        <div class="mg-spark-stage">
+          <svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" class="mg-spark" aria-hidden="true">
+            <line x1="0" y1="${padY}" x2="${W}" y2="${padY}" class="mg-spark-grid"/>
+            <line x1="0" y1="${H - padY}" x2="${W}" y2="${H - padY}" class="mg-spark-grid"/>
+            <path d="${areaD}" class="mg-spark-area"/>
+            <path d="${lineD}" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+            ${circles}
+          </svg>
+        </div>
       </div>`;
   }
 
@@ -466,7 +578,6 @@ export function createAssetsView({ ctx, state, esc, getItems, getRooms, NEARBY_D
         <h3>设备</h3>
         <div class="mg-head-links">
           <button type="button" class="mg-act-btn" data-toggle-batch>${state.showBatchDrawer ? '收起导入导出' : '导入 / 导出'}</button>
-          <button type="button" class="mg-pill-btn primary" data-go-tab="pair">+ 添加配件</button>
         </div>
       </div>
 
@@ -669,7 +780,7 @@ export function createAssetsView({ ctx, state, esc, getItems, getRooms, NEARBY_D
                 <div class="mg-sub-drawer">
                   ${evs === undefined ? '<p class="mg-muted">加载中…</p>' : (
                     evs.length === 0 ? '<p class="mg-muted">暂无记录</p>' : `
-                      ${renderSparkline(evs)}
+                      ${renderSparkline(evs, it)}
                       <div class="mg-hist-list">
                         ${evs.slice(0, 6).map(e => `
                           <div class="mg-hist-item">
@@ -686,92 +797,235 @@ export function createAssetsView({ ctx, state, esc, getItems, getRooms, NEARBY_D
   }
 
   // ---------------------------------------------------------------------------
-  // Tab 2: 添加配件（扫码 / 配对码 / 附近发现）
+  // Tab 2: 添加设备（预设出厂规格 / 自定义类型）
   // ---------------------------------------------------------------------------
   function renderPairTab() {
     const rooms = getRooms();
+    const mode = state.pairMode === 'custom' ? 'custom' : 'presets';
+    const cat = state.pairCat || 'all';
+    const allTypes = ctx.getTypes ? (ctx.getTypes() || {}) : {};
+    const customEntries = Object.entries(allTypes)
+      .filter(([, spec]) => spec && spec.custom)
+      .map(([code, spec]) => ({
+        code,
+        name: spec.name || code,
+        cat: 'custom',
+        isCustom: true,
+        color: spec.color || null,
+      }));
+    const presetEntries = NEARBY_DEVICES.map(d => ({
+      ...d,
+      cat: presetCategory(d.code),
+      isCustom: false,
+    }));
+    const merged = [...presetEntries, ...customEntries].filter(d => cat === 'all' || d.cat === cat);
 
-    if (state.pairStep === 'connecting' && state.pairTarget) {
-      return `
-        <div class="mg-head"><h3>添加配件</h3></div>
-        <div class="mg-pair-stage">
-          <div class="mg-pair-ring"></div>
-          <h4>正在连接 ${esc(state.pairTarget.name)}…</h4>
-          <p class="mg-muted">配对码 ${esc(state.pairTarget.setupCode)}</p>
-        </div>`;
-    }
+    const CURVE_LABELS = [
+      ['constant', '恒定'],
+      ['linear', '线性'],
+      ['delta_temp', '温差'],
+      ['duty_cycle', '间歇'],
+    ];
 
-    if (state.pairStep === 'configure' && state.pairTarget) {
+    const renderExpandedFactoryDrawer = (d) => {
+      const spec = allTypes[d.code] || {};
+      const ps = state.presetSpec || {};
+      const ep = ps.energy_profile || { supply: 'mains', rated_w: 10, idle_w: 0.3, battery_wh: 20, curve_mode: 'constant', low_power_mode: { enabled: false, factor: 0.5 } };
+      const isSensor = Boolean(spec.readonly || spec.device_kind === 'sensor');
+      const isNonSpatial = Boolean(spec.non_spatial);
+      const isLight = spec.category === 'lighting' || d.code === 'lamp';
+      const activeRoom = state.presetDraftRoom || rooms[0]?.id || '';
+      const ecoPct = Math.round(Number(ep.low_power_mode?.factor ?? 0.5) * 100);
+
+      const rangeCaps = Object.entries(ps.ranges || {});
+      const enumCaps = Object.entries(ps.enums || {});
+      const readCaps = Object.entries(spec.read_caps || {}).filter(([rk]) => rk !== 'online');
+
+      const roSummary = readCaps.map(([k, dom]) => {
+        const rm = spec.read_meta?.[k] || {};
+        const txt = Array.isArray(dom)
+          ? (typeof dom[0] === 'number' ? `${dom[0]}–${dom[1]}${rm.unit || ''}` : typeof dom[0] === 'boolean' ? '是/否' : dom.join('/'))
+          : '';
+        return txt ? `${rm.label || k} ${txt}` : '';
+      }).filter(Boolean);
+
       return `
-        <div class="mg-head">
-          <h3>已连接 · ${esc(state.pairTarget.name)}</h3>
-          <button type="button" class="mg-act-btn" data-pair-reset>重新选择</button>
-        </div>
-        <section class="mg-card">
-          <label class="field-box">
-            <span>名称</span>
-            <input id="mgPairName" value="${esc(state.pairName)}" placeholder="如 客厅主灯">
-          </label>
-          <div class="field-box">
-            <span>放到哪个房间</span>
-            <div class="mg-chip-row">
-              ${rooms.map(r =>
-                `<button type="button" class="mg-chip ${state.pairRoom === r.id ? 'is-on' : ''}" data-pair-room="${esc(r.id)}">${esc(ctx.shortRoomLabel(r))}</button>`
-              ).join('')}
+        <div class="mg-sub-drawer mg-spec-drawer">
+          <div class="mg-spec-band">
+            <div class="mg-kv-row">
+              <span class="mg-kv-lbl">名称</span>
+              <div class="mg-kv-val">
+                <input id="mgPresetName" class="mg-input mg-kv-input" value="${esc(state.presetDraftName || d.name)}" placeholder="设备名称">
+              </div>
+            </div>
+            ${!isNonSpatial ? `
+              <div class="mg-kv-row">
+                <span class="mg-kv-lbl">所属房间</span>
+                <div class="mg-kv-val mg-chip-row">
+                  ${rooms.map(r => `<button type="button" class="mg-mini-pill ${activeRoom === r.id ? 'is-on' : ''}" data-preset-room="${esc(r.id)}">${esc(ctx.shortRoomLabel(r))}</button>`).join('')}
+                </div>
+              </div>` : ''}
+            <div class="mg-kv-row">
+              <span class="mg-kv-lbl">断电恢复</span>
+              <div class="mg-kv-val mg-chip-row">
+                ${[['off', '保持关'], ['restore', '恢复原状'], ['on', '通电开']].map(([k, lbl]) =>
+                  `<button type="button" class="mg-mini-pill ${ps.power_on_behavior === k ? 'is-on' : ''}" data-ps-pob="${k}">${lbl}</button>`
+                ).join('')}
+              </div>
             </div>
           </div>
-          ${state.pairErr ? `<p class="err-text">${esc(state.pairErr)}</p>` : ''}
-          <div class="modal-foot">
-            <button type="button" class="btn-secondary" data-pair-reset>取消</button>
-            <button type="button" class="btn-secondary" data-pair-place>在空间中选位置</button>
-            <button type="button" class="btn-primary" data-pair-finish>直接添加</button>
+
+          <div class="mg-spec-band">
+            <div class="mg-spec-band-title">硬件与能耗</div>
+            <div class="mg-kv-row">
+              <span class="mg-kv-lbl">供电方式</span>
+              <div class="mg-kv-val mg-kv-inline">
+                <div class="mg-chip-row">
+                  <button type="button" class="mg-mini-pill ${ep.supply === 'mains' ? 'is-on' : ''}" data-ps-supply="mains">插电</button>
+                  <button type="button" class="mg-mini-pill ${ep.supply === 'battery' ? 'is-on' : ''}" data-ps-supply="battery">电池</button>
+                </div>
+                ${ep.supply === 'battery' ? `
+                  <label class="mg-num-inline">
+                    <span>电池容量</span>
+                    <input class="mg-input" type="number" min="0.5" max="2000" step="0.5" data-ps-ep="battery_wh" value="${esc(ep.battery_wh ?? 20)}">
+                    <em>Wh</em>
+                  </label>` : ''}
+              </div>
+            </div>
+            <div class="mg-kv-row">
+              <span class="mg-kv-lbl">功率规格</span>
+              <div class="mg-kv-val mg-kv-inline">
+                <label class="mg-num-inline">
+                  <span>额定</span>
+                  <input class="mg-input" type="number" min="0" max="10000" step="0.5" data-ps-ep="rated_w" value="${esc(ep.rated_w)}">
+                  <em>W</em>
+                </label>
+                <label class="mg-num-inline">
+                  <span>待机</span>
+                  <input class="mg-input" type="number" min="0" max="500" step="0.1" data-ps-ep="idle_w" value="${esc(ep.idle_w)}">
+                  <em>W</em>
+                </label>
+              </div>
+            </div>
+            <div class="mg-kv-row">
+              <span class="mg-kv-lbl">功耗曲线</span>
+              <div class="mg-kv-val mg-chip-row">
+                ${CURVE_LABELS.map(([k, lbl]) =>
+                  `<button type="button" class="mg-mini-pill ${ep.curve_mode === k ? 'is-on' : ''}" data-ps-curve="${k}">${lbl}</button>`
+                ).join('')}
+              </div>
+            </div>
+            ${isLight && ep.supply !== 'battery' ? `
+              <div class="mg-kv-row">
+                <span class="mg-kv-lbl">照度增益</span>
+                <div class="mg-kv-val mg-kv-inline">
+                  <label class="mg-num-inline">
+                    <input class="mg-input" type="number" min="0" max="800" step="10" data-ps-lumens value="${esc(ps.lumens_gain ?? 220)}">
+                    <em>lx</em>
+                  </label>
+                </div>
+              </div>` : ''}
+            ${!isSensor ? `
+              <div class="mg-kv-row">
+                <span class="mg-kv-lbl">低能耗模式</span>
+                <div class="mg-kv-val mg-kv-eco">
+                  <input type="checkbox" class="mg-switch" data-ps-lpm-en ${ep.low_power_mode?.enabled ? 'checked' : ''} aria-label="支持低能耗模式">
+                  ${ep.low_power_mode?.enabled ? `
+                    <div class="ct-lpm-row mg-kv-lpm">
+                      <span>节能倍率</span>
+                      <input type="range" min="10" max="90" step="5" data-ps-lpm-factor value="${ecoPct}">
+                      <strong class="ct-mono">${ecoPct}%</strong>
+                    </div>` : ''}
+                </div>
+              </div>` : ''}
           </div>
-        </section>`;
-    }
+
+          ${(rangeCaps.length || enumCaps.length || roSummary.length) ? `
+            <div class="mg-spec-band">
+              <div class="mg-spec-band-title">出厂支持规格</div>
+              ${rangeCaps.map(([k, cfg]) => `
+                <div class="mg-kv-row">
+                  <span class="mg-kv-lbl">${esc(cfg.label)}范围</span>
+                  <div class="mg-kv-val mg-spec-range-row">
+                    <input class="mg-input" type="number" step="${esc(cfg.step || 1)}" data-ps-rmin="${esc(k)}" value="${esc(cfg.min)}" aria-label="最小值">
+                    <span class="mg-spec-dash">–</span>
+                    <input class="mg-input" type="number" step="${esc(cfg.step || 1)}" data-ps-rmax="${esc(k)}" value="${esc(cfg.max)}" aria-label="最大值">
+                    ${cfg.unit ? `<em class="mg-kv-unit">${esc(cfg.unit)}</em>` : ''}
+                  </div>
+                </div>`).join('')}
+              ${enumCaps.map(([k, cfg]) => `
+                <div class="mg-kv-row">
+                  <span class="mg-kv-lbl">支持${esc(cfg.label)}</span>
+                  <div class="mg-kv-val mg-chip-row">
+                    ${cfg.all.map(opt =>
+                      `<button type="button" class="mg-mini-pill ${cfg.selected.includes(opt) ? 'is-on' : ''}" data-ps-enum="${esc(k)}" data-ps-opt="${esc(opt)}">${esc(opt)}</button>`
+                    ).join('')}
+                  </div>
+                </div>`).join('')}
+              ${roSummary.length ? `
+                <div class="mg-kv-row">
+                  <span class="mg-kv-lbl">传感量程</span>
+                  <div class="mg-kv-val mg-spec-ro">${roSummary.map(s => `<span>${esc(s)}</span>`).join('')}</div>
+                </div>` : ''}
+            </div>` : ''}
+
+          <div class="mg-preset-acts">
+            <div class="mg-preset-acts-left">
+              <button type="button" class="mg-pill-btn primary" data-preset-add="${esc(d.code)}">直接添加</button>
+              ${!isNonSpatial ? `<button type="button" class="mg-act-btn" data-preset-place="${esc(d.code)}">空间中选位</button>` : ''}
+            </div>
+            <button type="button" class="mg-act-btn" data-preset-customize="${esc(d.code)}">另存为自定义类型</button>
+          </div>
+        </div>`;
+    };
 
     return `
       <div class="mg-head">
-        <h3>添加配件</h3>
-        <a class="mg-link-btn" href="device-pair.html" target="_blank" rel="noopener">设备配对码 ↗</a>
+        <div class="mg-pair-head-left">
+          <h3>添加设备</h3>
+          <div class="mg-pair-seg" role="tablist" aria-label="添加方式">
+            <button type="button" role="tab" aria-selected="${mode === 'presets'}" data-pair-mode="presets">预设</button>
+            <button type="button" role="tab" aria-selected="${mode === 'custom'}" data-pair-mode="custom">自定义类型</button>
+          </div>
+        </div>
+        <div class="mg-head-links">
+          ${mode === 'custom' ? `${renderTemplateTrigger ? renderTemplateTrigger() : ''}<button type="button" class="mg-pill-btn primary" data-ct-save>保存类型</button>` : ''}
+        </div>
       </div>
 
-      <section class="mg-scan-hero">
-        <div class="mg-scan-frame" data-camera-scan title="开启摄像头扫码">
-          <video id="mgScanVideo" class="mg-scan-video" autoplay playsinline muted hidden></video>
-          <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="3" y="3" width="7" height="7" rx="1.2"/><rect x="14" y="3" width="7" height="7" rx="1.2"/><rect x="3" y="14" width="7" height="7" rx="1.2"/><path d="M14 14h3v3h-3zM19 14h2v2h-2zM14 19h2v2h-2zM18 18h3v3h-3z"/></svg>
+      ${mode === 'custom' && renderCustomTypesBody ? renderCustomTypesBody() : `
+        <div class="mg-pair-cats" role="tablist" aria-label="设备分类">
+          ${PRESET_CATS.map(([k, lbl]) => {
+            if (k === 'custom' && !customEntries.length) return '';
+            return `<button type="button" class="mg-mini-pill ${cat === k ? 'is-on' : ''}" data-pair-cat="${k}">${lbl}</button>`;
+          }).join('')}
         </div>
-        <div class="mg-scan-code-col">
-          <h4>输入 8 位配对码</h4>
-          <div class="mg-code-input-row">
-            <input id="mgPairCode" class="mg-input mg-code-input" value="${esc(state.pairCodeInput)}" placeholder="如 6219-8340" maxlength="11">
-            <button type="button" class="mg-pill-btn primary" data-pair-by-code>配对</button>
-          </div>
-          <input id="mgQrFileInput" type="file" accept="image/*" hidden>
-          ${state.pairErr ? `<p class="err-text">${esc(state.pairErr)}</p>` : ''}
-        </div>
-      </section>
 
-      <section class="mg-card">
-        <div class="mg-card-head">
-          <h4>附近可添加设备</h4>
+        <div class="mg-preset-grid">
+          ${merged.length ? merged.map(d => {
+            const isExp = state.expandedPresetCode === d.code;
+            if (!isExp) {
+              return `
+                <button type="button" class="mg-preset-tile" data-preset-toggle="${esc(d.code)}">
+                  <span class="mg-asset-icon" ${d.color ? `style="color:${esc(d.color)}"` : ''}>${deviceIcon(d.code)}</span>
+                  <strong class="mg-preset-name">${esc(d.name)}</strong>
+                </button>`;
+            }
+            return `
+              <article class="mg-preset-tile is-expanded">
+                <div class="mg-preset-exp-head">
+                  <div class="mg-preset-exp-title">
+                    <span class="mg-asset-icon" ${d.color ? `style="color:${esc(d.color)}"` : ''}>${deviceIcon(d.code)}</span>
+                    <strong>${esc(d.name)}</strong>
+                  </div>
+                  <button type="button" class="mg-act-btn" data-preset-toggle="${esc(d.code)}">收起</button>
+                </div>
+                ${renderExpandedFactoryDrawer(d)}
+              </article>`;
+          }).join('') : '<div class="mg-empty">暂无设备</div>'}
         </div>
-        <div class="mg-nearby-grid">
-          ${NEARBY_DEVICES.map(d => `
-            <button type="button" class="mg-nearby-card" data-pair-quick="${esc(d.setupCode)}">
-              <div class="mg-nearby-top">
-                <strong>${esc(d.name)}</strong>
-                <span class="mg-mono">${esc(d.setupCode)}</span>
-              </div>
-              <span class="mg-muted">${esc(d.sub)}</span>
-            </button>
-          `).join('')}
-        </div>
-      </section>`;
+      `}`;
   }
-
-  // ---------------------------------------------------------------------------
-  // Tab 3: 场景（支持编辑 4 个默认场景 + 完整可视化场景编辑器）
-  // ---------------------------------------------------------------------------
 
   return { renderAssetsTab, renderPairTab };
 }

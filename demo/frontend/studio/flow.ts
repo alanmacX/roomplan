@@ -76,6 +76,9 @@ export const labels: Record<string, string> = {
   family_state: '在家 / 睡眠 / 昼夜',
   read_device: '读取设备状态',
   climate: '室内外温湿 / 空气',
+  room_env: '房间温湿 / 照度 / CO₂',
+  count_devices: '开启设备数量',
+  member_in_room: '某人在指定房间',
   presence: '房间有人 / 无人',
   room_state: '房间免打扰 / 隐私',
   clock: '当前时刻 (小时)',
@@ -85,6 +88,7 @@ export const labels: Record<string, string> = {
   device_multi: '控制单台设备',
   set_device: '按表达式设置属性',
   set_group: '批量控制房间设备',
+  toggle_group: '批量切换房间开关',
   toggle_device: '开关反转',
   step_device: '调高 / 调低',
   ramp_device: '渐变调节（缓亮/缓暗）',
@@ -100,6 +104,7 @@ export const labels: Record<string, string> = {
   controls_whileUntil: '满足时持续循环',
   wait: '等待一会儿',
   wait_until: '等到条件成立',
+  cooldown: '执行冷却防抖',
   guard: '不满足就停止',
   parallel: '同时执行',
   logic_boolean: '是 / 否（开 / 关）',
@@ -147,6 +152,9 @@ export const keywords: Record<string, string> = {
   family_state: '有人 无人 白天 夜间 睡觉',
   read_device: '读 状态 开关 亮度 温度 传感器 存在 湿度 照度 在线',
   climate: '温度 湿度 PM2.5 空气 天气 下雨 照度',
+  room_env: '房间 温度 湿度 照度 二氧化碳 CO2 传感',
+  count_devices: '数量 几台 开着 灯光 统计 计数',
+  member_in_room: '谁 在 房间 客厅 卧室 书房 位置 成员',
   presence: '人 在场 有人 无人 传感器',
   room_state: '房间 免打扰 手动 接管 隐私 访客',
   clock: '时间 小时 钟点',
@@ -154,8 +162,9 @@ export const keywords: Record<string, string> = {
   energy_state: '功率 超上限 预算 浪费 低电量 用电',
   energy_shed: '节能 降载 省电 关闭 闲置 空调',
   device_multi: '灯 空调 窗帘 摄像头 净化器 多个 属性',
-  set_device: '灯 空调 窗帘 摄像头 开关 亮度 温度 模式',
-  set_group: '全屋 卧室 客厅 批量 全部 灯光 空调 窗帘',
+  set_device: '灯 空调 窗帘 摄像头 开关 亮度 温度 模式 调高 调低',
+  set_group: '全屋 卧室 客厅 批量 全部 灯光 空调 窗帘 调高 调低 加 减',
+  toggle_group: '批量 反转 切换 开关 全屋 客厅 卧室',
   toggle_device: '开关 反转 切换',
   step_device: '调高 调低 加 减 亮度 温度 偏移',
   ramp_device: '渐变 缓亮 缓暗 唤醒 助眠 过渡 调光',
@@ -171,6 +180,7 @@ export const keywords: Record<string, string> = {
   controls_whileUntil: '循环 直到 当',
   wait: '延时 暂停 秒',
   wait_until: '等待 超时',
+  cooldown: '冷却 防抖 节流 频繁 间隔 跳过',
   guard: '停止 中断 退出 保护',
   parallel: '同时 并发 并行',
   logic_operation: '并且 或者 and or 组合',
@@ -208,6 +218,9 @@ export const icons: Record<string, any> = {
   family_state: House,
   read_device: SlidersHorizontal,
   climate: Thermometer,
+  room_env: Thermometer,
+  count_devices: Hash,
+  member_in_room: UserCheck,
   presence: DoorOpen,
   room_state: Settings2,
   clock: Clock3,
@@ -217,6 +230,7 @@ export const icons: Record<string, any> = {
   device_multi: Sliders,
   set_device: Lightbulb,
   set_group: Layers,
+  toggle_group: ToggleRight,
   toggle_device: ToggleRight,
   step_device: ArrowUpDown,
   ramp_device: Sunrise,
@@ -232,6 +246,7 @@ export const icons: Record<string, any> = {
   controls_whileUntil: Repeat2,
   wait: Timer,
   wait_until: Timer,
+  cooldown: Timer,
   guard: OctagonX,
   parallel: Split,
   logic_boolean: ToggleRight,
@@ -278,11 +293,11 @@ export const categoryOf = (t: string): Category => {
     ].includes(t)
   )
     return 'trigger';
-  if (['changed', 'changed_to', 'member_state', 'member_pref', 'family_state', 'read_device', 'climate', 'presence', 'room_state', 'clock', 'meter', 'energy_state'].includes(t))
+  if (['changed', 'changed_to', 'member_state', 'member_pref', 'member_in_room', 'family_state', 'read_device', 'climate', 'room_env', 'count_devices', 'presence', 'room_state', 'clock', 'meter', 'energy_state'].includes(t))
     return 'condition';
-  if (['device_multi', 'set_device', 'set_group', 'toggle_device', 'step_device', 'ramp_device', 'restore_device', 'toggle_automation', 'energy_shed', 'scene', 'set_security', 'set_room_policy', 'notify', 'show'].includes(t))
+  if (['device_multi', 'set_device', 'set_group', 'toggle_group', 'toggle_device', 'step_device', 'ramp_device', 'restore_device', 'toggle_automation', 'energy_shed', 'scene', 'set_security', 'set_room_policy', 'notify', 'show'].includes(t))
     return 'action';
-  if (['controls_if', 'controls_repeat_ext', 'controls_whileUntil', 'wait', 'wait_until', 'guard', 'parallel'].includes(t))
+  if (['controls_if', 'controls_repeat_ext', 'controls_whileUntil', 'wait', 'wait_until', 'cooldown', 'guard', 'parallel'].includes(t))
     return 'control';
   if (['variables_set', 'variables_get', 'math_change', 'shared_var_set', 'shared_var_get', 'procedures_defnoreturn', 'procedures_defreturn', 'procedures_callnoreturn', 'procedures_callreturn'].includes(t))
     return 'var';
@@ -290,8 +305,8 @@ export const categoryOf = (t: string): Category => {
 };
 
 export const groups: Record<string, string[]> = {
-  常用操作: ['device_multi', 'set_group', 'toggle_device', 'step_device', 'ramp_device', 'restore_device', 'toggle_automation', 'energy_shed', 'scene', 'set_security', 'set_room_policy', 'notify'],
-  逻辑与等待: ['controls_if', 'wait', 'wait_until', 'guard', 'controls_repeat_ext', 'parallel'],
+  常用操作: ['device_multi', 'set_group', 'toggle_group', 'toggle_device', 'step_device', 'ramp_device', 'restore_device', 'toggle_automation', 'energy_shed', 'scene', 'set_security', 'set_room_policy', 'notify'],
+  逻辑与等待: ['controls_if', 'wait', 'wait_until', 'cooldown', 'guard', 'controls_repeat_ext', 'parallel'],
   环境与状态: [
     'geofence_distance',
     'lock_unlock',
@@ -299,7 +314,10 @@ export const groups: Record<string, string[]> = {
     'sleep_detect',
     'read_device',
     'climate',
+    'room_env',
+    'count_devices',
     'presence',
+    'member_in_room',
     'family_state',
     'member_state',
     'member_event',
@@ -387,7 +405,6 @@ export function rows(head?: Block) {
 }
 export const rootType = (t: string) =>
   ['manual', 'when', 'procedures_defnoreturn', 'procedures_defreturn'].includes(t);
-export const isProcedureDef = (t: string) => ['procedures_defnoreturn', 'procedures_defreturn'].includes(t);
 export const isCompound = (n?: Block) =>
   !!n &&
   [
@@ -405,6 +422,107 @@ export const isCompound = (n?: Block) =>
     'text_join',
   ].includes(n.type);
 
+export type ValueSpec = {
+  kind: 'number' | 'enum' | 'bool';
+  unit?: string;
+  defaultOp: string;
+  defaultVal: any;
+  min?: number;
+  max?: number;
+  step?: number;
+  options?: [string, string][];
+};
+
+export function inferValueSpec(node: Block | undefined, data: any): ValueSpec | null {
+  if (!node) return null;
+  const f = node.fields ?? {};
+  switch (node.type) {
+    case 'meter':
+      if (f.KEY === 'watts') return { kind: 'number', unit: 'W', defaultOp: 'GT', defaultVal: 1500, min: 0, max: 10000, step: 50 };
+      if (f.KEY === 'kwh') return { kind: 'number', unit: 'kWh', defaultOp: 'GT', defaultVal: 15, min: 0, max: 200, step: 1 };
+      if (f.KEY === 'budget_pct') return { kind: 'number', unit: '%', defaultOp: 'GTE', defaultVal: 80, min: 0, max: 200, step: 5 };
+      if (f.KEY === 'battery') return { kind: 'number', unit: '%', defaultOp: 'LTE', defaultVal: 20, min: 0, max: 100, step: 5 };
+      return { kind: 'number', unit: 'W', defaultOp: 'GT', defaultVal: 1500, min: 0, max: 10000, step: 50 };
+    case 'climate':
+      if (f.KEY === 'indoor' || f.KEY === 'outdoor') return { kind: 'number', unit: '°C', defaultOp: 'GTE', defaultVal: 28, min: -10, max: 50, step: 0.5 };
+      if (f.KEY === 'humidity') return { kind: 'number', unit: '%', defaultOp: 'GTE', defaultVal: 70, min: 0, max: 100, step: 5 };
+      if (f.KEY === 'pm25') return { kind: 'number', unit: 'μg/m³', defaultOp: 'GTE', defaultVal: 75, min: 0, max: 500, step: 5 };
+      if (f.KEY === 'lux') return { kind: 'number', unit: 'lx', defaultOp: 'LTE', defaultVal: 100, min: 0, max: 2000, step: 20 };
+      if (f.KEY === 'weather') return { kind: 'enum', defaultOp: 'EQ', defaultVal: '雨', options: [['晴', '晴'], ['多云', '多云'], ['阴', '阴'], ['雨', '雨'], ['雪', '雪']] };
+      if (f.KEY === 'mode') return { kind: 'enum', defaultOp: 'EQ', defaultVal: '回家', options: [['回家', '回家'], ['离家', '离家'], ['睡眠', '睡眠']] };
+      return null;
+    case 'room_env':
+      if (f.KEY === 'temp') return { kind: 'number', unit: '°C', defaultOp: 'GTE', defaultVal: 28, min: 0, max: 45, step: 0.5 };
+      if (f.KEY === 'humidity') return { kind: 'number', unit: '%', defaultOp: 'GTE', defaultVal: 70, min: 0, max: 100, step: 5 };
+      if (f.KEY === 'lux') return { kind: 'number', unit: 'lx', defaultOp: 'LTE', defaultVal: 100, min: 0, max: 2000, step: 20 };
+      if (f.KEY === 'co2') return { kind: 'number', unit: 'ppm', defaultOp: 'GTE', defaultVal: 1000, min: 300, max: 3000, step: 50 };
+      return null;
+    case 'count_devices':
+      return { kind: 'number', unit: '台', defaultOp: 'GTE', defaultVal: 1, min: 0, max: 50, step: 1 };
+    case 'clock':
+      return { kind: 'number', unit: '时', defaultOp: 'GTE', defaultVal: 22, min: 0, max: 23, step: 1 };
+    case 'member_pref':
+      if (f.KEY === 'pref_temp' || f.KEY === 'sleep_temp') return { kind: 'number', unit: '°C', defaultOp: 'GTE', defaultVal: 25, min: 16, max: 30, step: 0.5 };
+      if (f.KEY === 'light_level') return { kind: 'number', unit: '%', defaultOp: 'LTE', defaultVal: 50, min: 0, max: 100, step: 5 };
+      if (f.KEY === 'light_temp') return { kind: 'number', unit: 'K', defaultOp: 'LTE', defaultVal: 3500, min: 2700, max: 6500, step: 100 };
+      return null;
+    case 'read_device': {
+      const dev = data?.devicesList?.find((d: any) => d.id === f.ID);
+      const cap = f.CAP;
+      const dom = dev?.readCaps?.[cap] ?? dev?.caps?.[cap];
+      const meta = dev?.readMeta?.[cap] ?? dev?.meta?.[cap];
+      if (!dom) return null;
+      if (meta?.kind === 'bool' || typeof dom[0] === 'boolean') {
+        return { kind: 'bool', defaultOp: 'EQ', defaultVal: true };
+      }
+      if (meta?.kind === 'enum' || (Array.isArray(dom) && typeof dom[0] === 'string')) {
+        const opts: [string, string][] = (meta?.options ?? dom).map((x: string) => [String(x), String(x)]);
+        return { kind: 'enum', defaultOp: 'EQ', defaultVal: opts[0]?.[1] ?? '', options: opts };
+      }
+      if (meta?.kind === 'range' || (Array.isArray(dom) && typeof dom[0] === 'number')) {
+        const min = meta?.min ?? dom[0];
+        const max = meta?.max ?? dom[1];
+        const step = meta?.step ?? (cap === 'target' || cap === 'temperature' ? 0.5 : 1);
+        const def = meta?.default ?? Math.round(((min + max) / 2) / step) * step;
+        return { kind: 'number', unit: meta?.unit ?? '', defaultOp: 'GTE', defaultVal: def, min, max, step };
+      }
+      return null;
+    }
+    case 'room_state':
+      return { kind: 'bool', defaultOp: 'EQ', defaultVal: true };
+    default:
+      return null;
+  }
+}
+
+export type ExprTone = 'sensor' | 'trigger' | 'logic' | 'math' | 'var' | 'lit';
+export function exprTone(t: string): ExprTone {
+  if (['math_number', 'text', 'logic_boolean'].includes(t)) return 'lit';
+  if (['logic_compare', 'logic_operation', 'logic_negate', 'between', 'contains', 'changed', 'changed_to', 'held'].includes(t))
+    return 'logic';
+  if (['math_arithmetic', 'math_unary', 'math_clamp', 'text_join'].includes(t)) return 'math';
+  if (['variables_get', 'shared_var_get', 'procedures_callreturn'].includes(t)) return 'var';
+  if (['weekday', 'window', 'sun_event', 'interval', 'at_time', 'member_event', 'person_event', 'geofence_distance', 'lock_unlock', 'button_press', 'sleep_detect'].includes(t))
+    return 'trigger';
+  return 'sensor';
+}
+
+const AUTO_WRAP_REPORTERS = new Set([
+  'meter',
+  'climate',
+  'room_env',
+  'count_devices',
+  'read_device',
+  'clock',
+  'member_pref',
+  'math_arithmetic',
+  'math_unary',
+  'math_clamp',
+  'variables_get',
+  'shared_var_get',
+  'procedures_callreturn',
+]);
+
 export type Target = { parent: Block; key: string; value?: boolean };
 export type EvalBadge = { value: any; ok?: boolean };
 
@@ -413,12 +531,12 @@ export function flow(data: any, notify: () => void) {
     defs = catalog(data),
     doc = ref<any>({}),
     target = shallowRef<Target>(),
-    selectedOperand = shallowRef<Target>(),
     active = ref(''),
     picker = ref(false),
     drag = ref(''),
     hoverJoint = ref(''),
     hoverSlot = ref(''),
+    hoverStep = ref<{ id: string; edge: 'before' | 'after' } | null>(null),
     query = ref(''),
     collapsed = reactive(new Set<string>()),
     evals = ref<Record<string, EvalBadge>>({}),
@@ -453,7 +571,9 @@ export function flow(data: any, notify: () => void) {
     if (!expression(t)) return false;
     if (!check) return true;
     const out = outputType(t);
-    return out === null || out === undefined || out === check;
+    if (out === null || out === undefined || out === check) return true;
+    if (check === 'Boolean' && AUTO_WRAP_REPORTERS.has(t)) return true;
+    return false;
   };
   function findEmptyExprTarget(): Target | undefined {
     const visit = (n?: Block): Target | undefined => {
@@ -499,7 +619,6 @@ export function flow(data: any, notify: () => void) {
     revision.value++;
     doc.value = copy(w);
     target.value = undefined;
-    selectedOperand.value = undefined;
     picker.value = false;
   }
   function commit(fn: () => void) {
@@ -526,7 +645,6 @@ export function flow(data: any, notify: () => void) {
   }
   function choose(at?: Target) {
     target.value = at;
-    selectedOperand.value = undefined;
     picker.value = true;
     query.value = '';
   }
@@ -600,11 +718,22 @@ export function flow(data: any, notify: () => void) {
       n.extraState = { caps };
       n.inputs = firstCap ? { ['VAL_' + firstCap]: { block: makeLiteralForCap(dev.caps[firstCap]) } } : {};
     }
-    if (type === 'set_group') fields.CAP = 'power';
+    if (type === 'set_group') {
+      fields.CAP = 'power';
+      fields.OP = 'set';
+    }
+    if (type === 'set_device') {
+      fields.OP = 'set';
+    }
     if (type === 'set_device' || type === 'set_group') {
       const domain = data.devicesList.find((d) => d.id === fields.ID)?.caps?.[fields.CAP];
       const v = type === 'set_group' ? create('logic_boolean') : makeLiteralForCap(domain);
       n.inputs = { VALUE: { block: v } };
+    }
+    if (type === 'logic_compare') {
+      const rhs = create('math_number');
+      rhs.fields!.NUM = 0;
+      n.inputs = { B: { block: rhs } };
     }
     if (type === 'wait') {
       const s = create('math_number');
@@ -686,11 +815,36 @@ export function flow(data: any, notify: () => void) {
     }
     let selected = '';
     commit(() => {
-      const n = source ?? create(type);
+      let n = source ?? create(type);
       if (init) init(n);
       if (source) {
         detach(n);
         delete n.next;
+      }
+      // Smart Auto-Wrap: dropping a numeric/value reporter into a Boolean condition slot
+      // wraps it into `logic_compare` with sensible default operator and unit-matched threshold.
+      if (
+        at?.value === true &&
+        expectedCheck(at) === 'Boolean' &&
+        outputType(n.type) !== 'Boolean' &&
+        AUTO_WRAP_REPORTERS.has(n.type)
+      ) {
+        const vs = inferValueSpec(n, data);
+        const wrapper = create('logic_compare');
+        wrapper.fields!.OP = vs?.defaultOp ?? 'GT';
+        let rhs: Block;
+        if (vs?.kind === 'bool') {
+          rhs = create('logic_boolean');
+          rhs.fields!.BOOL = vs.defaultVal ? 'TRUE' : 'FALSE';
+        } else if (vs?.kind === 'enum') {
+          rhs = create('text');
+          rhs.fields!.TEXT = String(vs.defaultVal ?? '');
+        } else {
+          rhs = create('math_number');
+          rhs.fields!.NUM = vs?.defaultVal ?? 0;
+        }
+        wrapper.inputs = { A: { block: n }, B: { block: rhs } };
+        n = wrapper;
       }
       selected = n.id;
       if (rootType(type) || !at) {
@@ -705,7 +859,6 @@ export function flow(data: any, notify: () => void) {
     query.value = '';
     active.value = selected;
     target.value = undefined;
-    selectedOperand.value = undefined;
   }
   function wrap(at: Target, wrapperType: string, op?: string) {
     const existing = get(at);
@@ -745,7 +898,6 @@ export function flow(data: any, notify: () => void) {
       put(at, wrapper);
       active.value = wrapper.id;
     });
-    selectedOperand.value = undefined;
   }
   function duplicate(n: Block) {
     commit(() => {
@@ -864,6 +1016,7 @@ export function flow(data: any, notify: () => void) {
     drag.value = '';
     hoverJoint.value = '';
     hoverSlot.value = '';
+    hoverStep.value = null;
     if (!type || !defs[type] || rootType(type)) return;
     if (at.value && expression(type)) insert(type, at, source);
     else if (!at.value && !expression(type)) insert(type, at, source);
@@ -904,7 +1057,6 @@ export function flow(data: any, notify: () => void) {
   function remove(n: Block) {
     commit(() => detach(n));
     target.value = undefined;
-    selectedOperand.value = undefined;
   }
   function findSlotOf(nodeId: string): Target | undefined {
     for (const b of indexWorkspace(doc.value).values()) {
@@ -953,7 +1105,6 @@ export function flow(data: any, notify: () => void) {
       put(at);
     });
     target.value = undefined;
-    selectedOperand.value = undefined;
   }
   function toggleCollapse(id: string) {
     if (collapsed.has(id)) collapsed.delete(id);
@@ -972,12 +1123,12 @@ export function flow(data: any, notify: () => void) {
     sharedVarNames,
     active,
     target,
-    selectedOperand,
     picker,
     query,
     drag,
     hoverJoint,
     hoverSlot,
+    hoverStep,
     isDraggingExpr,
     isDraggingStmt,
     findEmptyExprTarget,

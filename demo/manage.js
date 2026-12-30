@@ -4,6 +4,7 @@ import { createAssetsView } from './frontend/manage/assets.js';
 import { createFamilyView } from './frontend/manage/family.js';
 import { createHistoryView } from './frontend/manage/history.js';
 import { createLlmView } from './frontend/manage/llm.js';
+import { createCustomTypesView } from './frontend/manage/custom_types.js';
 import { createAutomationEditor } from './frontend/manage/automation.ts';
 'use strict';
 
@@ -48,7 +49,6 @@ export function createHomeManageStudio(ctx) {
     assetFilterOpen: false,
     editingId: null,
     confirmDeleteId: null,
-    confirmDeleteMsg: '',
     expandedHistoryId: null,
     historyCache: new Map(),
     // Clean batch import/export drawer inside Assets
@@ -66,6 +66,11 @@ export function createHomeManageStudio(ctx) {
     pairTarget: null,
     pairRoom: null,
     pairName: '',
+    expandedPresetCode: null,
+    presetDraftValues: {},
+    presetDraftRoom: '',
+    presetDraftName: '',
+    presetQr: null,
     // Room tab state
     roomSearch: '',
     roomZoneFilter: '__all__',
@@ -160,7 +165,7 @@ export function createHomeManageStudio(ctx) {
   }
 
   const scopeNames = Object.fromEntries([
-    ['whole_home', '全屋'], ['public', '所有公共区'], ['public_main', '公共活动区 · 不含走廊'],
+    ['whole_home', '全屋'], ['public', '所有公共区'], ['public_main', '公共活动区（不含走廊）'],
     ['rest', '所有卧室'], ['work', '书房/工作区'], ['corridor', '玄关与走廊']
   ]);
   const scopes = () => [
@@ -226,10 +231,15 @@ export function createHomeManageStudio(ctx) {
       </div>`;
   }
 
-  const { renderAssetsTab, renderPairTab } = createAssetsView({ ctx, state, esc, getItems, getRooms, NEARBY_DEVICES });
+  const customTypesView = createCustomTypesView({ ctx, state, esc, render });
+  const { renderAssetsTab, renderPairTab } = createAssetsView({
+    ctx, state, esc, getItems, getRooms, NEARBY_DEVICES,
+    renderCustomTypesBody: customTypesView.renderCustomTypesBody,
+    renderTemplateTrigger: customTypesView.renderTemplateTrigger,
+  });
   const { renderRoomsTab, renderMembersTab, renderGuestTab, defaultMemberDraft, getMembers, formatRangeVal } = createFamilyView({ ctx, state, esc, getRooms, getItems });
   const { loadLogs, renderLogsTab } = createHistoryView({ ctx, state, esc, render });
-  const { loadLlmConfig, renderLlmTab, LLM_PRESETS } = createLlmView({ ctx, state, esc, render });
+  const { renderLlmTab, loadLlmConfig, LLM_PRESETS } = createLlmView({ ctx, state, esc, render });
   const { renderAutomationsTab } = createAutomationEditor({ ctx, state, esc, stage, render, getItems, getRooms, scopeLabel });
 
   let previousView = null;
@@ -291,7 +301,6 @@ export function createHomeManageStudio(ctx) {
     });
 
     const pages = {
-      energy: () => '<div class="mg-head"><h3>用电</h3></div>',
       assets: renderAssetsTab, pair: renderPairTab, scenes: renderScenesTab,
       automations: renderAutomationsTab, rooms: renderRoomsTab,
       members: renderMembersTab, guest: renderGuestTab, llm: renderLlmTab, logs: renderLogsTab
@@ -303,6 +312,8 @@ export function createHomeManageStudio(ctx) {
 
     const body = stage.querySelector('.manage-scroll');
     const editing = Boolean(state.binding);
+    const tabChanged = previousView?.tab !== state.tab || previousView?.editing !== editing;
+    const pairStepChanged = state.tab === 'pair' && previousView?.pairStep !== state.pairStep;
 
     if (isStudioInline || isEnergy) {
       if (isEnergy) {
@@ -314,7 +325,12 @@ export function createHomeManageStudio(ctx) {
         stage.querySelector('.manage-heading').replaceChildren();
       }
       mountNativeStudio(body, isEnergy);
-      previousView = { tab: state.tab, editing };
+      if (tabChanged) {
+        body.classList.remove('mg-tab-enter');
+        void body.offsetWidth;
+        body.classList.add('mg-tab-enter');
+      }
+      previousView = { tab: state.tab, editing, pairStep: state.pairStep, drawerKey: '', filterKey: '', memberOpen: false };
       return;
     }
 
@@ -323,6 +339,25 @@ export function createHomeManageStudio(ctx) {
     page.innerHTML = pages[state.tab]();
     const header = page.content.querySelector('.mg-head');
     stage.querySelector('.manage-heading').replaceChildren(...(header ? [header] : []));
+    // Only play entrance animations on actual closed→open transitions (never on clicks or 2.5s polls).
+    const drawerKey = state.tab === 'assets'
+      ? (state.showBatchDrawer ? 'batch' : state.editingId ? `dev:${state.editingId}` : state.confirmDeleteId ? `del:${state.confirmDeleteId}` : state.expandedHistoryId ? `hist:${state.expandedHistoryId}` : '')
+      : state.tab === 'rooms' && state.editingRoomId
+        ? `room:${state.editingRoomId}`
+        : state.tab === 'pair' && state.pairMode !== 'custom' && state.expandedPresetCode
+          ? `preset:${state.expandedPresetCode}`
+          : '';
+    const filterKey = state.tab === 'assets' && state.assetFilterOpen ? 'assets' : state.tab === 'rooms' && state.roomFilterOpen ? 'rooms' : '';
+    const memberOpen = state.tab === 'members' && Boolean(state.memberDraft);
+    if (drawerKey && drawerKey !== previousView?.drawerKey) {
+      page.content.querySelectorAll('.mg-sub-drawer').forEach(el => el.classList.add('is-entering'));
+    }
+    if (filterKey && filterKey !== previousView?.filterKey) {
+      page.content.querySelectorAll('.mg-filter-pop').forEach(el => el.classList.add('is-entering'));
+    }
+    if (memberOpen && !previousView?.memberOpen) {
+      page.content.querySelectorAll('.mg-profile-editor').forEach(el => el.classList.add('is-entering'));
+    }
     let offset = body.scrollTop;
     if (previousView?.tab !== state.tab) {
       listOffset = 0;
@@ -335,12 +370,17 @@ export function createHomeManageStudio(ctx) {
     const controls = () => [...body.querySelectorAll('input, select, button')];
     const position = controls().indexOf(focus);
     body.replaceChildren(page.content);
+    if (tabChanged || pairStepChanged) {
+      body.classList.remove('mg-tab-enter');
+      void body.offsetWidth;
+      body.classList.add('mg-tab-enter');
+    }
     if (position !== -1 && previousView?.tab === state.tab && previousView.editing === editing) {
       const next = controls()[position];
       if (next?.tagName === focus.tagName && next.name === focus.name) next.focus({ preventScroll: true });
     }
     body.scrollTop = offset;
-    previousView = { tab: state.tab, editing };
+    previousView = { tab: state.tab, editing, pairStep: state.pairStep, drawerKey, filterKey, memberOpen };
 
     wireDropzone();
   }
@@ -405,16 +445,15 @@ export function createHomeManageStudio(ctx) {
     try {
       const dev = await ctx.api.lookupPairing(m[1], false);
       stopCameraScan();
-      startPairing({ setupCode: dev.setup_code, code: dev.code, name: dev.name, category: dev.category, capabilities: dev.capabilities, cap: dev.cap });
+      startPairing({ ...dev, setupCode: dev.setup_code });
     } catch (err) { state.pairErr = err.message; render(); }
   }
 
   async function startLiveQrCamera() {
     stopCameraScan();
     const vid = document.getElementById('mgScanVideo');
-    const hint = document.getElementById('mgScanHint');
     if (!vid || !navigator.mediaDevices?.getUserMedia) {
-      state.pairErr = '无法开启摄像头，可传图或输配对码';
+      state.pairErr = '无法开启摄像头，可输配对码';
       render();
       return;
     }
@@ -422,7 +461,6 @@ export function createHomeManageStudio(ctx) {
       scanStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
       vid.srcObject = scanStream;
       vid.hidden = false;
-      if (hint) hint.textContent = '请将二维码对准取景框…';
       if ('BarcodeDetector' in window) {
         const detector = new window.BarcodeDetector({ formats: ['qr_code'] });
         const tickScan = async () => {
@@ -439,28 +477,12 @@ export function createHomeManageStudio(ctx) {
         scanRaf = requestAnimationFrame(tickScan);
       }
     } catch {
-      state.pairErr = '未开摄像头权限，可传图或输配对码';
+      state.pairErr = '未开摄像头权限，可输配对码';
       render();
     }
   }
 
   function wireDropzone() {
-    const qrInp = document.getElementById('mgQrFileInput');
-    if (qrInp) {
-      qrInp.onchange = async () => {
-        const f = qrInp.files?.[0];
-        qrInp.value = '';
-        if (!f) return;
-        if (!('BarcodeDetector' in window)) { state.pairErr = '暂不支持识图，请直接输 8 位配对码'; render(); return; }
-        try {
-          const bmp = await createImageBitmap(f);
-          const detector = new window.BarcodeDetector({ formats: ['qr_code'] });
-          const res = await detector.detect(bmp);
-          if (res.length && res[0].rawValue) await resolveScannedRaw(res[0].rawValue);
-          else { state.pairErr = '图片中未识别到二维码'; render(); }
-        } catch { state.pairErr = '二维码图片解析失败'; render(); }
-      };
-    }
     const dz = document.getElementById('mgDropzone');
     const fi = document.getElementById('mgFileInput');
     if (!dz || !fi) return;
@@ -498,6 +520,29 @@ export function createHomeManageStudio(ctx) {
 
   stage.addEventListener('input', e => {
     if (state.ruleBusy) return;
+    if (e.target.id === 'mgPresetName') { state.presetDraftName = e.target.value; return; }
+    const ps = state.presetSpec;
+    if (ps) {
+      if (e.target.dataset.psEp) { ps.energy_profile[e.target.dataset.psEp] = Number(e.target.value); return; }
+      if (e.target.hasAttribute('data-ps-lumens')) { ps.lumens_gain = Number(e.target.value); return; }
+      if (e.target.dataset.psRmin) {
+        const k = e.target.dataset.psRmin;
+        if (ps.ranges?.[k]) ps.ranges[k].min = Number(e.target.value);
+        return;
+      }
+      if (e.target.dataset.psRmax) {
+        const k = e.target.dataset.psRmax;
+        if (ps.ranges?.[k]) ps.ranges[k].max = Number(e.target.value);
+        return;
+      }
+      if (e.target.hasAttribute('data-ps-lpm-factor')) {
+        ps.energy_profile.low_power_mode.factor = Number(e.target.value) / 100;
+        const lbl = e.target.parentElement?.querySelector('.ct-mono');
+        if (lbl) lbl.textContent = `${e.target.value}%`;
+        return;
+      }
+    }
+    if (state.tab === 'pair' && state.pairMode === 'custom' && customTypesView.handleInput(e.target)) return;
     if (state.memberDraft && e.target.form?.id === 'mgMemberForm') {
       state.memberDraft[e.target.name] = e.target.type === 'checkbox' ? e.target.checked : e.target.value;
       e.target.setCustomValidity?.('');
@@ -558,6 +603,12 @@ export function createHomeManageStudio(ctx) {
 
   stage.addEventListener('change', async e => {
     if (state.ruleBusy) return;
+    if (e.target.hasAttribute('data-ps-lpm-en') && state.presetSpec) {
+      state.presetSpec.energy_profile.low_power_mode.enabled = e.target.checked;
+      render();
+      return;
+    }
+    if (state.tab === 'pair' && state.pairMode === 'custom' && customTypesView.handleChange(e.target)) return;
     if (e.target.matches('[data-dev-cap-range]')) {
       const did = e.target.dataset.devCapRange;
       const cap = e.target.dataset.cap;
@@ -679,6 +730,226 @@ export function createHomeManageStudio(ctx) {
     const t = e.target;
     if (state.ruleBusy) return;
 
+    const DEF_ENERGY = {
+      lamp: [24, 0.3, 0, 'linear', 'level'],
+      ac: [1500, 2, 0, 'delta_temp', 'target'],
+      curtain: [45, 0.4, 0, 'duty_cycle', 'position'],
+      camera: [8, 1, 0, 'constant', ''],
+      switch: [1, 0.2, 0, 'constant', ''],
+      sensor: [0.002, 0.001, 5, 'constant', ''],
+      lock: [0.04, 0.01, 16, 'constant', ''],
+      outlet: [100, 0.5, 0, 'constant', ''],
+      purifier: [60, 1, 0, 'linear', 'fan_level'],
+      dehumidifier: [300, 1, 0, 'constant', ''],
+      humidifier: [35, 0.5, 0, 'constant', ''],
+      floor_heat: [1800, 2, 0, 'delta_temp', 'heat_temp'],
+      fan: [60, 0.5, 0, 'linear', 'fan_speed'],
+      speaker: [20, 1, 0, 'constant', ''],
+      vacuum: [45, 0.4, 65, 'constant', ''],
+    };
+    const presetToggle = t.closest('[data-preset-toggle]');
+    if (presetToggle) {
+      const code = presetToggle.dataset.presetToggle;
+      if (state.expandedPresetCode === code) {
+        state.expandedPresetCode = null;
+        state.presetSpec = null;
+      } else {
+        const spec = (ctx.getTypes() || {})[code] || {};
+        const defE = DEF_ENERGY[code] || [10, 0.3, 0, 'constant', ''];
+        const sep = spec.energy_profile || {};
+        const ranges = {};
+        const enums = {};
+        for (const [k, dom] of Object.entries(spec.caps || {})) {
+          const meta = spec.cap_meta?.[k] || {};
+          if (meta.kind === 'range' || typeof dom[0] === 'number') {
+            ranges[k] = {
+              label: meta.label || k,
+              min: Number(meta.min ?? dom[0]),
+              max: Number(meta.max ?? dom[1]),
+              step: Number(meta.step ?? 1),
+              unit: String(meta.unit || ''),
+            };
+          } else if (meta.kind === 'enum' || (Array.isArray(dom) && typeof dom[0] === 'string')) {
+            const opts = Array.isArray(meta.options) ? meta.options : dom;
+            enums[k] = { label: meta.label || k, all: [...opts], selected: [...opts] };
+          }
+        }
+        state.expandedPresetCode = code;
+        state.presetDraftRoom = getRooms()[0]?.id || '';
+        state.presetDraftName = spec.name || NEARBY_DEVICES.find(x => x.code === code)?.name || code;
+        state.presetSpec = {
+          power_on_behavior: 'restore',
+          lumens_gain: Number(spec.lumens_gain ?? 0),
+          energy_profile: {
+            supply: sep.supply || (defE[2] > 0 ? 'battery' : 'mains'),
+            rated_w: Number(sep.rated_w ?? defE[0]),
+            idle_w: Number(sep.idle_w ?? defE[1]),
+            battery_wh: Number(sep.battery_wh ?? (defE[2] || 20)),
+            curve_mode: sep.curve_mode || defE[3],
+            curve_cap: sep.curve_cap || defE[4],
+            low_power_mode: {
+              enabled: Boolean(sep.low_power_mode?.enabled),
+              cap: sep.low_power_mode?.cap || 'eco_mode',
+              value: sep.low_power_mode?.value ?? true,
+              factor: Number(sep.low_power_mode?.factor ?? 0.5),
+            },
+          },
+          ranges,
+          enums,
+          origRanges: JSON.stringify(ranges),
+          origEnums: JSON.stringify(enums),
+        };
+      }
+      render();
+      return;
+    }
+    if (state.presetSpec) {
+      const pob = t.closest('[data-ps-pob]');
+      if (pob) { state.presetSpec.power_on_behavior = pob.dataset.psPob; render(); return; }
+      const sup = t.closest('[data-ps-supply]');
+      if (sup) { state.presetSpec.energy_profile.supply = sup.dataset.psSupply; render(); return; }
+      const crv = t.closest('[data-ps-curve]');
+      if (crv) { state.presetSpec.energy_profile.curve_mode = crv.dataset.psCurve; render(); return; }
+      const enBtn = t.closest('[data-ps-enum]');
+      if (enBtn) {
+        const k = enBtn.dataset.psEnum;
+        const opt = enBtn.dataset.psOpt;
+        const cfg = state.presetSpec.enums?.[k];
+        if (cfg) {
+          if (cfg.selected.includes(opt)) {
+            if (cfg.selected.length > 2) cfg.selected = cfg.selected.filter(x => x !== opt);
+            else ctx.showToast('至少保留 2 项', true);
+          } else {
+            cfg.selected = [...cfg.selected, opt];
+          }
+          render();
+        }
+        return;
+      }
+    }
+    const pRoom = t.closest('[data-preset-room]');
+    if (pRoom) {
+      state.presetDraftRoom = pRoom.dataset.presetRoom;
+      render();
+      return;
+    }
+    const pAdd = t.closest('[data-preset-add], [data-preset-place]');
+    if (pAdd) {
+      const code = pAdd.dataset.presetAdd || pAdd.dataset.presetPlace;
+      const spec = (ctx.getTypes() || {})[code] || {};
+      const ps = state.presetSpec;
+      const devName = (state.presetDraftName || spec.name || code).trim();
+      const devRoom = state.presetDraftRoom || getRooms()[0]?.id || '';
+      const pickInSpace = Boolean(pAdd.dataset.presetPlace);
+      let targetCode = code;
+      // If factory capability ranges/options were modified, register a clean custom variant automatically.
+      const capsChanged = ps && (JSON.stringify(ps.ranges) !== ps.origRanges || JSON.stringify(ps.enums) !== ps.origEnums);
+      if (capsChanged) {
+        const capabilities = [];
+        for (const [k, dom] of Object.entries(spec.caps || {})) {
+          const meta = spec.cap_meta?.[k] || {};
+          if (ps.ranges?.[k]) {
+            const r = ps.ranges[k];
+            if (!(Number(r.min) < Number(r.max))) { ctx.showToast(`${r.label}下限需小于上限`, true); return; }
+            capabilities.push({ key: k, label: r.label, kind: 'range', min: Number(r.min), max: Number(r.max), step: r.step, unit: r.unit, staged_when_off: Boolean(meta.staged_when_off), readonly_when: meta.readonly_when });
+          } else if (ps.enums?.[k]) {
+            const en = ps.enums[k];
+            capabilities.push({ key: k, label: en.label, kind: 'enum', options: en.selected, staged_when_off: Boolean(meta.staged_when_off) });
+          } else if (meta.kind === 'bool' || typeof dom[0] === 'boolean') {
+            capabilities.push({ key: k, label: meta.label || k, kind: 'bool', default: Boolean(meta.default ?? false) });
+          }
+        }
+        const newCode = `${code}_${Date.now().toString(36).slice(-4)}`;
+        try {
+          const tRes = await ctx.api.registerType({
+            code: newCode,
+            name: devName,
+            device_kind: spec.device_kind || (spec.readonly ? 'sensor' : 'actuator'),
+            category: spec.category || 'appliance',
+            automation_roles: spec.automation_roles,
+            shape3d: spec.shape3d,
+            color: spec.color,
+            w: spec.w,
+            h: spec.h,
+            height3d: spec.height3d,
+            lumens_gain: ps.lumens_gain,
+            risk_level: spec.risk_level,
+            hide_in_main: spec.hide_in_main,
+            non_spatial: spec.non_spatial,
+            capabilities,
+            energy_profile: ps.energy_profile,
+          });
+          if (tRes?.types && ctx.setTypes) ctx.setTypes(tRes.types);
+          targetCode = newCode;
+        } catch (err) { ctx.showToast(err.message, true); return; }
+      }
+      if (pickInSpace && ctx.startDevicePlacement) {
+        state.expandedPresetCode = null;
+        state.presetSpec = null;
+        modal.close();
+        ctx.startDevicePlacement({ type: targetCode, name: devName, room_id: devRoom });
+        return;
+      }
+      try {
+        const res = await ctx.api.addDevice(ctx.getKey(), {
+          room_id: devRoom,
+          type: targetCode,
+          name: devName,
+          power_on_behavior: ps?.power_on_behavior,
+          energy_profile: ps?.energy_profile,
+          lumens_gain: ps?.lumens_gain,
+        });
+        ctx.applySnapshot(res.snapshot, false);
+        state.expandedPresetCode = null;
+        state.presetSpec = null;
+        ctx.showToast(`已添加「${devName}」`);
+        render();
+      } catch (err) { ctx.showToast(err.message, true); }
+      return;
+    }
+    const pCustom = t.closest('[data-preset-customize]');
+    if (pCustom) {
+      const code = pCustom.dataset.presetCustomize;
+      const spec = (ctx.getTypes() || {})[code];
+      const ps = state.presetSpec;
+      if (spec) {
+        const mergedSpec = {
+          ...spec,
+          name: (state.presetDraftName || spec.name || code).trim(),
+          lumens_gain: ps?.lumens_gain ?? spec.lumens_gain,
+          energy_profile: ps?.energy_profile ?? spec.energy_profile,
+        };
+        customTypesView.loadSpecIntoDraft(`${code}_custom`, mergedSpec);
+        state.pairMode = 'custom';
+        await customTypesView.loadTypes();
+      }
+      return;
+    }
+    const pairModeBtn = t.closest('[data-pair-mode]');
+    if (pairModeBtn) {
+      state.pairMode = pairModeBtn.dataset.pairMode;
+      if (state.pairMode === 'custom') await customTypesView.loadTypes();
+      else render();
+      return;
+    }
+    const pairCatBtn = t.closest('[data-pair-cat]');
+    if (pairCatBtn) {
+      state.pairCat = pairCatBtn.dataset.pairCat;
+      render();
+      return;
+    }
+    const pairCustomBtn = t.closest('[data-pair-custom-type], [data-ct-add-dev]');
+    if (pairCustomBtn) {
+      const code = pairCustomBtn.dataset.pairCustomType || pairCustomBtn.dataset.ctAddDev;
+      const spec = (ctx.getTypes() || {})[code];
+      if (spec) {
+        state.pairMode = 'presets';
+        startPairing({ setupCode: '', code, name: spec.name || code, category: spec.category || 'appliance' });
+      }
+      return;
+    }
+    if (state.tab === 'pair' && state.pairMode === 'custom' && await customTypesView.handleClick(t)) return;
+
     const goTab = t.closest('[data-go-tab]');
     if (goTab) { state.tab = goTab.dataset.goTab; state.pairStep = 'discover'; render(); return; }
 
@@ -721,6 +992,10 @@ export function createHomeManageStudio(ctx) {
     }
     if (state.roomFilterOpen && !t.closest('.mg-filter-wrap')) {
       state.roomFilterOpen = false;
+      render();
+    }
+    if (state.ctTplOpen && !t.closest('.ct-tpl-wrap')) {
+      state.ctTplOpen = false;
       render();
     }
 
@@ -921,7 +1196,7 @@ export function createHomeManageStudio(ctx) {
         ctx.showToast('已移除');
         render();
       } catch (err) {
-        if (err.status === 409) { state.confirmDeleteId = did; state.confirmDeleteMsg = err.message; render(); }
+        if (err.status === 409) { state.confirmDeleteId = did; render(); }
         else ctx.showToast(err.message, true);
       }
       return;
@@ -955,7 +1230,7 @@ export function createHomeManageStudio(ctx) {
       if (cleaned.length < 4) { state.pairErr = '请输入 8 位配对码'; render(); return; }
       try {
         const dev = await ctx.api.lookupPairing(cleaned, false);
-        startPairing({ setupCode: dev.setup_code, code: dev.code, name: dev.name, category: dev.category, capabilities: dev.capabilities, cap: dev.cap });
+        startPairing({ ...dev, setupCode: dev.setup_code });
       } catch (err) { state.pairErr = err.message; render(); }
       return;
     }
@@ -974,16 +1249,39 @@ export function createHomeManageStudio(ctx) {
       const pickInSpace = Boolean(t.closest('[data-pair-place]'));
       try {
         const curTypes = ctx.getTypes() || {};
-        if (!curTypes[target.code] && (target.capabilities || target.cap)) {
-          const capList = Array.isArray(target.capabilities) && target.capabilities.length
+        const hasCustomDef =
+          (Array.isArray(target.capabilities) && target.capabilities.length > 0) ||
+          (Array.isArray(target.read_capabilities) && target.read_capabilities.length > 0) ||
+          Boolean(target.cap) ||
+          Boolean(target.energy_profile);
+        if (!curTypes[target.code] && hasCustomDef) {
+          const capList = Array.isArray(target.capabilities)
             ? target.capabilities
-            : [
-                { key: 'power', label: '电源', kind: 'bool', default: false },
-                { key: target.cap.key, label: target.cap.label, kind: 'range', min: target.cap.min, max: target.cap.max, unit: target.cap.unit }
-              ];
+            : target.cap
+              ? [
+                  { key: 'power', label: '电源', kind: 'bool', default: false },
+                  { key: target.cap.key, label: target.cap.label, kind: 'range', min: target.cap.min, max: target.cap.max, unit: target.cap.unit }
+                ]
+              : [];
           const tRes = await ctx.api.registerType({
-            code: target.code, name: target.name, category: target.category || 'appliance', w: 42, h: 38,
-            capabilities: capList
+            code: target.code,
+            name: target.name,
+            device_kind: target.device_kind,
+            category: target.category || 'appliance',
+            automation_roles: target.automation_roles,
+            shape3d: target.shape3d,
+            color: target.color,
+            w: target.w ?? 42,
+            h: target.h ?? 38,
+            height3d: target.height3d,
+            lumens_gain: target.lumens_gain,
+            risk_level: target.risk_level,
+            hide_in_main: target.hide_in_main,
+            non_spatial: target.non_spatial,
+            participation: target.participation,
+            capabilities: capList,
+            read_capabilities: Array.isArray(target.read_capabilities) ? target.read_capabilities : [],
+            energy_profile: target.energy_profile,
           });
           ctx.setTypes(tRes.types);
         }
@@ -1402,16 +1700,13 @@ export function createHomeManageStudio(ctx) {
     await resolveScannedRaw(codeStr);
   }
 
-  function openMemberEditor(memberId) {
-    open('members');
-    const activeId = String(ctx.getSnapshot()?.active_member_id ?? '');
-    const existing = memberId ? getMembers().find(mb => String(mb.id) === String(memberId)) : null;
-    if (memberId === null || (existing && String(existing.id) === activeId)) {
-      state.memberDraft = defaultMemberDraft(getRooms(), existing || null);
+  function openStudio(tab, id = null) {
+    open(tab);
+    if (id) {
+      state.binding = id;
       render();
-      stage.querySelector('#mgMemberForm [name="name"]')?.focus();
     }
   }
 
-  return { open, refresh, openWithPairCode, openMemberEditor };
+  return { open, refresh, openWithPairCode, openStudio };
 }

@@ -24,6 +24,7 @@ import {
   remove_device,
   add_device_to_room,
   update_device,
+  save_walls,
   import_items_batch,
 } from '../control/assets.ts';
 import { check_room_access, guest_events, project_snapshot } from '../control/projection.ts';
@@ -73,6 +74,10 @@ export function planAction(
   if (action === 'devices' && method === 'POST') {
     item = add_device_to_room(home, key, m, body, role, ambient);
     return { item: item, snapshot: project_snapshot(home, key, role) };
+  }
+  if (action === 'walls' && method === 'PUT') {
+    save_walls(home, key, m, body.walls, role);
+    return { snapshot: project_snapshot(home, key, role) };
   }
   let info: any;
   if (action === 'scene' && method === 'POST') {

@@ -1,4 +1,4 @@
-export function createNotifications({ el, esc, getState, selection }) {
+export function createNotifications({ el, esc, getState }) {
   let lastNotifSig = '';
 
   function renderOsNotif(bar, { tone = 'amber', title, body, actionsHTML }) {

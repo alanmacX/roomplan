@@ -1245,3 +1245,190 @@ test('audit regressions: guest privacy/auth, replace_plan telemetry, distinct tr
   });
   assert.ok(['春', '夏', '秋', '冬'].includes(mW.climate.season), `invalid season: ${mW.climate.season}`);
 });
+
+test('Relative set_group/set_device OP (inc/dec) and new blocks (room_env, count_devices, member_in_room, toggle_group, cooldown)', (t) => {
+  const h = home();
+  t.after(() => h.repo.db.close());
+  const key = 'house';
+  const m = h.repo.read_model(key);
+  const acs = m.plan.items.filter((i: any) => i.type === 'ac');
+  assert.ok(acs.length >= 1, 'fixture must include at least one AC');
+  const ac = acs[0];
+  ac.power = true;
+  ac.target = 25;
+  const lamps = m.plan.items.filter((i: any) => i.type === 'lamp');
+  assert.ok(lamps.length >= 2);
+  lamps[0].power = true;
+  lamps[1].power = false;
+  h.repo.write_model(key, m);
+
+  // 1) set_group OP='inc' compiles with 0 errors and raises AC target by delta (clamped to domain)
+  const incGroupWs = ws(
+    block(
+      'when',
+      {},
+      { IF: bool(true) },
+      block('set_group', { SCOPE: 'whole_home', ROLE: 'hvac', CAP: 'target', OP: 'inc' }, { VALUE: num(2) }),
+    ),
+  );
+  const repInc = compileWorkspace(h, key, {}, { kind: 'automations', id: '__rel_inc__', workspace: incGroupWs, runDynamic: false });
+  assert.equal(repInc.errorCount, 0, JSON.stringify(repInc.diagnostics));
+  advance(h, key, h.repo.read_model(key), { workspace: incGroupWs, vars: {}, edges: {}, trace: [], jobs: [], serial: 0 }, 1_700_000_100_000);
+  assert.equal(h.repo.read_model(key).plan.items.find((i: any) => i.id === ac.id).target, 27);
+
+  // 2) set_device OP='dec' clamps cleanly to AC minimum
+  const decDevWs = ws(
+    block(
+      'when',
+      {},
+      { IF: bool(true) },
+      block('set_device', { ID: ac.id, CAP: 'target', OP: 'dec' }, { VALUE: num(50) }),
+    ),
+  );
+  const repDec = compileWorkspace(h, key, {}, { kind: 'automations', id: '__rel_dec__', workspace: decDevWs, runDynamic: false });
+  assert.equal(repDec.errorCount, 0, JSON.stringify(repDec.diagnostics));
+  advance(h, key, h.repo.read_model(key), { workspace: decDevWs, vars: {}, edges: {}, trace: [], jobs: [], serial: 0 }, 1_700_000_101_000);
+  assert.equal(h.repo.read_model(key).plan.items.find((i: any) => i.id === ac.id).target, 16);
+
+  // 3) room_env + count_devices + member_in_room compile cleanly and evaluate
+  const firstRoom = m.plan.rooms[0];
+  const m2 = h.repo.read_model(key);
+  m2.members[0].presence = 'home';
+  m2.members[0].room_id = firstRoom.id;
+  h.repo.write_model(key, m2);
+
+  const condWs = ws(
+    block(
+      'when',
+      {},
+      {
+        IF: block(
+          'logic_operation',
+          { OP: 'AND' },
+          {
+            A: block('logic_compare', { OP: 'GTE' }, { A: block('room_env', { ROOM: firstRoom.id, KEY: 'temp' }), B: num(10) }),
+            B: block(
+              'logic_operation',
+              { OP: 'AND' },
+              {
+                A: block('logic_compare', { OP: 'GTE' }, { A: block('count_devices', { SCOPE: 'whole_home', ROLE: 'lighting' }), B: num(1) }),
+                B: block('member_in_room', { WHO: 'any', ROOM: firstRoom.id }),
+              },
+            ),
+          },
+        ),
+      },
+      block('toggle_group', { SCOPE: 'whole_home', ROLE: 'lighting' }),
+    ),
+  );
+  const repCond = compileWorkspace(h, key, {}, { kind: 'automations', id: '__new_blocks__', workspace: condWs, runDynamic: false });
+  assert.equal(repCond.errorCount, 0, JSON.stringify(repCond.diagnostics));
+  // toggle_group turns all lighting OFF because at least one lamp is ON
+  advance(h, key, h.repo.read_model(key), { workspace: condWs, vars: {}, edges: {}, trace: [], jobs: [], serial: 0 }, 1_700_000_102_000);
+  assert.ok(h.repo.read_model(key).plan.items.filter((i: any) => i.type === 'lamp').every((i: any) => !i.power));
+
+  // 4) cooldown executes once and skips within cooldown window
+  const cdManual = block(
+    'manual',
+    { NAME: '防抖测试' },
+    {},
+    block('cooldown', { SECONDS: 300 }, {}, block('set_device', { ID: lamps[0].id, CAP: 'power', OP: 'set' }, { VALUE: bool(true) })),
+  );
+  const cdWs = ws(cdManual);
+  const cdState: any = { workspace: cdWs, vars: {}, edges: {}, trace: [], jobs: [], serial: 0 };
+  advance(h, key, h.repo.read_model(key), cdState, 1_700_000_200_000, cdManual.id);
+  assert.equal(h.repo.read_model(key).plan.items.find((i: any) => i.id === lamps[0].id).power, true);
+  // Reset lamp off and fire again 30s later -> skipped by cooldown
+  const mOff = h.repo.read_model(key);
+  mOff.plan.items.find((i: any) => i.id === lamps[0].id).power = false;
+  h.repo.write_model(key, mOff);
+  advance(h, key, h.repo.read_model(key), cdState, 1_700_000_230_000, cdManual.id);
+  assert.equal(h.repo.read_model(key).plan.items.find((i: any) => i.id === lamps[0].id).power, false);
+  // Fire after cooldown window -> runs again
+  advance(h, key, h.repo.read_model(key), cdState, 1_700_000_510_000, cdManual.id);
+  assert.equal(h.repo.read_model(key).plan.items.find((i: any) => i.id === lamps[0].id).power, true);
+});
+
+test('on_exit restore restores changed device after restore_delay and skips manual_override devices', (t) => {
+  const h = home();
+  t.after(() => h.repo.db.close());
+  const key = 'house';
+  const m = h.repo.read_model(key);
+  const ac = m.plan.items.find((i: any) => i.type === 'ac');
+  const lamp = m.plan.items.find((i: any) => i.type === 'lamp');
+  assert.ok(ac && lamp);
+  ac.power = true;
+  ac.target = 24;
+  lamp.power = false;
+  h.repo.write_model(key, m);
+
+  const exitWs: any = {
+    ...ws(
+      block(
+        'when',
+        {},
+        { IF: block('logic_compare', { OP: 'EQ' }, { A: block('shared_var_get', { NAME: 'hot' }), B: num(1) }) },
+        block(
+          'set_device',
+          { ID: ac.id, CAP: 'target', OP: 'inc' },
+          { VALUE: num(2) },
+          block('set_device', { ID: lamp.id, CAP: 'power', OP: 'set' }, { VALUE: bool(true) }),
+        ),
+      ),
+    ),
+    on_exit: 'restore',
+    restore_delay: 60,
+  };
+  const st: any = { workspace: exitWs, vars: {}, sharedVars: { hot: 1 }, edges: {}, trace: [], jobs: [], serial: 0 };
+  advance(h, key, h.repo.read_model(key), st, 1_700_000_000_000);
+  assert.equal(h.repo.read_model(key).plan.items.find((i: any) => i.id === ac.id).target, 26);
+  assert.equal(h.repo.read_model(key).plan.items.find((i: any) => i.id === lamp.id).power, true);
+
+  // User manually overrides lamp -> restore must skip lamp, restore AC only
+  const mOv = h.repo.read_model(key);
+  mOv.device_overrides = { ...(mOv.device_overrides ?? {}), [lamp.id]: { kind: 'manual', ts: 1_700_000_010 } };
+  h.repo.write_model(key, mOv);
+
+  // Condition turns false -> not restored yet before 60s delay
+  st.sharedVars.hot = 0;
+  advance(h, key, h.repo.read_model(key), st, 1_700_000_020_000);
+  assert.equal(h.repo.read_model(key).plan.items.find((i: any) => i.id === ac.id).target, 26);
+
+  // After 60s delay -> AC restored to 24, manually overridden lamp stays true
+  advance(h, key, h.repo.read_model(key), st, 1_700_000_085_000);
+  assert.equal(h.repo.read_model(key).plan.items.find((i: any) => i.id === ac.id).target, 24);
+  assert.equal(h.repo.read_model(key).plan.items.find((i: any) => i.id === lamp.id).power, true);
+});
+
+test('F3 spatial edit: update_device persists x/y/angle and save_walls persists custom walls with bounds check', async (t) => {
+  const { save_walls } = await import('../backend/control/assets.ts');
+  const h = home();
+  t.after(() => h.repo.db.close());
+  const key = 'house';
+  const m = h.repo.read_model(key);
+  const lamp = m.plan.items.find((i: any) => i.type === 'lamp');
+  assert.ok(lamp);
+
+  // Move & rotate device
+  update_device(h, key, m, lamp.id, { x: 250, y: 300, angle: -45 }, 'admin');
+  const updated = h.repo.read_model(key).plan.items.find((i: any) => i.id === lamp.id);
+  assert.equal(updated.x, 250);
+  assert.equal(updated.y, 300);
+  assert.equal(updated.angle, 315);
+
+  // Save custom wall
+  const baseWalls = h.repo.read_model(key).plan.walls ?? [];
+  const nextWalls = [...baseWalls, { a: [100, 100], b: [350, 100], custom: true }];
+  save_walls(h, key, h.repo.read_model(key), nextWalls, 'admin');
+  const savedWalls = h.repo.read_model(key).plan.walls;
+  assert.ok(savedWalls.some((w: any) => w.custom && w.a[0] === 100 && w.b[0] === 350));
+
+  // Reject out-of-bounds wall
+  assert.throws(() =>
+    save_walls(h, key, h.repo.read_model(key), [{ a: [99999, 0], b: [100, 0], custom: true }], 'admin'),
+  );
+  // Guest cannot save walls
+  assert.throws(() =>
+    save_walls(h, key, h.repo.read_model(key), nextWalls, 'guest'),
+  );
+});

@@ -126,6 +126,7 @@ export function binding(home: Home, key: string, s: Row, b: Row) {
     !workspace.cooldown &&
     (!workspace.policy || workspace.policy === 'parallel') &&
     (!workspace.manual_policy || workspace.manual_policy === 'yield') &&
+    (!workspace.on_exit || workspace.on_exit === 'keep') &&
     starts.length === 1 &&
     roots.length === 1 &&
     whenRoots.length === (scene ? 0 : 1) &&

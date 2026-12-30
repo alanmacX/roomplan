@@ -194,14 +194,6 @@ export function _simulate_indoor_sensors(home: Home, m: Row, now: number): boole
   return changed;
 }
 
-export function tick_background(home: Home): void {
-  // Periodic timer checking delayed scene actions, physical sensors, grace pre-dimming & 3h inspection.
-  const now = Date.now() / 1000;
-  for (let key of home.repo.list_plan_keys()) {
-    tick_plan(home, key, now);
-  }
-}
-
 export function tick_plan(home: Home, key: string, now: number): void {
   const m = home.repo.read_model(key);
   const sensor_change = _simulate_indoor_sensors(home, m, now);

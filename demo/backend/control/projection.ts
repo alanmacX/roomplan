@@ -197,7 +197,17 @@ export function project_snapshot(
     seq: m.seq,
     mode: m.mode,
     security: m.security ?? 'disarmed',
-    members: role === 'guest' ? [] : sequence(m.members || []),
+    members:
+      role === 'guest'
+        ? []
+        : sequence(m.members || []).map((mb: Row) => ({
+            ...mb,
+            ac_fan: mb.ac_fan === '低风' || !['静音', '自动', '强风'].includes(mb.ac_fan) ? (mb.ac_fan === '低风' ? '静音' : '自动') : mb.ac_fan,
+            sleep_ac_fan:
+              mb.sleep_ac_fan === '低风' || !['静音', '自动', '强风'].includes(mb.sleep_ac_fan)
+                ? '静音'
+                : mb.sleep_ac_fan,
+          })),
     active_member_id: role === 'guest' ? null : m.active_member_id,
     conflict_notice: role === 'guest' ? null : m.conflict_notice,
     active_activities:

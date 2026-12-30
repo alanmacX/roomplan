@@ -15,6 +15,7 @@ import {
   integer,
 } from '../domain.ts';
 import catalog from '../data/types.json' with { type: 'json' };
+import { validateEnergyFormula } from '../../shared/energy_formula.ts';
 const DEFAULT_DEVICE_TYPES: Row = catalog;
 export function _enrich_matter_metadata(code: string, spec: Row): Row {
   // Backfill Matter-like clusters, participation, and automation_roles onto persisted or custom types.
@@ -36,6 +37,7 @@ export function _enrich_matter_metadata(code: string, spec: Row): Row {
     if (base.read_caps) out.read_caps = { ...base.read_caps, ...(out.read_caps ?? {}) };
     if (base.read_meta) out.read_meta = { ...base.read_meta, ...(out.read_meta ?? {}) };
     if (base.telemetry_defaults) out.telemetry_defaults = { ...base.telemetry_defaults, ...(out.telemetry_defaults ?? {}) };
+    if (base.energy_profile) out.energy_profile = { ...base.energy_profile, ...(out.energy_profile ?? {}) };
     if (contains(base, 'participation') && !contains(out, 'participation')) {
       out.participation = { ...base.participation };
     }
@@ -212,23 +214,27 @@ export function supports_actions(home: Home, spec: Row, values: Row): boolean {
 }
 
 export function register_type(home: Home, body: Row): Row {
-  // Dynamic configuration-driven registration of a new device type (F2 OCP).
-  const code = body.code;
-  const name = body.name;
+  // Full configuration-driven registration of a device type (F2 OCP).
+  const code = String(body.code ?? '').trim();
+  const name = String(body.name ?? '').trim();
   if (!good_id(code) || code === 'scanned') {
     throw new Problem('设备类型编码需为 1–80 位字母、数字、下划线或连字符。');
   }
   if (!good_name(name)) {
     throw new Problem('请输入有效的设备类型中文名称。');
   }
-  const w = body.w ?? 46;
-  const h = body.h ?? 42;
+  const w = Number(body.w ?? 46);
+  const h = Number(body.h ?? 42);
   if (!is_num(w, 12, 400) || !is_num(h, 12, 400)) {
     throw new Problem('默认尺寸需在 12–400 厘米之间。');
   }
-  const raw_caps = body.capabilities;
-  if (!Array.isArray(raw_caps) || size(raw_caps) > 8) {
-    throw new Problem('能力定义列表需为 0–8 项数组。');
+  const deviceKind = ['actuator', 'sensor', 'hybrid'].includes(String(body.device_kind))
+    ? String(body.device_kind)
+    : (body.readonly ? 'sensor' : 'actuator');
+
+  const raw_caps = Array.isArray(body.capabilities) ? body.capabilities : [];
+  if (size(raw_caps) > 10) {
+    throw new Problem('可写能力定义最多 10 项。');
   }
   const caps: Row = {};
   const cap_meta: Row = {};
@@ -236,57 +242,209 @@ export function register_type(home: Home, body: Row): Row {
     if (!isRow(c) || !good_id(c.key) || !good_name(c.label)) {
       throw new Problem('能力项需包含合法的键名 key 与显示名 label。');
     }
-    const key = c.key;
-    const kind = c.kind ?? 'bool';
+    const key = String(c.key);
+    const kind = String(c.kind ?? 'bool');
     if (kind === 'bool') {
       caps[key] = [true, false];
-      cap_meta[key] = { label: c.label, kind: 'bool', default: hasValue(c.default ?? false) };
+      cap_meta[key] = { label: String(c.label).trim(), kind: 'bool', default: Boolean(c.default ?? false) };
     } else if (kind === 'range') {
-      let [lo, hi] = [c.min ?? 0, c.max ?? 100];
+      let [lo, hi] = [Number(c.min ?? 0), Number(c.max ?? 100)];
       if (!is_num(lo, -50, 5000) || !is_num(hi, -50, 5000) || lo >= hi) {
         throw new Problem(`能力 ${key} 的取值范围下限必须小于上限。`);
       }
       caps[key] = [
-        hasValue(Number.isInteger(numeric(lo))) ? integer(lo) : lo,
-        hasValue(Number.isInteger(numeric(hi))) ? integer(hi) : hi,
+        Number.isInteger(lo) ? integer(lo) : lo,
+        Number.isInteger(hi) ? integer(hi) : hi,
       ];
-      cap_meta[key] = {
-        label: c.label,
+      const defVal = c.default != null && Number.isFinite(Number(c.default))
+        ? Math.min(caps[key][1], Math.max(caps[key][0], Number(c.default)))
+        : caps[key][0];
+      const meta: Row = {
+        label: String(c.label).trim(),
         kind: 'range',
         min: caps[key][0],
         max: caps[key][1],
+        step: is_num(Number(c.step ?? 1), 0.1, 1000) ? Number(c.step ?? 1) : 1,
         unit: String(c.unit ?? '').slice(0, 12),
-        default: c.default ?? caps[key][0],
+        default: defVal,
       };
+      if (c.staged_when_off) meta.staged_when_off = true;
+      cap_meta[key] = meta;
     } else if (kind === 'enum') {
       const opts = c.options;
-
       if (!Array.isArray(opts) || !(2 <= size(opts) && size(opts) <= 8) || !opts.every((x) => good_name(x))) {
         throw new Problem(`枚举能力 ${key} 需提供 2–8 个有效选项。`);
       }
-      caps[key] = opts.map((x) => String(x).trim());
-      cap_meta[key] = { label: c.label, kind: 'enum', options: caps[key], default: caps[key][0] };
+      const cleanOpts = opts.map((x) => String(x).trim());
+      caps[key] = cleanOpts;
+      const defOpt = cleanOpts.includes(String(c.default)) ? String(c.default) : cleanOpts[0];
+      const meta: Row = { label: String(c.label).trim(), kind: 'enum', options: cleanOpts, default: defOpt };
+      if (c.staged_when_off) meta.staged_when_off = true;
+      cap_meta[key] = meta;
     } else {
       throw new Problem(`不支持的能力数据类型：${kind}`);
     }
+    if (isRow(c.readonly_when) && Object.keys(c.readonly_when).length) {
+      cap_meta[key].readonly_when = { ...c.readonly_when };
+    }
   }
-  const spec = _enrich_matter_metadata(code, {
-    name: name.trim(),
+
+  // Optional read-only telemetry capabilities (for pure sensors & hybrid devices).
+  const raw_read = Array.isArray(body.read_capabilities) ? body.read_capabilities : [];
+  if (size(raw_read) > 8) {
+    throw new Problem('只读传感遥测最多 8 项。');
+  }
+  const read_caps: Row = {};
+  const read_meta: Row = {};
+  const telemetry_defaults: Row = {};
+  for (let rc of raw_read) {
+    if (!isRow(rc) || !good_id(rc.key) || !good_name(rc.label)) {
+      throw new Problem('传感遥测项需包含合法的键名 key 与显示名 label。');
+    }
+    const key = String(rc.key);
+    const kind = String(rc.kind ?? 'range');
+    if (kind === 'bool') {
+      read_caps[key] = [true, false];
+      read_meta[key] = { label: String(rc.label).trim(), kind: 'bool', readonly: true };
+      telemetry_defaults[key] = Boolean(rc.default ?? false);
+    } else if (kind === 'range') {
+      const lo = Number(rc.min ?? 0);
+      const hi = Number(rc.max ?? 100);
+      if (!is_num(lo, -100, 50000) || !is_num(hi, -100, 50000) || lo >= hi) {
+        throw new Problem(`传感遥测 ${key} 的范围下限必须小于上限。`);
+      }
+      read_caps[key] = [lo, hi];
+      read_meta[key] = { label: String(rc.label).trim(), kind: 'range', min: lo, max: hi, unit: String(rc.unit ?? '').slice(0, 12), readonly: true };
+      const dv = rc.default != null && Number.isFinite(Number(rc.default)) ? Number(rc.default) : Math.round((lo + hi) / 2);
+      telemetry_defaults[key] = Math.min(hi, Math.max(lo, dv));
+    } else if (kind === 'enum') {
+      const opts = rc.options;
+      if (!Array.isArray(opts) || !(2 <= size(opts) && size(opts) <= 8) || !opts.every((x) => good_name(x))) {
+        throw new Problem(`传感遥测枚举 ${key} 需提供 2–8 个有效选项。`);
+      }
+      const cleanOpts = opts.map((x) => String(x).trim());
+      read_caps[key] = cleanOpts;
+      read_meta[key] = { label: String(rc.label).trim(), kind: 'enum', options: cleanOpts, readonly: true };
+      telemetry_defaults[key] = cleanOpts.includes(String(rc.default)) ? String(rc.default) : cleanOpts[0];
+    } else {
+      throw new Problem(`不支持的传感遥测类型：${kind}`);
+    }
+  }
+
+  // Optional custom energy & simulation curve profile.
+  let energy_profile: Row | undefined;
+  if (isRow(body.energy_profile)) {
+    const ep = body.energy_profile;
+    const rated_w = Number(ep.rated_w ?? 10);
+    const idle_w = Number(ep.idle_w ?? 0.3);
+    if (!is_num(rated_w, 0, 10000) || !is_num(idle_w, 0, 500)) {
+      throw new Problem('额定功率需在 0–10000W，待机功率需在 0–500W。');
+    }
+    const supply = ep.supply === 'battery' ? 'battery' : 'mains';
+    const battery_wh = is_num(Number(ep.battery_wh ?? 20), 0.1, 2000) ? Number(ep.battery_wh ?? 20) : 20;
+    const curve_mode = ['constant', 'linear', 'delta_temp', 'duty_cycle', 'formula'].includes(String(ep.curve_mode))
+      ? String(ep.curve_mode)
+      : 'constant';
+    const formula = String(ep.formula ?? '').trim().slice(0, 240);
+    if (curve_mode === 'formula') {
+      const check = validateEnergyFormula(formula, [...Object.keys(caps), ...Object.keys(read_caps)]);
+      if (!check.ok) throw new Problem(check.error || '能耗公式无效');
+    }
+    let low_power_mode: Row | undefined;
+    if (isRow(ep.low_power_mode) && ep.low_power_mode.enabled) {
+      const lpmCap = String(ep.low_power_mode.cap || 'eco_mode').trim();
+      const lpmVal = ep.low_power_mode.value !== undefined ? ep.low_power_mode.value : true;
+      const lpmFactor = is_num(Number(ep.low_power_mode.factor ?? 0.5), 0.05, 0.95)
+        ? Number(ep.low_power_mode.factor ?? 0.5)
+        : 0.5;
+      low_power_mode = { enabled: true, cap: lpmCap, value: lpmVal, factor: lpmFactor };
+      // Auto-inject writable eco_mode switch when actuator/hybrid enables low-power mode with default key.
+      if (deviceKind !== 'sensor' && lpmCap === 'eco_mode' && !contains(caps, 'eco_mode')) {
+        caps.eco_mode = [true, false];
+        cap_meta.eco_mode = { label: '低能耗模式', kind: 'bool', default: false };
+      }
+    }
+    energy_profile = {
+      rated_w,
+      idle_w,
+      supply,
+      ...(supply === 'battery' ? { battery_wh } : {}),
+      curve_mode,
+      ...(ep.curve_cap ? { curve_cap: String(ep.curve_cap).slice(0, 48) } : {}),
+      ...(curve_mode === 'duty_cycle'
+        ? {
+            duty_period_s: is_num(Number(ep.duty_period_s ?? 120), 10, 3600) ? Number(ep.duty_period_s ?? 120) : 120,
+            duty_ratio: is_num(Number(ep.duty_ratio ?? 0.5), 0.05, 1) ? Number(ep.duty_ratio ?? 0.5) : 0.5,
+          }
+        : {}),
+      ...(curve_mode === 'formula' ? { formula } : {}),
+      ...(low_power_mode ? { low_power_mode } : {}),
+    };
+  }
+
+  const shape3d = ['box', 'cylinder', 'puck', 'panel', 'tall', 'dome'].includes(String(body.shape3d))
+    ? String(body.shape3d)
+    : 'box';
+  const risk_level = body.risk_level === 'high' ? 'high' : 'normal';
+  const specInput: Row = {
+    name,
     matter: String(body.matter ?? 'Custom Matter Cluster').slice(0, 48),
-    category: String(body.category ?? 'appliance').slice(0, 24),
+    category: String(body.category ?? (deviceKind === 'sensor' ? 'sensor' : 'appliance')).slice(0, 24),
+    device_kind: deviceKind,
+    readonly: deviceKind === 'sensor',
+    hide_in_main: body.hide_in_main !== undefined ? Boolean(body.hide_in_main) : deviceKind === 'sensor',
+    non_spatial: Boolean(body.non_spatial),
+    risk_level,
     mark: String(body.mark ?? '◈').slice(0, 2) || '◈',
-    w: w,
-    h: h,
-    height3d: is_num(body.height3d ?? 55, 8, 260) ? (body.height3d ?? 55) : 55,
-    color: String(body.color ?? '#c7d9d8').slice(0, 16),
-    lumens_gain: is_num(body.lumens_gain ?? 0, 0, 800) ? (body.lumens_gain ?? 0) : 0,
-    svg: "<rect x='5' y='5' width='22' height='22' rx='5' fill='#e0f2fe' stroke='#0369a1' stroke-width='1.6'/><circle cx='16' cy='16' r='4' fill='#0284c7'/>",
-    caps: caps,
-    cap_meta: cap_meta,
-  });
+    icon: String(body.icon ?? '').slice(0, 32),
+    shape3d,
+    w,
+    h,
+    height3d: is_num(Number(body.height3d ?? 55), 8, 260) ? Number(body.height3d ?? 55) : 55,
+    color: String(body.color ?? '#94a3b8').slice(0, 16),
+    lumens_gain: is_num(Number(body.lumens_gain ?? 0), 0, 800) ? Number(body.lumens_gain ?? 0) : 0,
+    svg: String(
+      body.svg ||
+        "<rect x='5' y='5' width='22' height='22' rx='5' fill='#e0f2fe' stroke='#0369a1' stroke-width='1.6'/><circle cx='16' cy='16' r='4' fill='#0284c7'/>",
+    ).slice(0, 1200),
+    caps: deviceKind === 'sensor' ? {} : caps,
+    cap_meta: deviceKind === 'sensor' ? {} : cap_meta,
+    ...(Object.keys(read_caps).length ? { read_caps, read_meta, telemetry_defaults } : {}),
+    ...(energy_profile ? { energy_profile } : {}),
+    ...(Array.isArray(body.automation_roles) && body.automation_roles.length
+      ? { automation_roles: body.automation_roles.map((r: any) => String(r).trim()).filter(Boolean).slice(0, 8) }
+      : {}),
+    ...(body.participation === 'none'
+      ? { participation: null }
+      : isRow(body.participation) && body.participation.cap
+        ? { participation: { cap: String(body.participation.cap), on: body.participation.on, off: body.participation.off } }
+        : {}),
+    ...(DEFAULT_DEVICE_TYPES[code] ? {} : { custom: true }),
+  };
+
+  const spec = _enrich_matter_metadata(code, specInput);
   home.repo.save_type(code, spec);
   home._catalog = null;
   return { [code]: spec };
+}
+
+export function delete_type(home: Home, code: string): void {
+  if (!good_id(code)) throw new Problem('无效的设备类型编码。', 400);
+  if (hasValue(DEFAULT_DEVICE_TYPES[code])) {
+    throw new Problem('内置设备类型不可删除。', 400);
+  }
+  const all = home.repo.read_types();
+  if (!hasValue(all[code])) {
+    throw new Problem('找不到该设备类型。', 404);
+  }
+  for (const key of home.repo.list_plan_keys()) {
+    const p = home.repo.read_model(key);
+    if ((p?.plan?.items ?? []).some((it: Row) => it.type === code)) {
+      throw new Problem('当前仍有设备使用该类型，请先移除对应设备后再删除类型。', 409);
+    }
+  }
+  home.repo.delete_type(code);
+  home._catalog = null;
 }
 
 export function ensure_defaults(item: Row, type_spec: Row | null): void {

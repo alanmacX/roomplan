@@ -97,7 +97,7 @@ export function createDevicePanel({ el, esc, getState, selection, reduced, busyD
         };
         const track = targetEl.querySelector('[data-drag-cap="level"]');
         if (track) {
-          track.style.setProperty('--pct', `${lvl}%`);
+          track.style.setProperty('--ratio', `${lvl / 100}`);
           track.style.setProperty('--fill-grad', gradMap[item.color_temp] || gradMap['暖白']);
         }
         const vEl = targetEl.querySelector('#val-level');
@@ -151,7 +151,7 @@ export function createDevicePanel({ el, esc, getState, selection, reduced, busyD
       if (item.type === 'curtain') {
         const pos = Number(item.position ?? 50);
         const track = targetEl.querySelector('[data-drag-cap="position"]');
-        if (track) track.style.setProperty('--pct', `${pos}%`);
+        if (track) track.style.setProperty('--ratio', `${pos / 100}`);
         const vEl = targetEl.querySelector('#val-position');
         if (vEl) vEl.textContent = `${pos}%`;
         const pBtns = targetEl.querySelectorAll('[data-preset-cap="position"]');
@@ -169,7 +169,7 @@ export function createDevicePanel({ el, esc, getState, selection, reduced, busyD
         if (track) {
           const pVal = Number(item.pan ?? 0);
           const pct = Math.round(((pVal + 60) / 120) * 100);
-          track.style.setProperty('--pct', `${pct}%`);
+          track.style.setProperty('--ratio', `${pct / 100}`);
           track.classList.toggle('is-locked', masked);
         }
         const vPan = targetEl.querySelector('#val-pan');
@@ -201,7 +201,7 @@ export function createDevicePanel({ el, esc, getState, selection, reduced, busyD
         const unit = meta.unit || '';
         const val = Number(item[ck] ?? dom[0]);
         const pct = Math.round(((val - dom[0]) / Math.max(1, dom[1] - dom[0])) * 100);
-        track.style.setProperty('--pct', `${pct}%`);
+        track.style.setProperty('--ratio', `${pct / 100}`);
         const ro = meta.readonly_when;
         const locked = ro && Object.entries(ro).some(([gk, gv]) => item[gk] === gv);
         track.classList.toggle('is-locked', Boolean(locked));
@@ -220,8 +220,8 @@ export function createDevicePanel({ el, esc, getState, selection, reduced, busyD
         b.disabled = busy;
         const lbl = meta.label || b.dataset.boolCap;
         b.textContent = b.dataset.boolCap === 'locked'
-          ? (cur ? (meta.true_label || '已上锁 · 点击开锁') : (meta.false_label || '已开锁 · 点击上锁'))
-          : `${lbl} · ${cur ? '已开' : '已关'}`;
+          ? (cur ? (meta.true_label || '已上锁 点击开锁') : (meta.false_label || '已开锁 点击上锁'))
+          : `${lbl} ${cur ? '已开' : '已关'}`;
       });
       syncSlidingPills(targetEl);
       return;
@@ -244,7 +244,7 @@ export function createDevicePanel({ el, esc, getState, selection, reduced, busyD
         { val: '冷白', label: '冷白', hex: '#7dd3fc' }
       ];
       targetEl.innerHTML = `
-        <div class="thick-slider" data-drag-cap="level" data-min="1" data-max="100" data-unit="%" style="--pct:${lvl}%;--fill-grad:${gradMap[item.color_temp] || gradMap['暖白']}">
+        <div class="thick-slider" data-drag-cap="level" data-min="1" data-max="100" data-unit="%" style="--ratio:${lvl / 100};--fill-grad:${gradMap[item.color_temp] || gradMap['暖白']}">
           <div class="thick-slider-fill"></div>
           <div class="thick-slider-overlay">
             <span class="thick-slider-label">${ICONS.sun}<span>亮度</span></span>
@@ -287,7 +287,7 @@ export function createDevicePanel({ el, esc, getState, selection, reduced, busyD
     } else if (item.type === 'curtain') {
       const pos = Number(item.position ?? 50);
       targetEl.innerHTML = `
-        <div class="thick-slider" data-drag-cap="position" data-min="0" data-max="100" data-unit="%" style="--pct:${pos}%;--fill-grad:linear-gradient(90deg,#99f6e4,#2dd4bf)">
+        <div class="thick-slider" data-drag-cap="position" data-min="0" data-max="100" data-unit="%" style="--ratio:${pos / 100};--fill-grad:linear-gradient(90deg,#99f6e4,#2dd4bf)">
           <div class="thick-slider-fill"></div>
           <div class="thick-slider-overlay">
             <span class="thick-slider-label">${ICONS.curtain}<span>窗帘开合</span></span>
@@ -324,7 +324,7 @@ export function createDevicePanel({ el, esc, getState, selection, reduced, busyD
         <div class="seg-bar">
           ${modes.map(m => `<button type="button" data-enum-cap="mode" data-enum-val="${esc(m)}" aria-pressed="${(item.mode || '实时看护') === m}" ${busy ? 'disabled' : ''}>${esc(m)}</button>`).join('')}
         </div>
-        <div class="thick-slider ${masked ? 'is-locked' : ''}" data-drag-cap="pan" data-min="-60" data-max="60" data-unit="°" style="--pct:${panPct}%;--fill-grad:linear-gradient(90deg,#a7f3d0,#10b981)">
+        <div class="thick-slider ${masked ? 'is-locked' : ''}" data-drag-cap="pan" data-min="-60" data-max="60" data-unit="°" style="--ratio:${panPct / 100};--fill-grad:linear-gradient(90deg,#a7f3d0,#10b981)">
           <div class="thick-slider-fill"></div>
           <div class="thick-slider-overlay">
             <span class="thick-slider-label"><span>云台视角</span></span>
@@ -333,7 +333,7 @@ export function createDevicePanel({ el, esc, getState, selection, reduced, busyD
         </div>
         <div class="ctrl-sub-row">
           <div class="seg-bar" style="flex:1">
-            ${nvs.map(v => `<button type="button" data-enum-cap="night_vision" data-enum-val="${esc(v)}" aria-pressed="${(item.night_vision || '自动') === v}" ${busy ? 'disabled' : ''}>夜视·${esc(v)}</button>`).join('')}
+            ${nvs.map(v => `<button type="button" data-enum-cap="night_vision" data-enum-val="${esc(v)}" aria-pressed="${(item.night_vision || '自动') === v}" ${busy ? 'disabled' : ''}>夜视 ${esc(v)}</button>`).join('')}
           </div>
           ${canRemove ? `<button type="button" class="sub-pill is-danger" data-remove>移除</button>` : ''}
         </div>`;
@@ -351,7 +351,7 @@ export function createDevicePanel({ el, esc, getState, selection, reduced, busyD
           const ro = meta.readonly_when;
           const locked = ro && Object.entries(ro).some(([gk, gv]) => item[gk] === gv);
           return `
-            <div class="thick-slider ${locked ? 'is-locked' : ''}" data-drag-cap="${esc(ck)}" data-min="${dom[0]}" data-max="${dom[1]}" data-unit="${esc(unit)}" style="--pct:${pct}%;--fill-grad:linear-gradient(90deg,#a7f3d0,#34d399)">
+            <div class="thick-slider ${locked ? 'is-locked' : ''}" data-drag-cap="${esc(ck)}" data-min="${dom[0]}" data-max="${dom[1]}" data-unit="${esc(unit)}" style="--ratio:${pct / 100};--fill-grad:linear-gradient(90deg,#a7f3d0,#34d399)">
               <div class="thick-slider-fill"></div>
               <div class="thick-slider-overlay">
                 <span class="thick-slider-label">${esc(label)}</span>
@@ -367,8 +367,8 @@ export function createDevicePanel({ el, esc, getState, selection, reduced, busyD
             const meta = capMeta[ck] || {};
             const cur = Boolean(item[ck]);
             const txt = ck === 'locked'
-              ? (cur ? (meta.true_label || '已上锁 · 点击开锁') : (meta.false_label || '已开锁 · 点击上锁'))
-              : `${meta.label || ck} · ${cur ? '已开' : '已关'}`;
+              ? (cur ? (meta.true_label || '已上锁 点击开锁') : (meta.false_label || '已开锁 点击上锁'))
+              : `${meta.label || ck} ${cur ? '已开' : '已关'}`;
             const pressed = ck === 'locked' ? !cur : cur;
             return `<button type="button" class="sub-pill" data-bool-cap="${esc(ck)}" data-bool-val="${String(!cur)}" aria-pressed="${pressed}" ${busy ? 'disabled' : ''}>${esc(txt)}</button>`;
           }).join('')}
@@ -386,10 +386,6 @@ export function createDevicePanel({ el, esc, getState, selection, reduced, busyD
     }
 
     syncSlidingPills(targetEl);
-    if (animateSchemaSwap) {
-      targetEl.classList.remove('is-switching');
-      targetEl.classList.add('is-switching');
-    }
   }
 
   function renderDevices(useFlip = false) {
@@ -442,7 +438,7 @@ export function createDevicePanel({ el, esc, getState, selection, reduced, busyD
             const nameEl = card.querySelector('.acc-name');
             if (nameEl && nameEl.textContent !== cat.label) nameEl.textContent = cat.label;
             const valEl = card.querySelector('.acc-val');
-            const stTxt = on ? `已开 ${cat.onCount}/${cat.items.length} ${cat.unit}` : `共 ${cat.items.length} ${cat.unit} · 关闭`;
+            const stTxt = on ? `已开 ${cat.onCount}/${cat.items.length} ${cat.unit}` : `共 ${cat.items.length} ${cat.unit} 关闭`;
             if (valEl && valEl.textContent !== stTxt) valEl.textContent = stTxt;
           });
         } else {
@@ -451,7 +447,7 @@ export function createDevicePanel({ el, esc, getState, selection, reduced, busyD
           chipsEl.innerHTML = categories.map((cat, idx) => {
             const on = cat.onCount > 0;
             const exp = cat.key === selection.category;
-            const stTxt = on ? `已开 ${cat.onCount}/${cat.items.length} ${cat.unit}` : `共 ${cat.items.length} ${cat.unit} · 关闭`;
+            const stTxt = on ? `已开 ${cat.onCount}/${cat.items.length} ${cat.unit}` : `共 ${cat.items.length} ${cat.unit} 关闭`;
             return `
               <div class="acc-tile is-entering ${on ? 'is-on' : ''} ${exp ? 'is-selected is-expanded' : ''}" style="--tile-i:${idx}" data-cat="${esc(cat.key)}" role="button" tabindex="0" aria-expanded="${exp}">
                 <div class="acc-tile-head">

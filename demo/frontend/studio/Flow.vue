@@ -88,7 +88,20 @@ function isGroupOpen(name: string) {
 function add(t: string) {
   const isExpr = f.expression(t);
   if (isExpr) {
-    const slotAt = target.value?.value ? target.value : f.findEmptyExprTarget();
+    let slotAt = target.value?.value ? target.value : f.findEmptyExprTarget();
+    if (!slotAt) {
+      const whenRoot = roots.value.find((b) => b.type === 'when');
+      if (whenRoot) {
+        const curIf = child(whenRoot, 'IF');
+        if (!curIf) {
+          slotAt = { parent: whenRoot, key: 'IF', value: true };
+        } else {
+          f.wrap({ parent: whenRoot, key: 'IF', value: true }, 'logic_operation', 'AND');
+          const wrapped = child(whenRoot, 'IF');
+          if (wrapped) slotAt = { parent: wrapped, key: 'B', value: true };
+        }
+      }
+    }
     if (!slotAt) {
       flashHint('可直接拖到左侧任意条件或数值位置');
       return;
@@ -107,7 +120,7 @@ function add(t: string) {
   requestAnimationFrame(() =>
     document.querySelector('[data-step="' + CSS.escape(f.active.value) + '"]')?.scrollIntoView({
       block: 'nearest',
-      behavior: 'smooth',
+      behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth',
     }),
   );
 }
@@ -248,6 +261,7 @@ function close() {
               drag = '';
               f.hoverJoint.value = '';
               f.hoverSlot.value = '';
+              f.hoverStep.value = null;
             "
             @click="add(t)"
           >
@@ -300,7 +314,7 @@ function close() {
             @click="f.reuse(item)"
           >
             <span class="glyph cat-var"><component :is="icon('procedures_defnoreturn')" :size="13" /></span>
-            <span class="p-label">{{ item.name }} · {{ item.blocks.blocks.map((n) => n.fields.NAME).join('、') }}</span>
+            <span class="p-label">{{ item.name }} <small>{{ item.blocks.blocks.map((n) => n.fields.NAME).join('、') }}</small></span>
             <Plus :size="12" class="p-plus" />
           </button>
         </details>

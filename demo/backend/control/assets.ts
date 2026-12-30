@@ -454,6 +454,54 @@ export function add_device_to_room(
     angle: 0,
   };
   ensure_defaults(obj, tspec);
+  if (['off', 'restore', 'on'].includes(String(body.power_on_behavior))) {
+    obj.power_on_behavior = String(body.power_on_behavior);
+  }
+  if (body.lumens_gain !== undefined && is_num(Number(body.lumens_gain), 0, 800)) {
+    obj.lumens_gain = Number(body.lumens_gain);
+  }
+  if (isRow(body.energy_profile)) {
+    const ep = body.energy_profile;
+    const rated_w = Number(ep.rated_w ?? 10);
+    const idle_w = Number(ep.idle_w ?? 0.3);
+    const supply = ep.supply === 'battery' ? 'battery' : 'mains';
+    const battery_wh = is_num(Number(ep.battery_wh ?? 20), 0.1, 2000) ? Number(ep.battery_wh ?? 20) : 20;
+    const curve_mode = ['constant', 'linear', 'delta_temp', 'duty_cycle', 'formula'].includes(String(ep.curve_mode))
+      ? String(ep.curve_mode)
+      : 'constant';
+    if (is_num(rated_w, 0, 10000) && is_num(idle_w, 0, 500)) {
+      obj.energy_profile = {
+        rated_w,
+        idle_w,
+        supply,
+        ...(supply === 'battery' ? { battery_wh } : {}),
+        curve_mode,
+        ...(ep.curve_cap ? { curve_cap: String(ep.curve_cap).slice(0, 48) } : {}),
+        ...(isRow(ep.low_power_mode) && ep.low_power_mode.enabled
+          ? {
+              low_power_mode: {
+                enabled: true,
+                cap: String(ep.low_power_mode.cap || 'eco_mode'),
+                value: ep.low_power_mode.value !== undefined ? ep.low_power_mode.value : true,
+                factor: is_num(Number(ep.low_power_mode.factor ?? 0.5), 0.05, 0.95) ? Number(ep.low_power_mode.factor ?? 0.5) : 0.5,
+              },
+            }
+          : {}),
+      };
+      if (obj.energy_profile.low_power_mode && !contains(obj, 'eco_mode')) {
+        obj.eco_mode = false;
+      }
+    }
+  }
+  if (isRow(body.initial)) {
+    for (const [k, v] of entries(body.initial)) {
+      if (contains(tspec.caps ?? {}, k) && valid_cap_value(tspec.caps[k], v)) {
+        obj[k] = v;
+      } else if (contains(tspec.read_caps ?? {}, k) && valid_cap_value(tspec.read_caps[k], v)) {
+        obj[k] = v;
+      }
+    }
+  }
   m.plan.items.push(obj);
   m.rev += 1;
   home.repo.record_event(key, obj.id, 'ok', `已添加设备「${obj.name}」至 ${room.name}`, undefined, 'layout');
@@ -505,6 +553,29 @@ export function update_device(
         take(obj, 'mount');
       }
       changed.push(`移至 ${target_rm.name}`);
+    }
+  }
+  if (contains(body, 'x') && contains(body, 'y')) {
+    if (!is_num(body.x, -15000, 15000) || !is_num(body.y, -15000, 15000)) {
+      throw new Problem('设备坐标不合法。');
+    }
+    const nx = round(Number(body.x), 1);
+    const ny = round(Number(body.y), 1);
+    if (nx !== obj.x || ny !== obj.y) {
+      obj.x = nx;
+      obj.y = ny;
+      if (obj.mount === 'ceiling') take(obj, 'mount');
+      changed.push('移动位置');
+    }
+  }
+  if (contains(body, 'angle')) {
+    if (!is_num(body.angle, -3600, 3600)) {
+      throw new Problem('设备旋转角度不合法。');
+    }
+    const nextAngle = round(((Number(body.angle) % 360) + 360) % 360, 1);
+    if (nextAngle !== (obj.angle ?? 0)) {
+      obj.angle = nextAngle;
+      changed.push(`旋转至 ${nextAngle}°`);
     }
   }
   if (contains(body, 'sim_fault')) {
@@ -671,6 +742,41 @@ export function update_device(
     }
   }
   return obj;
+}
+
+export function save_walls(home: Home, key: string, m: Row, walls: any, role: string): Row[] {
+  check_edit_permission(home, role);
+  if (!Array.isArray(walls) || walls.length > 200) {
+    throw new Problem('墙体数据无效或数量超过上限（200）。');
+  }
+  const cleanWalls: Row[] = [];
+  for (const w of walls) {
+    if (!isRow(w) || !is_point(w.a) || !is_point(w.b)) {
+      throw new Problem('墙体端点坐标不合法。');
+    }
+    const [x1, y1] = w.a;
+    const [x2, y2] = w.b;
+    if (
+      !is_num(x1, -15000, 15000) ||
+      !is_num(y1, -15000, 15000) ||
+      !is_num(x2, -15000, 15000) ||
+      !is_num(y2, -15000, 15000)
+    ) {
+      throw new Problem('墙体坐标超出有效范围。');
+    }
+    if (Math.hypot(x2 - x1, y2 - y1) < 1) continue;
+    cleanWalls.push({
+      a: [round(Number(x1), 1), round(Number(y1), 1)],
+      b: [round(Number(x2), 1), round(Number(y2), 1)],
+      ...(w.custom ? { custom: true } : {}),
+    });
+  }
+  m.plan.walls = cleanWalls;
+  m.rev += 1;
+  const customCount = cleanWalls.filter((w) => w.custom).length;
+  home.repo.record_event(key, null, 'ok', `更新户型墙体（含 ${customCount} 段自定义墙体）`, undefined, 'layout');
+  home.repo.write_model(key, m);
+  return cleanWalls;
 }
 
 export function import_items_batch(

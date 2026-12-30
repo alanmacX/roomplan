@@ -1,5 +1,6 @@
 import { type Row, type Home, Problem, room_for_item, hasValue } from '../domain.ts';
 import { get_types } from '../device/registry.ts';
+import { computeEnergyWatts } from '../../shared/energy_formula.ts';
 
 // Rated W, standby W, battery Wh. These are simulation defaults, not meter readings.
 const defaults: Record<string, number[]> = {
@@ -70,11 +71,15 @@ export function measure(home: Home, key: string, m: Row, s: Row, now: number) {
   );
   for (const item of m.plan.items) {
     const spec = types[item.type];
-    if (!spec || (!defaults[item.type] && !Object.keys(spec.caps ?? {}).length)) continue;
-    const [rated, idle, capacity = 0] = defaults[item.type] ?? [10, 0.3];
+    if (!spec || (!defaults[item.type] && !spec.energy_profile && !Object.keys(spec.caps ?? {}).length)) continue;
+    const ep = item.energy_profile ?? spec.energy_profile;
+    const [defRated, defIdle, defCap = 0] = defaults[item.type] ?? [10, 0.3];
+    const rated = Number(ep?.rated_w ?? defRated);
+    const idle = Number(ep?.idle_w ?? defIdle);
+    const capacity = ep?.supply === 'battery' ? Number(ep.battery_wh ?? 20) : Number(ep?.supply === 'mains' ? 0 : defCap);
     const room = room_for_item(m.plan, item);
     const prev = Object.hasOwn(s.devices, item.id) ? s.devices[item.id] : null;
-    const d: Row = prev?.type === item.type ? prev : { rated, idle, capacity, battery: 100, since: now };
+    const d: Row = prev?.type === item.type ? { ...prev, rated, idle, capacity } : { rated, idle, capacity, battery: 100, since: now };
     // Only integrate observed intervals. Never bill time while the simulator was stopped.
     let t = now - d.ts <= 10000 ? d.ts : now;
     if (t === now && d.ts !== now) d.since = now;
@@ -88,16 +93,45 @@ export function measure(home: Home, key: string, m: Row, s: Row, now: number) {
     }
     const on = item.power ?? item.running ?? ['lock', 'sensor'].includes(item.type);
     if (!on || !d.on) d.since = now;
-    let load = item.level != null ? item.level / 100 : 1;
-    if (item.type === 'ac') load = 0.2 + Math.min(0.8, Math.abs(m.climate.indoor - item.target) / 8);
-    if (typeof item.fan_speed === 'number') load = item.fan_speed / 5;
-    if (!Number.isFinite(load)) load = 1;
-    const watts =
-      d.capacity && d.battery <= 0
-        ? 0
-        : on
-          ? d.idle + (d.rated - d.idle) * Math.min(1, Math.max(0, load))
-          : d.idle;
+    let watts = d.idle;
+    if (d.capacity && d.battery <= 0) {
+      watts = 0;
+    } else if (on) {
+      if (ep) {
+        const capKey = String(ep.curve_cap ?? '');
+        const capDom = capKey && Array.isArray(spec.caps?.[capKey]) ? spec.caps[capKey] : null;
+        const val = capKey && Number.isFinite(Number(item[capKey]))
+          ? Number(item[capKey])
+          : Number(item.level ?? item.target ?? item.heat_temp ?? item.fan_speed ?? 50);
+        const valMin = capDom && typeof capDom[0] === 'number' ? Number(capDom[0]) : 0;
+        const valMax = capDom && typeof capDom[1] === 'number' ? Number(capDom[1]) : 100;
+        const lpm = ep.low_power_mode;
+        const ecoActive = Boolean(lpm?.enabled && item[lpm.cap ?? 'eco_mode'] === (lpm.value ?? true));
+        const extraVars: Record<string, number> = {};
+        for (const [k, v] of Object.entries(item)) {
+          if (typeof v === 'number' && Number.isFinite(v)) extraVars[k] = v;
+          else if (typeof v === 'boolean') extraVars[k] = v ? 1 : 0;
+        }
+        watts = computeEnergyWatts(ep, {
+          rated,
+          idle,
+          val,
+          valMin,
+          valMax,
+          indoor: Number(m.climate?.indoor ?? 24),
+          outdoor: Number(m.climate?.outdoor ?? 20),
+          eco: ecoActive,
+          tSec: now / 1000,
+          extraVars,
+        });
+      } else {
+        let load = item.level != null ? item.level / 100 : 1;
+        if (item.type === 'ac') load = 0.2 + Math.min(0.8, Math.abs(m.climate.indoor - item.target) / 8);
+        if (typeof item.fan_speed === 'number') load = item.fan_speed / 5;
+        if (!Number.isFinite(load)) load = 1;
+        watts = d.idle + (d.rated - d.idle) * Math.min(1, Math.max(0, load));
+      }
+    }
     const sleepersInRoom =
       !!room &&
       (m.members ?? []).some(

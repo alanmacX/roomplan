@@ -146,7 +146,7 @@ export function createLlmView({ ctx, state, esc, render }) {
           ${testRes ? `
             <div class="llm-test-bar ${testRes.ok ? 'is-ok' : 'is-err'}">
               ${testRes.ok
-                ? `<strong>连通正常</strong><span>${esc(testRes.model || draft.model)} · ${esc(testRes.latency_ms)} ms</span>${testRes.reply ? `<em>「${esc(testRes.reply)}」</em>` : ''}`
+                ? `<strong>连通正常</strong><span>${esc(testRes.model || draft.model)}</span><span class="mg-muted">${esc(testRes.latency_ms)} ms</span>${testRes.reply ? `<em>「${esc(testRes.reply)}」</em>` : ''}`
                 : `<strong>连接失败</strong><span>${esc(testRes.error || '请检查地址、Key 或模型名')}</span>`}
             </div>` : ''}
 

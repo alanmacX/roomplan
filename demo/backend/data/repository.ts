@@ -121,6 +121,10 @@ export class Repository {
     this.db.prepare('INSERT OR REPLACE INTO device_types VALUES (?,?)').run(code, JSON.stringify(spec));
     this.catalog_revision++;
   }
+  delete_type(code: string) {
+    this.db.prepare('DELETE FROM device_types WHERE code=?').run(code);
+    this.catalog_revision++;
+  }
   read_scenes(key: string): Row {
     return Object.fromEntries(
       this.db

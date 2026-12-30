@@ -2,7 +2,7 @@
 import GlassSelect from './GlassSelect.vue';
 import { computed, inject, ref } from 'vue';
 import { child, indexWorkspace } from '../../shared/program.ts';
-import { isCompound, uid, type Flow, type Target } from './flow.ts';
+import { exprTone, inferValueSpec, isCompound, labels, setCleanDragImage, uid, type Flow, type Target, type ValueSpec } from './flow.ts';
 import { Plus, Clock3, X } from 'lucide-vue-next';
 
 const props = defineProps<{ node: any; slotTarget?: Target; depth?: number }>();
@@ -100,16 +100,97 @@ function smartSpec(slotName: string) {
     };
   }
   if (meta?.kind === 'range' || (Array.isArray(domain) && typeof domain[0] === 'number')) {
+    const baseMin = meta?.min ?? domain[0];
+    const baseMax = meta?.max ?? domain[1];
+    const step = meta?.step ?? (cap === 'target' ? 0.5 : 1);
+    const isRel =
+      (n.type === 'set_device' || n.type === 'set_group') &&
+      slotName === 'VALUE' &&
+      (fields.value.OP === 'inc' || fields.value.OP === 'dec');
+    if (isRel) {
+      const span = Math.max(step, baseMax - baseMin);
+      return {
+        kind: 'range',
+        cap,
+        min: step,
+        max: Math.max(step * 10, Math.round((span / 2) / step) * step),
+        step,
+        unit: meta?.unit ?? '',
+        isRel: true,
+        defaultVal: cap === 'target' ? 2 : cap === 'level' || cap === 'position' ? 10 : step,
+      };
+    }
     return {
       kind: 'range',
       cap,
-      min: meta?.min ?? domain[0],
-      max: meta?.max ?? domain[1],
-      step: meta?.step ?? 1,
+      min: baseMin,
+      max: baseMax,
+      step,
       unit: meta?.unit ?? '',
+      isRel: false,
+      defaultVal: meta?.default ?? baseMin,
     };
   }
   return null;
+}
+
+function isNumericCapNode() {
+  if (!['set_device', 'set_group'].includes(n.type)) return false;
+  const { domain, meta } = capMetaFor(n, fields.value.CAP);
+  return !!domain && (meta?.kind === 'range' || (Array.isArray(domain) && typeof domain[0] === 'number'));
+}
+
+function compareSpec(slotName: string): ValueSpec | null {
+  if (n.type === 'logic_compare' && slotName === 'B') return inferValueSpec(child(n, 'A'), f.data);
+  if (n.type === 'changed_to' && slotName === 'B') return inferValueSpec(child(n, 'A'), f.data);
+  if (n.type === 'between' && (slotName === 'MIN' || slotName === 'MAX'))
+    return inferValueSpec(child(n, 'VALUE'), f.data);
+  return null;
+}
+
+function compareLiteralValue(slotName: string, specInfo: ValueSpec) {
+  const b = child(n, slotName);
+  if (!b) return specInfo.defaultVal;
+  if (specInfo.kind === 'bool') return b.fields?.BOOL === 'TRUE' || b.fields?.BOOL === true;
+  if (specInfo.kind === 'number') return Number(b.fields?.NUM ?? specInfo.defaultVal ?? 0);
+  return String(b.fields?.TEXT ?? specInfo.defaultVal ?? '');
+}
+
+function updateCompareVal(slotName: string, specInfo: ValueSpec, raw: any, commit = true) {
+  const apply = () => {
+    let block: any;
+    if (specInfo.kind === 'bool') {
+      block = { id: uid(), type: 'logic_boolean', fields: { BOOL: raw ? 'TRUE' : 'FALSE' } };
+    } else if (specInfo.kind === 'number') {
+      const num = Number(raw);
+      if (!Number.isFinite(num)) return;
+      block = { id: uid(), type: 'math_number', fields: { NUM: num } };
+    } else {
+      block = { id: uid(), type: 'text', fields: { TEXT: String(raw) } };
+    }
+    f.put({ parent: n, key: slotName }, block);
+  };
+  if (commit) f.commit(apply);
+  else apply();
+}
+
+function onExprDragStart(event: DragEvent, exprNode: any) {
+  if (!exprNode) return;
+  const el = event.target as HTMLElement;
+  if (el.closest('input, button, select')) {
+    event.preventDefault();
+    return;
+  }
+  f.drag.value = exprNode.id;
+  event.dataTransfer?.setData('text/plain', exprNode.id);
+  setCleanDragImage(event, labels[exprNode.type] || exprNode.type, exprTone(exprNode.type) === 'var' ? 'var' : exprTone(exprNode.type) === 'math' ? 'action' : exprTone(exprNode.type) === 'logic' ? 'control' : exprTone(exprNode.type) === 'trigger' ? 'trigger' : 'condition');
+}
+
+function canShowExprDel(exprNode: any, slotName: string) {
+  if (!exprNode) return false;
+  if (exprNode.type === 'logic_operation' && (child(exprNode, 'A') || child(exprNode, 'B'))) return false;
+  if (n.type === 'logic_compare' && slotName === 'B' && ['math_number', 'text'].includes(exprNode.type)) return false;
+  return true;
 }
 
 function previewSmartVal(slotName: string, specInfo: any, raw: any) {
@@ -290,7 +371,9 @@ function change(a, e) {
       if (!(n.fields.CAP in caps)) n.fields.CAP = Object.keys(caps)[0];
     }
     if (['CAP', 'ID', 'ROLE'].includes(a.name) && ['set_device', 'set_group'].includes(n.type)) {
-      const { domain } = capMetaFor(n, n.fields.CAP);
+      const { domain, meta } = capMetaFor(n, n.fields.CAP);
+      const isNum = !!domain && (meta?.kind === 'range' || typeof domain[0] === 'number');
+      if (!isNum) n.fields.OP = 'set';
       const current = child(n, 'VALUE');
       if (domain?.length && current && isSimpleLiteral(current)) {
         const option = domain[0];
@@ -299,6 +382,19 @@ function change(a, e) {
         if (current.type !== type || (type === 'text' && !domain.includes(current.fields?.TEXT))) {
           f.put({ parent: n, key: 'VALUE' }, f.makeLiteralForCap(domain));
         }
+      }
+    }
+    if (a.name === 'OP' && ['set_device', 'set_group'].includes(n.type)) {
+      const { domain, meta } = capMetaFor(n, n.fields.CAP);
+      const current = child(n, 'VALUE');
+      if (domain && typeof domain[0] === 'number' && (!current || isSimpleLiteral(current))) {
+        const numBlock = { id: uid(), type: 'math_number', fields: { NUM: 0 } };
+        if (v === 'inc' || v === 'dec') {
+          numBlock.fields.NUM = n.fields.CAP === 'target' ? 2 : n.fields.CAP === 'level' || n.fields.CAP === 'position' ? 10 : meta?.step ?? 1;
+        } else {
+          numBlock.fields.NUM = meta?.default ?? domain[0];
+        }
+        f.put({ parent: n, key: 'VALUE' }, numBlock);
       }
     }
   });
@@ -345,6 +441,10 @@ const size = (v: any) =>
       <span
         v-if="isSmartCapSlot(a.name) && smartSpec(a.name) && (!child(n, a.name) || isSimpleLiteral(child(n, a.name)))"
         class="smart-val"
+        :class="{ 'slot-drop-hot': f.hoverSlot.value === n.id + ':' + a.name }"
+        @dragover.stop.prevent="f.hoverSlot.value = n.id + ':' + a.name"
+        @dragleave="f.hoverSlot.value === n.id + ':' + a.name && (f.hoverSlot.value = '')"
+        @drop.stop.prevent="f.drop({ parent: n, key: a.name, value: true })"
       >
         <template v-if="smartSpec(a.name)!.kind === 'bool'">
           <button
@@ -399,6 +499,53 @@ const size = (v: any) =>
           ƒx
         </button>
       </span>
+      <!-- Auto-unit matched RHS input for logic_compare / between / changed_to -->
+      <span
+        v-else-if="compareSpec(a.name) && (!child(n, a.name) || isSimpleLiteral(child(n, a.name)))"
+        class="smart-val compare-smart"
+        :class="{ 'slot-drop-hot': f.hoverSlot.value === n.id + ':' + a.name }"
+        @dragover.stop.prevent="f.hoverSlot.value = n.id + ':' + a.name"
+        @dragleave="f.hoverSlot.value === n.id + ':' + a.name && (f.hoverSlot.value = '')"
+        @drop.stop.prevent="f.drop({ parent: n, key: a.name, value: true })"
+      >
+        <template v-if="compareSpec(a.name)!.kind === 'bool'">
+          <button
+            type="button"
+            class="smart-toggle"
+            :class="{ on: compareLiteralValue(a.name, compareSpec(a.name)!) }"
+            @click="updateCompareVal(a.name, compareSpec(a.name)!, !compareLiteralValue(a.name, compareSpec(a.name)!))"
+          >
+            {{ compareLiteralValue(a.name, compareSpec(a.name)!) ? '是 / 开启' : '否 / 关闭' }}
+          </button>
+        </template>
+        <template v-else-if="compareSpec(a.name)!.kind === 'enum'">
+          <GlassSelect
+            class="token smart-enum"
+            :model-value="String(compareLiteralValue(a.name, compareSpec(a.name)!))"
+            :options="compareSpec(a.name)!.options ?? []"
+            @change="updateCompareVal(a.name, compareSpec(a.name)!, $event)"
+          />
+        </template>
+        <template v-else-if="compareSpec(a.name)!.kind === 'number'">
+          <input
+            type="number"
+            class="inline smart-num auto-unit-num"
+            :step="compareSpec(a.name)!.step ?? 1"
+            :value="compareLiteralValue(a.name, compareSpec(a.name)!)"
+            @change="updateCompareVal(a.name, compareSpec(a.name)!, ($event.target as HTMLInputElement).value)"
+            @keydown.enter="($event.target as HTMLInputElement).blur()"
+          />
+          <small v-if="compareSpec(a.name)!.unit" class="unit auto-unit-badge">{{ compareSpec(a.name)!.unit }}</small>
+        </template>
+        <button
+          type="button"
+          class="fx-btn"
+          title="切换为公式或变量"
+          @click.stop="f.choose({ parent: n, key: a.name, value: true })"
+        >
+          ƒx
+        </button>
+      </span>
       <!-- Clean natural-language expression slot -->
       <span
         v-else
@@ -416,7 +563,19 @@ const size = (v: any) =>
         <template v-if="child(n, a.name)">
           <span
             class="expr-chip"
-            :class="{ 'is-op': child(n, a.name)?.type === 'logic_operation' }"
+            :class="[
+              'expr-tone-' + exprTone(child(n, a.name)!.type),
+              'expr-d' + (depth % 4),
+              { 'is-op': child(n, a.name)?.type === 'logic_operation' },
+            ]"
+            draggable="true"
+            @dragstart.stop="onExprDragStart($event, child(n, a.name))"
+            @dragend="
+              f.drag.value = '';
+              f.hoverSlot.value = '';
+              f.hoverJoint.value = '';
+              f.hoverStep.value = null;
+            "
           >
             <Fields
               :node="child(n, a.name)"
@@ -425,7 +584,7 @@ const size = (v: any) =>
               :depth="depth + (isCompound(child(n, a.name)) ? 1 : 0)"
             />
             <button
-              v-if="child(n, a.name)?.type !== 'logic_operation' || (!child(child(n, a.name)!, 'A') && !child(child(n, a.name)!, 'B'))"
+              v-if="canShowExprDel(child(n, a.name), a.name)"
               type="button"
               class="expr-del-btn"
               title="移除此项"
@@ -441,6 +600,15 @@ const size = (v: any) =>
             class="fx-btn active"
             title="切回快捷控件"
             @click.stop="toggleExprMode(a.name)"
+          >
+            #
+          </button>
+          <button
+            v-else-if="compareSpec(a.name)"
+            type="button"
+            class="fx-btn active"
+            title="切回数值输入"
+            @click.stop="updateCompareVal(a.name, compareSpec(a.name)!, compareSpec(a.name)!.defaultVal)"
           >
             #
           </button>
@@ -463,10 +631,17 @@ const size = (v: any) =>
       :value="val(a)"
       @change="change(a, $event)"
     />
+    <span
+      v-else-if="a.name === 'OP' && ['set_device', 'set_group'].includes(n.type) && !isNumericCapNode()"
+      class="phrase-text"
+    >
+      设为
+    </span>
     <GlassSelect
       class="token"
+      :class="{ 'op-rel-select': a.name === 'OP' && ['set_device', 'set_group'].includes(n.type) && fields.OP !== 'set' }"
       v-else-if="a.options || a.type === 'var' || a.type === 'call' || a.type === 'call_ret'"
-      :model-value="val(a)"
+      :model-value="val(a) ?? (a.name === 'OP' && ['set_device', 'set_group'].includes(n.type) ? 'set' : undefined)"
       :options="a.type === 'var' ? [...options(a), ['＋ 新建变量', '__add']] : options(a)"
       :footer-options="slotFooterOptions"
       @change="change(a, $event)"

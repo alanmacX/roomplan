@@ -10,8 +10,11 @@ import { member_event, apply_member_comfort } from '../strategy/household.ts';
 import { run_home_inspection } from '../strategy/scheduler.ts';
 import { update_environment } from '../strategy/engine.ts';
 import { upsert_automation, delete_automation } from '../strategy/rule_schema.ts';
+import { validateProgram } from '../../shared/program.ts';
+import { token } from '../domain.ts';
 import { studio, readEnergyConfig, saveEnergyConfig, readMeasuredStudio } from '../studio/service.ts';
 import { compileWorkspace } from '../studio/compiler.ts';
+import { runSandboxScenario } from '../studio/sandbox.ts';
 import { fromRecord } from '../../shared/binding.ts';
 import { update_device } from '../control/assets.ts';
 
@@ -126,6 +129,14 @@ function invoke(home: Home, key: string, role: string, m: Row, call: Row) {
       const patch: Row = {};
       if (k.power_on_behavior != null) patch.power_on_behavior = String(k.power_on_behavior);
       if (k.sim_fault !== undefined) patch.sim_fault = k.sim_fault === 'none' ? null : k.sim_fault;
+      if (k.pin_manual !== undefined) patch.pin_manual = Boolean(k.pin_manual);
+      if (k.name != null) patch.name = String(k.name);
+      if (k.room_id != null) patch.room_id = String(k.room_id);
+      if (k.x != null && k.y != null) {
+        patch.x = Number(k.x);
+        patch.y = Number(k.y);
+      }
+      if (k.angle != null) patch.angle = Number(k.angle);
       return update_device(home, key, m, String(k.device_id ?? ''), patch, role);
     }
     case 'trigger_scene':
@@ -149,6 +160,64 @@ function invoke(home: Home, key: string, role: string, m: Row, call: Row) {
       return delete_scene(home, key, a[1], role);
     case 'upsert_automation':
       return upsert_automation(home, key, a[1], role);
+    case 'save_studio_automation': {
+      const rawId = String(a[0] ?? '').trim();
+      const updated = a[1];
+      if (!updated?.program) throw new Problem('缺少流程定义', 400);
+      const id = !rawId || rawId === '__new__' ? 'rule_' + token(6) : rawId;
+      validateProgram(updated.program);
+      const studioState = readMeasuredStudio(home, key, m);
+      const report = compileWorkspace(home, key, studioState, {
+        kind: 'automations',
+        id,
+        workspace: updated.program,
+        name: updated.name,
+        runDynamic: false,
+      });
+      if (!report.ok) {
+        const firstErr = report.diagnostics.find((d: any) => d.severity === 'error');
+        throw new Problem(firstErr?.message ?? '自动化流程编译未通过', 400);
+      }
+      const saved: Row = {
+        ...updated,
+        id,
+        enabled: updated.enabled !== false,
+        manual_policy: updated.program.manual_policy === 'takeover' ? 'takeover' : 'yield',
+        trigger: updated.trigger ?? { kind: 'program' },
+        action_type: updated.action_type ?? 'program',
+        actions: updated.actions ?? [],
+        conditions: updated.conditions ?? [],
+        programId: token(8),
+      };
+      home.repo.save_automation(key, id, saved);
+      home.repo.db
+        .prepare("UPDATE studio SET state=json_set(state,'$.active',json('true')) WHERE plan=?")
+        .run(key);
+      return {
+        ok: true,
+        id,
+        name: saved.name,
+        enabled: saved.enabled,
+        warnings: report.warningCount,
+        diagnostics: report.diagnostics,
+      };
+    }
+    case 'simulate_automation': {
+      const kind: 'automations' | 'scenes' = k.kind === 'scenes' ? 'scenes' : 'automations';
+      const targetId = String(k.target_id ?? '');
+      const rec =
+        kind === 'scenes'
+          ? repo.read_scenes(key)[targetId]
+          : repo.read_automations(key).find((r) => r.id === targetId);
+      if (!rec) return { ok: false, error: '未找到指定场景或自动化规则' };
+      const workspace = rec.program ?? fromRecord(kind, rec);
+      const studioState = readMeasuredStudio(home, key, m);
+      return runSandboxScenario(home, key, studioState, {
+        workspace,
+        isScene: kind === 'scenes',
+        scenario: k.scenario && typeof k.scenario === 'object' ? k.scenario : undefined,
+      });
+    }
     case 'delete_automation':
       return delete_automation(home, key, a[1], role);
     case 'update_environment':

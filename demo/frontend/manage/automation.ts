@@ -1,8 +1,6 @@
 import { labels as flowLabels } from '../studio/flow.ts';
-import vocabulary from '../../shared/rules.json' with { type: 'json' };
 
 export function createAutomationEditor({ ctx, state, esc, stage, render, getItems, getRooms, scopeLabel }) {
-  const schema = () => ctx.getSnapshot().rule_schema ?? vocabulary;
   const metrics = {
     pm25: ['室外 PM2.5', ''],
     humidity: ['室内湿度', '%'],
@@ -59,6 +57,14 @@ export function createAutomationEditor({ ctx, state, esc, stage, render, getItem
     switch (node.type) {
       case 'climate':
         return metrics[f.KEY]?.[0] || f.KEY;
+      case 'room_env': {
+        const kMap: Record<string, string> = { temp: '温度', humidity: '湿度', lux: '照度', co2: 'CO₂' };
+        return `${rmName(f.ROOM)}${kMap[f.KEY] || f.KEY}`;
+      }
+      case 'count_devices':
+        return `${scopeLabel(f.SCOPE)}${roleNames[f.ROLE] || ''}开启数`;
+      case 'member_in_room':
+        return `${!f.WHO || f.WHO === 'any' ? '任意成员' : f.WHO}在${rmName(f.ROOM)}`;
       case 'presence':
         return `${rmName(f.ROOM)}有人`;
       case 'family_state':
@@ -110,7 +116,7 @@ export function createAutomationEditor({ ctx, state, esc, stage, render, getItem
       case 'geofence_distance': {
         const who = f.WHO === 'all' ? '全员' : f.WHO === 'any' ? '任意成员' : f.WHO;
         const dir = f.DIR === 'approaching' ? '回家途中' : f.DIR === 'leaving' ? '离家途中' : '';
-        return `${who}距家 ${f.OP === 'GTE' ? '≥' : '≤'} ${f.METERS}m${dir ? ' · ' + dir : ''}`;
+        return `${who}距家 ${f.OP === 'GTE' ? '≥' : '≤'} ${f.METERS}m${dir ? ' ' + dir : ''}`;
       }
       case 'lock_unlock': {
         const who = !f.WHO || f.WHO === 'any' ? '任意成员' : f.WHO;
@@ -176,10 +182,16 @@ export function createAutomationEditor({ ctx, state, esc, stage, render, getItem
       if (cur.disabledReasons?.length) continue;
       const f = cur.fields ?? {};
       if (cur.type === 'device_multi') out.push(`控制${devName(f.ID)}`);
-      else if (cur.type === 'set_device') out.push(`设置${devName(f.ID)}`);
-      else if (cur.type === 'toggle_device') out.push(`切换${devName(f.ID)}`);
+      else if (cur.type === 'set_device') {
+        const verb = f.OP === 'inc' ? '调高' : f.OP === 'dec' ? '调低' : '设置';
+        out.push(`${verb}${devName(f.ID)}`);
+      } else if (cur.type === 'toggle_device') out.push(`切换${devName(f.ID)}`);
       else if (cur.type === 'step_device') out.push(`调整${devName(f.ID)}`);
-      else if (cur.type === 'set_group') out.push(`${scopeLabel(f.SCOPE)}${roleNames[f.ROLE] || ''}`);
+      else if (cur.type === 'set_group') {
+        const verb = f.OP === 'inc' ? '调高' : f.OP === 'dec' ? '调低' : '';
+        out.push(`${verb}${scopeLabel(f.SCOPE)}${roleNames[f.ROLE] || ''}`);
+      } else if (cur.type === 'toggle_group') out.push(`切换${scopeLabel(f.SCOPE)}${roleNames[f.ROLE] || ''}`);
+      else if (cur.type === 'cooldown') out.push(`冷却${f.SECONDS || 0}s`);
       else if (cur.type === 'scene') out.push(`执行「${sceneList()[f.ID]?.name || f.ID}」`);
       else if (cur.type === 'set_security')
         out.push(`安防→${{ disarmed: '撤防', armed: '离家', night: '夜间' }[f.STATE] || f.STATE}`);
@@ -289,9 +301,6 @@ export function createAutomationEditor({ ctx, state, esc, stage, render, getItem
     return `${lead}，✓ ${yes} / ✕ ${no.slice(lead.length + 1)}`;
   }
 
-  const pill = (label, attrs, active) =>
-    `<button type="button" ${attrs} aria-pressed="${Boolean(active)}">${esc(label)}</button>`;
-
   function renderAutomationsTab() {
     const busy = state.ruleBusy ? 'disabled' : '';
     return `
@@ -304,7 +313,7 @@ export function createAutomationEditor({ ctx, state, esc, stage, render, getItem
           .map(
             (rule) => `
         <article class="mg-rule-card" data-rule-id="${esc(rule.id)}">
-          <div><h4>${esc(rule.name)} ${rule.builtin ? '<span class="mg-badge">默认</span>' : ''}</h4>
+          <div><h4>${esc(rule.name)}</h4>
           <p>${esc(describeRule(rule))}</p></div>
           <div class="mg-head-links"><button type="button" role="switch" class="ui-switch" aria-checked="${Boolean(rule.enabled)}" data-rule-toggle ${busy} aria-label="${rule.enabled ? '停用' : '启用'}规则"></button>
             <button type="button" class="mg-act-btn" data-rule-edit ${busy}>编辑</button>
@@ -351,8 +360,5 @@ export function createAutomationEditor({ ctx, state, esc, stage, render, getItem
     }
   });
 
-  // Ensure schema is still referenced cleanly if needed
-  void schema;
-
-  return { renderAutomationsTab, rules };
+  return { renderAutomationsTab };
 }

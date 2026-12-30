@@ -400,6 +400,70 @@ export function advance(home: Home, key: string, m: Row, s: Row, time: number, m
           _current_hour(m.climate),
         );
         break;
+      case 'room_env': {
+        const room = m.plan.rooms.find((r: Row) => r.id === f.ROOM);
+        const sensors = m.plan.items.filter(
+          (i: Row) =>
+            i.sim_fault !== 'offline' &&
+            i.sim_fault !== 'timeout' &&
+            room_for_item(m.plan, i)?.id === f.ROOM,
+        );
+        const readSensor = (cap: string): number | undefined => {
+          for (const it of sensors) {
+            if (typeof it[cap] === 'number' && Number.isFinite(it[cap])) return it[cap];
+          }
+          return undefined;
+        };
+        if (f.KEY === 'temp') {
+          const direct = readSensor('temperature') ?? readSensor('temp');
+          if (direct !== undefined) v = direct;
+          else {
+            const ac = sensors.find((i: Row) => i.type === 'ac' && i.power);
+            const base = Number(m.climate?.indoor ?? 24);
+            v = ac && typeof ac.target === 'number' ? Number(((base + ac.target) / 2).toFixed(1)) : base;
+          }
+        } else if (f.KEY === 'humidity') {
+          v = readSensor('humidity') ?? Number(m.climate?.humidity ?? 50);
+        } else if (f.KEY === 'lux') {
+          const direct = readSensor('lux');
+          if (direct !== undefined) v = direct;
+          else {
+            const lampOn = sensors.some((i: Row) => i.type === 'lamp' && i.power);
+            v = Number(m.climate?.lux ?? 120) + (lampOn ? 180 : 0);
+          }
+        } else if (f.KEY === 'co2') {
+          v = readSensor('co2_ppm') ?? readSensor('co2') ?? (room && m.occupied?.[room.id] ? 700 : 480);
+        } else {
+          v = 0;
+        }
+        break;
+      }
+      case 'count_devices': {
+        const types = get_types(home);
+        v = m.plan.items.filter((i: Row) => {
+          const spec = types[i.type];
+          if (!spec || spec.risk_level === 'high' || i.type === 'lock') return false;
+          if (!(f.ROLE === 'all' || spec.automation_roles?.includes(f.ROLE))) return false;
+          if (!_item_matches_scope(m.plan, i, f.SCOPE)) return false;
+          return i.type === 'curtain' ? Number(i.position ?? 0) > 0 : Boolean(i.power);
+        }).length;
+        break;
+      }
+      case 'member_in_room': {
+        const who = String(f.WHO ?? 'any');
+        const roomId = String(f.ROOM ?? '');
+        const matchRoom = (mb: Row) => {
+          if (roomId === 'any') return true;
+          if (roomId === 'corridor') {
+            return m.plan.rooms.some((r: Row) => r.id === mb.room_id && /玄关|走廊|过道/.test(r.name ?? ''));
+          }
+          return mb.room_id === roomId;
+        };
+        v = (m.members ?? []).some(
+          (mb: Row) => mb.presence === 'home' && (who === 'any' || mb.id === who) && matchRoom(mb),
+        );
+        break;
+      }
       case 'clock':
         v = m.climate.sim_hour ?? new Date(time).getHours() + new Date(time).getMinutes() / 60;
         break;
@@ -571,17 +635,30 @@ export function advance(home: Home, key: string, m: Row, s: Row, time: number, m
       });
     }
   }
+  const exitMode = s.workspace.on_exit === 'restore' ? 'restore' : 'keep';
+  const restoreDelayMs = Math.max(0, Math.min(3600, Number(s.workspace.restore_delay ?? 0))) * 1000;
   const runSnapshots: Record<string, Row> = {};
   const SNAP_KEYS = ['power', 'level', 'color_temp', 'target', 'mode', 'fan_speed', 'position', 'volume'];
   function captureSnapshot(deviceId: string) {
-    if (runSnapshots[deviceId]) return;
     const item = m.plan.items.find((i) => i.id === deviceId);
     if (!item) return;
-    const snap: Row = {};
-    for (const k of SNAP_KEYS) {
-      if (item[k] !== undefined) snap[k] = item[k];
+    if (!runSnapshots[deviceId]) {
+      const snap: Row = {};
+      for (const k of SNAP_KEYS) {
+        if (item[k] !== undefined) snap[k] = item[k];
+      }
+      runSnapshots[deviceId] = snap;
     }
-    runSnapshots[deviceId] = snap;
+    if (exitMode === 'restore' && !debug) {
+      const exitSnaps: Record<string, Row> = (memory.exitSnapshots ??= {});
+      if (!exitSnaps[deviceId]) {
+        const snap: Row = {};
+        for (const k of SNAP_KEYS) {
+          if (item[k] !== undefined) snap[k] = item[k];
+        }
+        exitSnaps[deviceId] = snap;
+      }
+    }
   }
 
   function filterActionsForPolicy(actions: Row[], isGroup = false): Row[] {
@@ -732,9 +809,17 @@ export function advance(home: Home, key: string, m: Row, s: Row, time: number, m
           if (match) s.matched = true;
         }
         const last = memory.fired ?? -Infinity;
+        const wasMatched = Boolean(get(s.edges, root.id));
         const shouldFire = debug
           ? match || s.forceTrigger === true
-          : match && (pulse || !get(s.edges, root.id)) && time - last >= (s.workspace.cooldown ?? 0) * 1000;
+          : match && (pulse || !wasMatched) && time - last >= (s.workspace.cooldown ?? 0) * 1000;
+        if (exitMode === 'restore' && !debug) {
+          if (match) {
+            delete memory.exitRestoreAt;
+          } else if (wasMatched && memory.exitSnapshots && Object.keys(memory.exitSnapshots).length) {
+            memory.exitRestoreAt = time + restoreDelayMs;
+          }
+        }
         if (shouldFire) {
           if (match) s.matched = true;
           if (s.workspace.policy === 'restart') jobs.length = 0;
@@ -751,6 +836,34 @@ export function advance(home: Home, key: string, m: Row, s: Row, time: number, m
         }
         Object.defineProperty(s.edges, root.id, { value: match, enumerable: true, configurable: true });
       }
+    }
+    if (
+      exitMode === 'restore' &&
+      !debug &&
+      memory.exitRestoreAt != null &&
+      time >= Number(memory.exitRestoreAt) &&
+      memory.exitSnapshots &&
+      Object.keys(memory.exitSnapshots).length
+    ) {
+      const types = get_types(home);
+      const restoreBatch: Row[] = [];
+      for (const [did, snap] of Object.entries<Row>(memory.exitSnapshots)) {
+        const item = m.plan.items.find((i: Row) => i.id === did);
+        const spec = types[item?.type];
+        if (!item || !spec || spec.risk_level === 'high' || item.type === 'lock') continue;
+        if (item.sim_fault === 'offline' || item.sim_fault === 'timeout') continue;
+        if (m.device_overrides?.[did]) continue;
+        for (const [cap, val] of Object.entries(snap)) {
+          if (cap === 'locked' || !Object.hasOwn(spec.caps ?? {}, cap)) continue;
+          if (item[cap] !== val) restoreBatch.push({ deviceId: did, capability: cap, value: val });
+        }
+      }
+      if (restoreBatch.length) {
+        emitActions(restoreBatch, 3);
+      }
+      note(`条件结束，已恢复 ${restoreBatch.length} 项设备状态`);
+      delete memory.exitSnapshots;
+      delete memory.exitRestoreAt;
     }
     for (let turn = 0; turn < (debug ? 500 : 16) && jobs.length; turn++) {
       let active = false;
@@ -803,6 +916,7 @@ export function advance(home: Home, key: string, m: Row, s: Row, time: number, m
           manual: '场景',
           show: '显示',
           wait: '等待',
+          cooldown: '冷却',
           guard: '不满足时停止',
           wait_until: '等待条件',
           parallel: '并行',
@@ -921,25 +1035,92 @@ export function advance(home: Home, key: string, m: Row, s: Row, time: number, m
             trigger_scene(home, key, m, f.ID);
             dirty = true;
             break;
+          case 'cooldown': {
+            const sec = Math.max(1, Math.min(86400, Number(f.SECONDS ?? 300)));
+            const st = slot(n.id);
+            const last = Number(st.lastAt ?? -Infinity);
+            if (!debug && time - last < sec * 1000) {
+              note(`冷却中（${Math.ceil((sec * 1000 - (time - last)) / 1000)}s），跳过执行`);
+              job.stack = [];
+              break;
+            }
+            if (debug && last > 0 && time - last < sec * 1000) {
+              recordEval(n.id, '冷却中', false);
+              note('冷却中，跳过后续步骤');
+              job.stack = [];
+              break;
+            }
+            st.lastAt = time;
+            recordEval(n.id, '已通过', true);
+            break;
+          }
           case 'set_group': {
             const v = read('VALUE'),
+              op = String(f.OP ?? 'set'),
               types = get_types(home);
+            const isRel = op === 'inc' || op === 'dec';
+            const delta = isRel ? Number(v) : 0;
+            if (isRel && !Number.isFinite(delta)) {
+              note('相对调节数值无效，已跳过');
+              break;
+            }
             const actions = m.plan.items
               .filter((i) => {
                 const spec = types[i.type];
+                const dom = spec?.caps?.[f.CAP];
                 return (
                   spec?.caps &&
                   Object.hasOwn(spec.caps, f.CAP) &&
                   i.type !== 'lock' &&
                   spec.risk_level !== 'high' &&
                   f.CAP !== 'locked' &&
+                  (!isRel || (Array.isArray(dom) && typeof dom[0] === 'number')) &&
                   (f.ROLE === 'all' || spec.automation_roles?.includes(f.ROLE)) &&
                   _item_matches_scope(m.plan, i, f.SCOPE)
                 );
               })
-              .map((i) => ({ deviceId: i.id, capability: f.CAP, value: v }));
+              .map((i) => {
+                if (!isRel) return { deviceId: i.id, capability: f.CAP, value: v };
+                const spec = types[i.type];
+                const meta = spec?.cap_meta?.[f.CAP];
+                const dom = spec.caps[f.CAP];
+                const min = meta?.min ?? dom[0];
+                const max = meta?.max ?? dom[1];
+                const step = meta?.step ?? (f.CAP === 'target' ? 0.5 : 1);
+                const cur = Number(i[f.CAP] ?? meta?.default ?? min);
+                const raw = cur + (op === 'inc' ? delta : -delta);
+                const next = Math.min(max, Math.max(min, Math.round(raw / step) * step));
+                return { deviceId: i.id, capability: f.CAP, value: next };
+              });
+            for (const act of actions) captureSnapshot(act.deviceId);
             const allowed = emitActions(actions, scopeToLevel(f.SCOPE), true);
             note(allowed.length);
+            break;
+          }
+          case 'toggle_group': {
+            const types = get_types(home);
+            const matched = m.plan.items.filter((i: Row) => {
+              const spec = types[i.type];
+              if (!spec?.caps || spec.risk_level === 'high' || i.type === 'lock') return false;
+              if (!Object.hasOwn(spec.caps, 'power') && !Object.hasOwn(spec.caps, 'position')) return false;
+              return (
+                (f.ROLE === 'all' || spec.automation_roles?.includes(f.ROLE)) &&
+                _item_matches_scope(m.plan, i, f.SCOPE)
+              );
+            });
+            const anyOn = matched.some((i: Row) =>
+              Object.hasOwn(types[i.type].caps, 'power') ? Boolean(i.power) : Number(i.position ?? 0) > 0,
+            );
+            const batch = matched.map((i: Row) => {
+              const hasPower = Object.hasOwn(types[i.type].caps, 'power');
+              return hasPower
+                ? { deviceId: i.id, capability: 'power', value: !anyOn }
+                : { deviceId: i.id, capability: 'position', value: anyOn ? 0 : 80 };
+            });
+            for (const act of batch) captureSnapshot(act.deviceId);
+            const allowed = emitActions(batch, scopeToLevel(f.SCOPE), true);
+            note(`${anyOn ? '全部关闭' : '全部开启'} · ${allowed.length} 台`);
+            recordEval(n.id, anyOn ? '全关' : '全开', true);
             break;
           }
           case 'set_device': {
@@ -959,10 +1140,27 @@ export function advance(home: Home, key: string, m: Row, s: Row, time: number, m
               note('来源设备离线，已跳过设定');
               break;
             }
-            if (intentCollector || filterActionsForPolicy([{ deviceId: f.ID, capability: f.CAP, value: v }]).length) {
+            const op = String(f.OP ?? 'set');
+            let nextVal: any = v;
+            if (op === 'inc' || op === 'dec') {
+              const dom = spec.caps[f.CAP];
+              if (!Array.isArray(dom) || typeof dom[0] !== 'number') {
+                throw Error('该属性不支持相对调高或调低');
+              }
+              const delta = Number(v);
+              if (!Number.isFinite(delta)) throw Error('相对调节数值无效');
+              const meta = spec.cap_meta?.[f.CAP];
+              const min = meta?.min ?? dom[0];
+              const max = meta?.max ?? dom[1];
+              const step = meta?.step ?? (f.CAP === 'target' ? 0.5 : 1);
+              const cur = Number(item[f.CAP] ?? meta?.default ?? min);
+              const raw = cur + (op === 'inc' ? delta : -delta);
+              nextVal = Math.min(max, Math.max(min, Math.round(raw / step) * step));
+            }
+            if (intentCollector || filterActionsForPolicy([{ deviceId: f.ID, capability: f.CAP, value: nextVal }]).length) {
               captureSnapshot(f.ID);
             }
-            const allowed = emitActions([{ deviceId: f.ID, capability: f.CAP, value: v }], 3);
+            const allowed = emitActions([{ deviceId: f.ID, capability: f.CAP, value: nextVal }], 3);
             if (allowed.length) {
               note(item.name + ' · ' + (spec.cap_meta?.[f.CAP]?.label || f.CAP) + ' = ' + allowed[0].value);
             }

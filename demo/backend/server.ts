@@ -10,7 +10,8 @@ import { Repository } from './data/repository.ts';
 import pairing from './data/pairing.json' with { type: 'json' };
 import schema from '../shared/rules.json' with { type: 'json' };
 import { type Row, type Home, Problem, token, randomInt } from './domain.ts';
-import { get_types, register_type } from './device/registry.ts';
+import { get_types, register_type, delete_type } from './device/registry.ts';
+import { validateEnergyFormula } from '../shared/energy_formula.ts';
 import { project_snapshot, check_edit_permission } from './control/projection.ts';
 import { export_items_csv } from './control/assets.ts';
 import { tick_plan } from './strategy/scheduler.ts';
@@ -130,15 +131,35 @@ export async function createApp(path: string, timers = false) {
         const oldest = pairKeys.sort((a, b) => (pairs[a]?.ts ?? 0) - (pairs[b]?.ts ?? 0))[0];
         if (oldest) delete pairs[oldest];
       }
+      if (body.energy_profile?.curve_mode === 'formula') {
+        const extraVars = [
+          ...(Array.isArray(body.capabilities) ? body.capabilities.map((c: any) => String(c?.key ?? '')).filter(Boolean) : []),
+          ...(Array.isArray(body.read_capabilities) ? body.read_capabilities.map((c: any) => String(c?.key ?? '')).filter(Boolean) : []),
+        ];
+        const fRes = validateEnergyFormula(String(body.energy_profile.formula ?? ''), extraVars);
+        if (!fRes.ok) throw new Problem(fRes.error || '能耗公式无效', 400);
+      }
       latest = String(randomInt(10000000, 100000000));
       return (pairs[latest] = {
         setup_code: latest.slice(0, 4) + '-' + latest.slice(4),
         name,
         code: body.code || 'dev_' + token(2),
+        device_kind: body.device_kind ?? undefined,
         category: body.category ?? 'appliance',
+        automation_roles: Array.isArray(body.automation_roles) ? body.automation_roles : undefined,
+        shape3d: body.shape3d ?? undefined,
+        color: body.color ?? undefined,
         w: body.w ?? 44,
         h: body.h ?? 38,
+        height3d: body.height3d ?? undefined,
+        lumens_gain: body.lumens_gain ?? undefined,
+        risk_level: body.risk_level ?? undefined,
+        hide_in_main: body.hide_in_main ?? undefined,
+        non_spatial: body.non_spatial ?? undefined,
+        participation: body.participation ?? undefined,
         capabilities: body.capabilities ?? null,
+        read_capabilities: body.read_capabilities ?? null,
+        energy_profile: body.energy_profile ?? null,
         cap: body.cap ?? null,
         ts: now(),
       });
@@ -199,6 +220,12 @@ export async function createApp(path: string, timers = false) {
       if (!post) return get_types(home);
       check_edit_permission(home, role);
       return { created: register_type(home, body), types: get_types(home) };
+    }
+    const delTypeM = /^types\/([a-zA-Z0-9_-]{1,80})$/.exec(path);
+    if (delTypeM && method === 'DELETE') {
+      check_edit_permission(home, role);
+      delete_type(home, delTypeM[1]);
+      return { deleted: delTypeM[1], types: get_types(home) };
     }
     if (path === 'llm/config') {
       check_edit_permission(home, role);

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { inject, computed, ref } from 'vue';
 import { child } from '../../shared/program.ts';
-import { categoryOf, icon, labels, rows, rootType, setCleanDragImage, type Flow } from './flow.ts';
+import { categoryOf, exprTone, icon, labels, rows, rootType, setCleanDragImage, type Flow } from './flow.ts';
 import Fields from './Fields.vue';
 import {
   Plus,
@@ -18,9 +18,50 @@ import {
 
 const props = defineProps<{ head?: any; parent?: any; branch?: string }>();
 const f = inject<Flow>('flow')!;
-const { active, drag, hoverJoint } = f;
+const { active, drag, hoverJoint, hoverStep } = f;
 const list = computed(() => rows(props.head));
 const confirmId = ref('');
+let expandTimer = 0;
+
+function clearStepHover(id?: string) {
+  if (!id || hoverStep.value?.id === id) hoverStep.value = null;
+  clearTimeout(expandTimer);
+}
+
+function onStepDragOver(event: DragEvent, n: any, i: number) {
+  if (!f.isDraggingStmt.value) return;
+  if (drag.value === n.id) return;
+  event.preventDefault();
+  event.stopPropagation();
+  const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
+  const isTopHalf = event.clientY < rect.top + rect.height / 2;
+  const edge: 'before' | 'after' = rootType(n.type) ? 'after' : isTopHalf ? 'before' : 'after';
+  if (hoverStep.value?.id !== n.id || hoverStep.value?.edge !== edge) {
+    hoverStep.value = { id: n.id, edge };
+  }
+  if (isContainer(n) && f.collapsed.has(n.id)) {
+    clearTimeout(expandTimer);
+    expandTimer = window.setTimeout(() => {
+      if (hoverStep.value?.id === n.id) f.toggleCollapse(n.id);
+    }, 380);
+  }
+}
+
+function onStepDrop(event: DragEvent, n: any, i: number) {
+  if (!f.isDraggingStmt.value) return;
+  event.preventDefault();
+  event.stopPropagation();
+  const edge = hoverStep.value?.id === n.id ? hoverStep.value!.edge : 'after';
+  clearStepHover();
+  hoverJoint.value = '';
+  if (edge === 'before' && !rootType(n.type)) {
+    const prev = i > 0 ? list.value[i - 1] : undefined;
+    if (prev) f.drop({ parent: prev, key: 'next' });
+    else if (props.parent && props.branch) f.drop({ parent: props.parent, key: props.branch });
+  } else {
+    f.drop({ parent: n, key: 'next' });
+  }
+}
 
 function ifIndices(n: any) {
   return Object.keys(n.inputs ?? {})
@@ -88,7 +129,7 @@ function onDrop(parent: any, key: string) {
 
 function onStartDrag(event: DragEvent, n: any) {
   const el = event.target as HTMLElement;
-  if (el.closest('input, button, select, .op-popover')) {
+  if (el.closest('input, button, select')) {
     event.preventDefault();
     return;
   }
@@ -157,9 +198,14 @@ function canDeleteRoot(n: any) {
             'eval-fail': f.evals.value[n.id]?.ok === false,
             'diag-error': f.diagnostics.value[n.id] === 'error',
             'diag-warn': f.diagnostics.value[n.id] === 'warning',
+            'drop-before': hoverStep?.id === n.id && hoverStep?.edge === 'before',
+            'drop-after': hoverStep?.id === n.id && hoverStep?.edge === 'after',
           },
         ]"
         @click.self="active = n.id"
+        @dragover="onStepDragOver($event, n, i)"
+        @dragleave.self="clearStepHover(n.id)"
+        @drop="onStepDrop($event, n, i)"
       >
         <div
           class="line"
@@ -168,6 +214,7 @@ function canDeleteRoot(n: any) {
           @dragend="
             drag = '';
             hoverJoint = '';
+            clearStepHover();
           "
         >
           <span v-if="!rootType(n.type)" class="drag-handle" title="拖拽移动"><GripVertical :size="14" /></span>
@@ -271,7 +318,14 @@ function canDeleteRoot(n: any) {
                   @drop.stop.prevent="f.drop({ parent: n, key: 'IF' + k.slice(2), value: true })"
                 >
                   <template v-if="child(n, 'IF' + k.slice(2))">
-                    <span class="expr-chip" :class="{ 'is-op': child(n, 'IF' + k.slice(2))?.type === 'logic_operation' }">
+                    <span
+                      class="expr-chip"
+                      :class="[
+                        'expr-tone-' + exprTone(child(n, 'IF' + k.slice(2))!.type),
+                        'expr-d0',
+                        { 'is-op': child(n, 'IF' + k.slice(2))?.type === 'logic_operation' },
+                      ]"
+                    >
                       <Fields
                         :node="child(n, 'IF' + k.slice(2))"
                         :key="child(n, 'IF' + k.slice(2))!.id"
@@ -327,7 +381,10 @@ function canDeleteRoot(n: any) {
                 @drop.stop.prevent="f.drop({ parent: n, key: 'RETURN', value: true })"
               >
                 <template v-if="child(n, 'RETURN')">
-                  <span class="expr-chip">
+                  <span
+                    class="expr-chip"
+                    :class="['expr-tone-' + exprTone(child(n, 'RETURN')!.type), 'expr-d0']"
+                  >
                     <Fields
                       :node="child(n, 'RETURN')"
                       :key="child(n, 'RETURN')!.id"

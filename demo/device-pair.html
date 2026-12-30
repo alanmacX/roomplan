@@ -7,12 +7,14 @@
 <style>
   :root {
     --ink: #0f1923;
-    --sub: #435565;
-    --muted: #647686;
+    --sub: #3b4e5e;
+    --muted: #5d7080;
     --cta: #182633;
     --cta-hover: #243647;
-    --edge: rgba(255, 255, 255, 0.74);
+    --edge: rgba(255, 255, 255, 0.78);
     --line: rgba(15, 28, 42, 0.09);
+    --accent-blue: #0284c7;
+    --accent-green: #059669;
     --ease: cubic-bezier(0.22, 1, 0.36, 1);
     font: 14px/1.45 -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", system-ui, sans-serif;
   }
@@ -27,32 +29,26 @@
       linear-gradient(135deg, #e5edf3 0%, #d4e0ea 54%, #c4d3df 100%);
     display: grid;
     place-items: center;
-    padding: clamp(16px, 3vw, 32px);
+    padding: clamp(16px, 3vw, 28px);
   }
-
   .shell {
-    width: min(880px, 100%);
+    width: min(1040px, 100%);
     display: grid;
-    grid-template-columns: minmax(0, 1.18fr) minmax(300px, 0.82fr);
+    grid-template-columns: minmax(0, 1.38fr) minmax(280px, 0.62fr);
     gap: 22px;
     padding: 24px;
     border-radius: 28px;
-    background: rgba(250, 252, 255, 0.62);
+    background: rgba(250, 252, 255, 0.64);
     border: 1px solid var(--edge);
     -webkit-backdrop-filter: blur(26px) saturate(165%);
     backdrop-filter: blur(26px) saturate(165%);
     box-shadow:
-      inset 0 1px 0 rgba(255, 255, 255, 0.86),
+      inset 0 1px 0 rgba(255, 255, 255, 0.88),
       0 24px 64px rgba(15, 28, 42, 0.14),
       0 6px 18px rgba(15, 28, 42, 0.06);
+    align-items: start;
   }
-
-  .left-pane {
-    display: flex;
-    flex-direction: column;
-    min-width: 0;
-  }
-
+  .left-pane { display: flex; flex-direction: column; min-width: 0; }
   .pane-head {
     display: flex;
     align-items: center;
@@ -60,294 +56,290 @@
     gap: 14px;
     margin-bottom: 16px;
   }
-  .pane-head h1 {
-    margin: 0;
-    font-size: 1.24rem;
-    font-weight: 680;
-    letter-spacing: -0.02em;
-    color: var(--ink);
-  }
+  .pane-head h1 { margin: 0; font-size: 1.24rem; font-weight: 680; letter-spacing: -0.02em; }
 
-  .mode-tabs {
-    flex: none;
+  .mode-tabs, .sub-tabs {
     display: inline-flex;
+    align-self: flex-start;
     padding: 3px;
     border-radius: 999px;
-    background: rgba(15, 28, 42, 0.075);
-    box-shadow: inset 0 1px 2px rgba(15, 28, 42, 0.06);
+    background: rgba(15, 28, 42, 0.07);
+    box-shadow: inset 0 1px 2px rgba(15, 28, 42, 0.05);
   }
-  .mode-tabs button {
+  .mode-tabs button, .sub-tabs button {
     height: 30px;
     padding: 0 13px;
     border-radius: 999px;
     background: transparent;
     color: var(--sub);
-    font-size: 0.8rem;
-    font-weight: 590;
+    font-size: 0.79rem;
+    font-weight: 570;
     white-space: nowrap;
   }
-  .mode-tabs button[aria-selected="true"] {
+  .mode-tabs button[aria-selected="true"], .sub-tabs button[aria-selected="true"] {
     background: #fff;
     color: var(--ink);
-    font-weight: 640;
-    box-shadow: 0 2px 8px rgba(15, 28, 42, 0.11);
+    font-weight: 650;
+    box-shadow: 0 2px 7px rgba(15, 28, 42, 0.1);
   }
 
   button {
     font: inherit;
     border: none;
     cursor: pointer;
-    transition: transform 0.15s var(--ease), background-color 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease;
+    transition: transform 0.14s var(--ease), background-color 0.15s ease, box-shadow 0.15s ease;
   }
-  button:active { transform: scale(0.96); }
-
+  button:active { transform: scale(0.97); }
   .tab-panel[hidden] { display: none; }
 
-  .preset-grid {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 9px;
-  }
+  /* Presets */
+  .preset-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; }
   .dev-btn {
     text-align: left;
     padding: 12px 14px;
     border-radius: 16px;
-    background: rgba(255, 255, 255, 0.68);
-    border: 1px solid rgba(255, 255, 255, 0.88);
-    box-shadow: 0 2px 6px rgba(15, 28, 42, 0.04);
+    background: rgba(255, 255, 255, 0.72);
+    border: 1px solid rgba(255, 255, 255, 0.9);
     display: flex;
     flex-direction: column;
-    gap: 3px;
+    gap: 2px;
   }
-  .dev-btn:hover {
-    background: rgba(255, 255, 255, 0.94);
-    transform: translateY(-1px);
-    box-shadow: 0 6px 14px rgba(15, 28, 42, 0.08);
-  }
-  .dev-btn.is-on {
-    background: var(--cta);
-    color: #fff;
-    border-color: transparent;
-    box-shadow: 0 8px 20px rgba(24, 38, 51, 0.22);
-  }
-  .dev-btn strong {
-    font-size: 0.88rem;
-    font-weight: 630;
-    line-height: 1.3;
-  }
-  .dev-btn span {
-    font-size: 0.73rem;
-    color: var(--muted);
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
+  .dev-btn:hover { background: rgba(255, 255, 255, 0.96); }
+  .dev-btn.is-on { background: var(--cta); color: #fff; border-color: transparent; }
+  .dev-btn strong { font-size: 0.87rem; font-weight: 640; }
+  .dev-btn span { font-size: 0.73rem; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .dev-btn.is-on span { color: rgba(255, 255, 255, 0.78); }
 
-  /* Custom Device Form */
-  .custom-form {
-    display: flex;
-    flex-direction: column;
-    gap: 14px;
-  }
-  .field-group {
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-  }
-  .field-label-row {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-  }
-  .field-label {
-    font-size: 0.79rem;
-    font-weight: 620;
-    color: var(--sub);
-  }
-
-  .pill-row { display: flex; flex-wrap: wrap; gap: 6px; }
+  /* Custom Studio */
+  .custom-form { display: flex; flex-direction: column; gap: 13px; }
+  .tpl-row { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+  .tpl-lbl { font-size: 0.73rem; font-weight: 620; color: var(--muted); margin-right: 2px; }
   .mini-pill {
-    height: 29px;
-    padding: 0 12px;
+    height: 28px;
+    padding: 0 11px;
     border-radius: 999px;
-    font-size: 0.76rem;
-    font-weight: 570;
+    font-size: 0.75rem;
+    font-weight: 560;
     background: rgba(15, 28, 42, 0.065);
     color: var(--sub);
   }
-  .mini-pill:hover { background: rgba(15, 28, 42, 0.11); color: var(--ink); }
+  .mini-pill:hover { background: rgba(15, 28, 42, 0.12); color: var(--ink); }
   .mini-pill.is-on { background: var(--cta); color: #fff; font-weight: 620; }
+  .pill-row { display: flex; flex-wrap: wrap; gap: 6px; }
 
-  .cap-list { display: flex; flex-direction: column; gap: 8px; }
-  .cap-empty {
-    margin: 0;
-    padding: 14px;
-    border-radius: 14px;
-    border: 1px dashed rgba(15, 28, 42, 0.14);
-    text-align: center;
-    font-size: 0.78rem;
-    color: var(--muted);
-  }
-  .cap-row {
-    display: grid;
-    grid-template-columns: auto minmax(0, 1fr) auto;
-    gap: 8px;
-    align-items: center;
-    padding: 8px 10px;
-    border-radius: 14px;
-    background: rgba(255, 255, 255, 0.72);
-    border: 1px solid rgba(255, 255, 255, 0.9);
-  }
-  .cap-kind-tag {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    height: 26px;
-    padding: 0 9px;
-    border-radius: 8px;
-    background: rgba(15, 28, 42, 0.075);
-    color: var(--sub);
-    font-size: 0.73rem;
-    font-weight: 640;
-    user-select: none;
-  }
-  .cap-fields {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    min-width: 0;
-  }
-  .cap-fields input { height: 32px; font-size: 0.8rem; padding: 0 9px; }
-  .cap-fields .w-name { width: 92px; flex: none; }
-  .cap-fields .w-opts { flex: 1; min-width: 0; }
-  .cap-fields .w-num { width: 58px; flex: none; text-align: center; }
-  .cap-fields .w-unit { flex: 1; min-width: 52px; }
-  .cap-tilde { font-size: 0.75rem; color: var(--muted); }
+  .ct-pane { display: flex; flex-direction: column; gap: 12px; }
+  .ct-grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  .ct-grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+  .field-group { display: flex; flex-direction: column; gap: 5px; }
+  .field-label { font-size: 0.76rem; font-weight: 620; color: var(--sub); }
 
-  input {
+  input, select {
     width: 100%;
-    height: 38px;
-    padding: 0 12px;
-    border-radius: 12px;
+    height: 36px;
+    padding: 0 11px;
+    border-radius: 10px;
     border: 1px solid var(--line);
-    background: rgba(255, 255, 255, 0.9);
+    background: rgba(255, 255, 255, 0.88);
     font: inherit;
-    font-size: 0.85rem;
+    font-size: 0.82rem;
     color: var(--ink);
     outline: none;
-    transition: border-color 0.16s ease, box-shadow 0.16s ease;
+    transition: border-color 0.14s ease, box-shadow 0.14s ease;
   }
-  input:focus {
-    border-color: rgba(24, 38, 51, 0.42);
+  input:focus, select:focus {
+    border-color: rgba(24, 38, 51, 0.4);
     box-shadow: 0 0 0 3px rgba(24, 38, 51, 0.08);
     background: #fff;
   }
   input[type="number"]::-webkit-inner-spin-button,
-  input[type="number"]::-webkit-outer-spin-button {
-    -webkit-appearance: none;
-    margin: 0;
-  }
+  input[type="number"]::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
   input[type="number"] { -moz-appearance: textfield; }
 
-  .del-btn {
-    width: 26px;
-    height: 26px;
+  .color-row { display: flex; align-items: center; gap: 7px; padding-top: 4px; }
+  .swatch { width: 22px; height: 22px; border-radius: 50%; border: 2px solid transparent; padding: 0; }
+  .swatch.is-on { border-color: var(--ink); transform: scale(1.12); }
+
+  .section-box {
+    display: flex;
+    flex-direction: column;
+    gap: 9px;
+    padding: 12px;
+    border-radius: 16px;
+    background: rgba(255, 255, 255, 0.62);
+    border: 1px solid rgba(255, 255, 255, 0.86);
+  }
+  .section-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .section-head h3 { margin: 0; font-size: 0.81rem; font-weight: 660; }
+
+  details.adv-box {
+    padding: 10px 12px;
+    border-radius: 14px;
+    background: rgba(255, 255, 255, 0.56);
+    border: 1px solid rgba(255, 255, 255, 0.82);
+  }
+  details.adv-box summary { cursor: pointer; font-size: 0.79rem; font-weight: 620; color: var(--sub); user-select: none; }
+  .adv-body { display: flex; flex-direction: column; gap: 10px; padding-top: 10px; }
+  .switch-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+
+  .toggle-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    font-size: 0.77rem;
+    color: var(--ink);
+    cursor: pointer;
+  }
+  .toggle-sub { display: block; font-size: 0.70rem; color: var(--muted); margin-top: 1px; }
+  input.sw {
+    -webkit-appearance: none;
+    appearance: none;
+    position: relative;
+    width: 34px;
+    height: 20px;
+    padding: 0;
+    border: none;
     border-radius: 999px;
-    background: transparent;
+    background: rgba(15, 28, 42, 0.16);
+    flex: none;
+    cursor: pointer;
+  }
+  input.sw::after {
+    content: '';
+    position: absolute;
+    top: 2px;
+    left: 2px;
+    width: 16px;
+    height: 16px;
+    border-radius: 50%;
+    background: #fff;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.22);
+    transition: transform 0.18s var(--ease);
+  }
+  input.sw:checked { background: var(--accent-green); }
+  input.sw:checked::after { transform: translateX(14px); }
+  input.sw:focus { box-shadow: none; }
+
+  .cap-list { display: flex; flex-direction: column; gap: 7px; }
+  .cap-empty { margin: 0; padding: 10px; text-align: center; font-size: 0.76rem; color: var(--muted); }
+  .cap-row {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+    padding: 8px;
+    border-radius: 12px;
+    background: rgba(255, 255, 255, 0.8);
+    border: 1px solid rgba(15, 28, 42, 0.05);
+  }
+  .cap-row input, .cap-row select { height: 30px; font-size: 0.76rem; padding: 0 8px; border-radius: 8px; }
+  .cap-kind { font-size: 0.70rem; font-weight: 660; color: var(--accent-blue); min-width: 28px; }
+  .w-key { width: 108px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+  .w-lbl { width: 88px; }
+  .w-num { width: 54px; text-align: center; }
+  .w-unit { width: 48px; }
+  .w-opts { flex: 1; min-width: 130px; }
+  .cap-sub {
+    flex: 1 0 100%;
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 12px;
+    padding-left: 34px;
+    font-size: 0.71rem;
     color: var(--muted);
-    display: grid;
-    place-items: center;
-    font-size: 0.75rem;
+  }
+  .inline-chk { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; font-size: 0.72rem; color: var(--sub); }
+  .inline-chk input { width: auto; height: auto; }
+  .inline-sel { display: inline-flex; align-items: center; gap: 6px; font-size: 0.72rem; color: var(--sub); }
+  .inline-sel select { width: auto; height: 26px; font-size: 0.72rem; }
+  .del-btn {
+    width: 24px; height: 24px; border-radius: 50%;
+    background: transparent; color: var(--muted);
+    display: grid; place-items: center; font-size: 0.78rem;
   }
   .del-btn:hover { background: rgba(209, 56, 44, 0.12); color: #b91c1c; }
+
+  .lpm-row { display: flex; align-items: center; gap: 10px; font-size: 0.76rem; color: var(--sub); }
+  .lpm-row input[type="range"] { flex: 1; height: 6px; padding: 0; border: none; background: rgba(15, 28, 42, 0.12); border-radius: 999px; accent-color: var(--cta); }
+  .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-variant-numeric: tabular-nums; }
+  .formula-inp { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.78rem; }
+  .var-row { display: flex; flex-wrap: wrap; gap: 5px; }
+  .var-chip {
+    height: 22px; padding: 0 7px; border-radius: 6px;
+    font-size: 0.69rem; font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    background: rgba(15, 28, 42, 0.07); color: var(--ink);
+  }
+  .var-chip:hover { background: rgba(15, 28, 42, 0.14); }
+  .err-msg { margin: 0; font-size: 0.74rem; color: #b91c1c; font-weight: 560; }
+
+  .curve-card {
+    padding: 10px 12px;
+    border-radius: 14px;
+    background: rgba(255, 255, 255, 0.78);
+    border: 1px solid rgba(255, 255, 255, 0.9);
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+  }
+  .curve-head { display: flex; align-items: center; justify-content: space-between; font-size: 0.72rem; color: var(--muted); }
+  .curve-head strong { color: var(--ink); font-variant-numeric: tabular-nums; }
+  .curve-svg { width: 100%; height: 92px; display: block; }
+  .curve-axis { stroke: rgba(15, 28, 42, 0.12); stroke-width: 1; }
+  .curve-line { fill: none; stroke: var(--accent-blue); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+  .curve-line.is-eco { stroke: var(--accent-green); stroke-dasharray: 5 4; stroke-width: 1.8; }
 
   .primary {
     height: 40px;
     border-radius: 999px;
     background: var(--cta);
     color: #fff;
-    font-size: 0.86rem;
-    font-weight: 620;
+    font-size: 0.85rem;
+    font-weight: 630;
     box-shadow: 0 8px 20px rgba(24, 38, 51, 0.18);
   }
   .primary:hover { background: var(--cta-hover); }
 
   /* Right QR Setup Card */
   .sticker {
+    position: sticky;
+    top: 20px;
     border-radius: 22px;
     background: rgba(255, 255, 255, 0.94);
-    padding: 28px 22px;
+    padding: 26px 20px;
     display: flex;
     flex-direction: column;
     align-items: center;
-    justify-content: center;
-    gap: 14px;
+    gap: 12px;
     border: 1px solid rgba(255, 255, 255, 0.96);
-    box-shadow:
-      0 14px 36px rgba(15, 28, 42, 0.08),
-      0 2px 6px rgba(15, 28, 42, 0.04);
+    box-shadow: 0 14px 36px rgba(15, 28, 42, 0.08), 0 2px 6px rgba(15, 28, 42, 0.04);
   }
   .qr-box {
-    width: 196px;
-    height: 196px;
-    padding: 10px;
-    border-radius: 20px;
-    border: 2px solid var(--ink);
-    display: grid;
-    place-items: center;
-    background: #fff;
+    width: 188px; height: 188px; padding: 10px;
+    border-radius: 20px; border: 2px solid var(--ink);
+    display: grid; place-items: center; background: #fff;
   }
   .qr-box img { width: 100%; height: 100%; display: block; object-fit: contain; }
   .pin {
     font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-    font-size: 1.62rem;
-    font-weight: 720;
-    letter-spacing: 0.11em;
-    color: var(--ink);
-    font-variant-numeric: tabular-nums;
+    font-size: 1.56rem; font-weight: 720; letter-spacing: 0.11em;
+    color: var(--ink); font-variant-numeric: tabular-nums;
   }
-  .dev-label {
-    font-size: 1.02rem;
-    font-weight: 670;
-    color: var(--ink);
-    text-align: center;
+  .dev-label { font-size: 1rem; font-weight: 670; color: var(--ink); text-align: center; }
+  .dev-meta { font-size: 0.72rem; color: var(--muted); text-align: center; line-height: 1.45; }
+  .act-row { display: flex; align-items: center; justify-content: center; gap: 8px; width: 100%; margin-top: 2px; }
+  .act-primary, .act-secondary {
+    height: 34px; padding: 0 15px; border-radius: 999px;
+    font-size: 0.78rem; font-weight: 610; text-decoration: none;
+    display: inline-flex; align-items: center; justify-content: center;
   }
-  .act-row {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    gap: 8px;
-    width: 100%;
-    margin-top: 4px;
-  }
-  .act-primary,
-  .act-secondary {
-    height: 34px;
-    padding: 0 16px;
-    border-radius: 999px;
-    font-size: 0.79rem;
-    font-weight: 610;
-    text-decoration: none;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-  }
-  .act-primary {
-    background: var(--cta);
-    color: #fff;
-  }
-  .act-primary:hover { background: var(--cta-hover); }
-  .act-secondary {
-    background: rgba(15, 28, 42, 0.075);
-    color: var(--ink);
-  }
-  .act-secondary:hover { background: rgba(15, 28, 42, 0.13); }
+  .act-primary { background: var(--cta); color: #fff; }
+  .act-secondary { background: rgba(15, 28, 42, 0.075); color: var(--ink); }
 
-  @media (max-width: 760px) {
+  @media (max-width: 820px) {
     .shell { grid-template-columns: 1fr; }
-    .pane-head { flex-direction: column; align-items: flex-start; }
+    .sticker { position: static; }
+    .ct-grid-2, .ct-grid-3, .switch-grid { grid-template-columns: 1fr; }
   }
 </style>
 </head>
@@ -368,31 +360,18 @@
 
     <div id="paneCustom" class="tab-panel" role="tabpanel" hidden>
       <form class="custom-form" id="customForm">
-        <div class="field-group">
-          <label class="field-label" for="customNameInput">设备名称</label>
-          <input id="customNameInput" name="name" placeholder="例如 智能取暖器 / 香薰机" required>
+        <div class="tpl-row" id="tplRow">
+          <span class="tpl-lbl">模板</span>
         </div>
 
-        <div class="field-group">
-          <span class="field-label">设备类别</span>
-          <div class="pill-row" id="catRow">
-            <button type="button" class="mini-pill is-on" data-cat="appliance">通用电器</button>
-            <button type="button" class="mini-pill" data-cat="climate">温湿环境</button>
-            <button type="button" class="mini-pill" data-cat="lighting">照明灯具</button>
-          </div>
+        <div class="sub-tabs" role="tablist" aria-label="自定义配置">
+          <button type="button" role="tab" data-sub="basic" aria-selected="true">基本</button>
+          <button type="button" role="tab" data-sub="caps" aria-selected="false">功能</button>
+          <button type="button" role="tab" data-sub="energy" aria-selected="false">能耗</button>
         </div>
 
-        <div class="field-group">
-          <div class="field-label-row">
-            <span class="field-label">控制能力</span>
-            <div class="pill-row">
-              <button type="button" class="mini-pill" id="addRangeCap">+ 数值滑块</button>
-              <button type="button" class="mini-pill" id="addEnumCap">+ 模式选项</button>
-            </div>
-          </div>
-          <div class="cap-list" id="capList"></div>
-        </div>
-
+        <div class="ct-pane" id="customPane"></div>
+        <p class="err-msg" id="customErr" hidden></p>
         <button type="submit" class="primary">生成配对二维码</button>
       </form>
     </div>
@@ -402,6 +381,7 @@
     <div class="qr-box"><img id="qrImg" alt="Matter 配对二维码"></div>
     <div class="pin" id="pinText">---- ----</div>
     <div class="dev-label" id="devLabel">正在生成…</div>
+    <div class="dev-meta" id="devMeta"></div>
     <div class="act-row">
       <button type="button" class="act-primary" id="copyBtn">复制配对码</button>
       <a class="act-secondary" id="dlQrBtn" download="matter-qr.svg">保存二维码</a>
@@ -410,88 +390,163 @@
 </main>
 <script>
 (() => {
+  // Zero-eval safe recursive-descent math expression evaluator (mirrors shared/energy_formula.ts)
+  const FUNCS = {
+    min: a => a.length ? Math.min(...a) : NaN,
+    max: a => a.length ? Math.max(...a) : NaN,
+    abs: a => a.length === 1 ? Math.abs(a[0]) : NaN,
+    clamp: a => a.length === 3 ? Math.min(a[2], Math.max(a[1], a[0])) : NaN,
+    pow: a => a.length === 2 ? Math.pow(a[0], a[1]) : NaN,
+    sqrt: a => a.length === 1 ? Math.sqrt(Math.max(0, a[0])) : NaN,
+    sin: a => a.length === 1 ? Math.sin(a[0]) : NaN,
+    cos: a => a.length === 1 ? Math.cos(a[0]) : NaN,
+    round: a => a.length === 1 ? Math.round(a[0]) : NaN,
+    floor: a => a.length === 1 ? Math.floor(a[0]) : NaN,
+    ceil: a => a.length === 1 ? Math.ceil(a[0]) : NaN,
+  };
+  function tokenize(src) {
+    const out = []; let i = 0; const n = src.length;
+    while (i < n) {
+      if (out.length >= 128) return null;
+      const ch = src[i];
+      if (/\s/.test(ch)) { i++; continue; }
+      if (/\d/.test(ch) || (ch === '.' && i + 1 < n && /\d/.test(src[i + 1]))) {
+        let j = i, dots = 0;
+        while (j < n && (/\d/.test(src[j]) || src[j] === '.')) { if (src[j] === '.') dots++; j++; }
+        if (dots > 1) return null;
+        out.push({ k: 'num', v: src.slice(i, j) }); i = j; continue;
+      }
+      if (/[a-zA-Z_]/.test(ch)) {
+        let j = i;
+        while (j < n && /[a-zA-Z0-9_]/.test(src[j])) j++;
+        out.push({ k: 'id', v: src.slice(i, j) }); i = j; continue;
+      }
+      const two = src.slice(i, i + 2);
+      if (['<=', '>=', '==', '!=', '&&', '||'].includes(two)) { out.push({ k: 'op', v: two }); i += 2; continue; }
+      if ('+-*/%<>!'.includes(ch)) { out.push({ k: 'op', v: ch }); i++; continue; }
+      if (ch === '(') { out.push({ k: 'lp', v: ch }); i++; continue; }
+      if (ch === ')') { out.push({ k: 'rp', v: ch }); i++; continue; }
+      if (ch === ',') { out.push({ k: 'comma', v: ch }); i++; continue; }
+      if (ch === '?') { out.push({ k: 'q', v: ch }); i++; continue; }
+      if (ch === ':') { out.push({ k: 'colon', v: ch }); i++; continue; }
+      return null;
+    }
+    out.push({ k: 'eof', v: '' });
+    return out;
+  }
+  function evalFormula(expr, vars) {
+    const s = String(expr || '').trim();
+    if (!s || s.length > 240) return NaN;
+    const toks = tokenize(s);
+    if (!toks) return NaN;
+    let pos = 0, depth = 0;
+    const peek = () => toks[pos], take = () => toks[pos++];
+    function pTer() {
+      if (++depth > 24) return NaN;
+      try {
+        const c = pOr();
+        if (peek().k === 'q') { take(); const tv = pTer(); if (peek().k !== 'colon') return NaN; take(); const fv = pTer(); return c ? tv : fv; }
+        return c;
+      } finally { depth--; }
+    }
+    function pOr() { let v = pAnd(); while (peek().k === 'op' && peek().v === '||') { take(); const r = pAnd(); v = (v || r) ? 1 : 0; } return v; }
+    function pAnd() { let v = pCmp(); while (peek().k === 'op' && peek().v === '&&') { take(); const r = pCmp(); v = (v && r) ? 1 : 0; } return v; }
+    function pCmp() {
+      let v = pAdd();
+      while (peek().k === 'op' && ['<', '<=', '>', '>=', '==', '!='].includes(peek().v)) {
+        const op = take().v, r = pAdd();
+        v = op === '<' ? (v < r ? 1 : 0) : op === '<=' ? (v <= r ? 1 : 0) : op === '>' ? (v > r ? 1 : 0) : op === '>=' ? (v >= r ? 1 : 0) : op === '==' ? (v === r ? 1 : 0) : (v !== r ? 1 : 0);
+      }
+      return v;
+    }
+    function pAdd() { let v = pMul(); while (peek().k === 'op' && (peek().v === '+' || peek().v === '-')) { const op = take().v, r = pMul(); v = op === '+' ? v + r : v - r; } return v; }
+    function pMul() {
+      let v = pUn();
+      while (peek().k === 'op' && ['*', '/', '%'].includes(peek().v)) {
+        const op = take().v, r = pUn();
+        v = op === '*' ? v * r : op === '/' ? (r === 0 ? 0 : v / r) : (r === 0 ? 0 : v % r);
+      }
+      return v;
+    }
+    function pUn() {
+      if (++depth > 24) return NaN;
+      try {
+        if (peek().k === 'op' && peek().v === '-') { take(); return -pUn(); }
+        if (peek().k === 'op' && peek().v === '+') { take(); return pUn(); }
+        if (peek().k === 'op' && peek().v === '!') { take(); return pUn() ? 0 : 1; }
+        return pPri();
+      } finally { depth--; }
+    }
+    function pPri() {
+      const tk = peek();
+      if (tk.k === 'num') { take(); return Number(tk.v); }
+      if (tk.k === 'lp') { take(); const v = pTer(); if (peek().k !== 'rp') return NaN; take(); return v; }
+      if (tk.k === 'id') {
+        take();
+        if (peek().k === 'lp') {
+          const fn = Object.hasOwn(FUNCS, tk.v) ? FUNCS[tk.v] : null;
+          if (!fn) return NaN;
+          take();
+          const args = [];
+          if (peek().k !== 'rp') { args.push(pTer()); while (peek().k === 'comma') { take(); args.push(pTer()); } }
+          if (peek().k !== 'rp') return NaN;
+          take();
+          return fn(args);
+        }
+        if (Object.hasOwn(vars, tk.v)) { const val = Number(vars[tk.v]); return Number.isFinite(val) ? val : 0; }
+        return NaN;
+      }
+      return NaN;
+    }
+    const res = pTer();
+    return peek().k === 'eof' && Number.isFinite(res) ? res : NaN;
+  }
+  function validateFormula(expr, extraVars) {
+    const s = String(expr || '').trim();
+    if (!s) return { ok: false, error: '请输入公式' };
+    const vars = { rated: 1000, idle: 2, val: 50, indoor: 24, outdoor: 20, eco: 0, t: 60 };
+    (extraVars || []).forEach(k => { if (!Object.hasOwn(vars, k)) vars[k] = 1; });
+    const v = evalFormula(s, vars);
+    if (!Number.isFinite(v)) return { ok: false, error: '公式无效' };
+    return { ok: true };
+  }
+  function computeWatts(ep, { rated, idle, val, vMin, vMax, indoor, outdoor, eco, tSec }) {
+    const mode = ep.curve_mode || 'constant';
+    let w = rated;
+    if (mode === 'linear') {
+      const r = vMax > vMin ? Math.min(1, Math.max(0.1, (val - vMin) / (vMax - vMin))) : 1;
+      w = idle + (rated - idle) * r;
+    } else if (mode === 'delta_temp') {
+      const load = 0.2 + Math.min(0.8, Math.abs(indoor - val) / 8);
+      w = idle + (rated - idle) * load;
+    } else if (mode === 'duty_cycle') {
+      const p = Math.max(10, Number(ep.duty_period_s || 120));
+      const d = Math.min(1, Math.max(0.05, Number(ep.duty_ratio || 0.5)));
+      w = (tSec % p) < p * d ? rated : idle;
+    } else if (mode === 'formula' && ep.formula) {
+      const r = evalFormula(ep.formula, { rated, idle, val, indoor, outdoor, eco: eco ? 1 : 0, t: tSec });
+      w = Number.isFinite(r) ? Math.min(rated * 3 + 50, Math.max(0, r)) : rated;
+    }
+    const formulaHasEco = mode === 'formula' && /\beco\b/.test(String(ep.formula || ''));
+    if (ep.low_power_mode?.enabled && eco && !formulaHasEco) {
+      w = idle + Math.max(0, w - idle) * Math.min(0.95, Math.max(0.05, Number(ep.low_power_mode.factor ?? 0.5)));
+    }
+    return Math.max(0, w);
+  }
+
   const PRESETS = [
-    {
-      code: 'camera', name: '智能室内摄像头', category: 'security', sub: '实时画面 · 云台 · 隐私遮蔽',
-      capabilities: [
-        { key: 'power', label: '镜头开关', kind: 'bool', default: true },
-        { key: 'mode', label: '看护模式', kind: 'enum', options: ['实时看护', '移动侦测', '隐私遮蔽'] },
-        { key: 'pan', label: '云台水平角', kind: 'range', min: -60, max: 60, unit: '°', default: 0 },
-        { key: 'night_vision', label: '红外夜视', kind: 'enum', options: ['自动', '开启', '关闭'] }
-      ]
-    },
-    {
-      code: 'dehumidifier', name: '新风除湿机', category: 'climate', sub: '模式 · 目标湿度 35–75%',
-      capabilities: [
-        { key: 'power', label: '电源', kind: 'bool', default: false },
-        { key: 'mode', label: '模式', kind: 'enum', options: ['自动', '除湿', '干衣', '静音'] },
-        { key: 'target_rh', label: '目标湿度', kind: 'range', min: 35, max: 75, unit: '%', default: 50 }
-      ]
-    },
-    {
-      code: 'purifier', name: '空气净化器', category: 'climate', sub: '模式 · 风速 1–5 档',
-      capabilities: [
-        { key: 'power', label: '电源', kind: 'bool', default: false },
-        { key: 'mode', label: '模式', kind: 'enum', options: ['自动', '睡眠', '强力'] },
-        { key: 'fan_level', label: '风速', kind: 'range', min: 1, max: 5, unit: '档', default: 2 }
-      ]
-    },
-    {
-      code: 'floor_heat', name: '地暖温控器', category: 'climate', sub: '模式 · 温度 18–32°C',
-      capabilities: [
-        { key: 'power', label: '电源', kind: 'bool', default: false },
-        { key: 'mode', label: '模式', kind: 'enum', options: ['舒适', '节能', '防冻'] },
-        { key: 'heat_temp', label: '设定温度', kind: 'range', min: 18, max: 32, unit: '°C', default: 22 }
-      ]
-    },
-    {
-      code: 'humidifier', name: '无雾加湿器', category: 'climate', sub: '模式 · 目标湿度 40–70%',
-      capabilities: [
-        { key: 'power', label: '电源', kind: 'bool', default: false },
-        { key: 'mode', label: '模式', kind: 'enum', options: ['恒湿', '睡眠', '强力'] },
-        { key: 'target_rh', label: '目标湿度', kind: 'range', min: 40, max: 70, unit: '%', default: 55 }
-      ]
-    },
+    { code: 'camera', name: '智能室内摄像头', category: 'security', sub: '实时画面 · 云台 · 隐私遮蔽' },
+    { code: 'dehumidifier', name: '新风除湿机', category: 'climate', sub: '模式 · 目标湿度 35–75%' },
+    { code: 'purifier', name: '空气净化器', category: 'climate', sub: '模式 · 风速 1–5 档' },
+    { code: 'floor_heat', name: '地暖温控器', category: 'climate', sub: '模式 · 温度 18–32°C' },
+    { code: 'humidifier', name: '无雾加湿器', category: 'climate', sub: '模式 · 目标湿度 40–70%' },
     { code: 'lamp', name: '智能吸顶灯', category: 'lighting', sub: '亮度 · 色温' },
     { code: 'ac', name: '变频空调', category: 'climate', sub: '制冷 · 制热 · 除湿' },
-    {
-      code: 'lock', name: '智能门锁', category: 'security', sub: '门锁锁定 · 自动上锁',
-      capabilities: [
-        { key: 'locked', label: '门锁锁定', kind: 'bool', default: true },
-        { key: 'auto_lock', label: '自动上锁', kind: 'bool', default: true }
-      ]
-    },
-    {
-      code: 'fan', name: '智能落地扇', category: 'hvac', sub: '风速 1–4 档 · 摇头',
-      capabilities: [
-        { key: 'power', label: '电源', kind: 'bool', default: false },
-        { key: 'mode', label: '模式', kind: 'enum', options: ['直吹', '自然风', '睡眠风'] },
-        { key: 'fan_speed', label: '风速', kind: 'range', min: 1, max: 4, unit: '档', default: 2 }
-      ]
-    },
-    {
-      code: 'speaker', name: '智能音箱', category: 'media', sub: '音量 · 静音',
-      capabilities: [
-        { key: 'power', label: '电源', kind: 'bool', default: true },
-        { key: 'volume', label: '音量', kind: 'range', min: 0, max: 100, unit: '%', default: 45 },
-        { key: 'mute', label: '静音', kind: 'bool', default: false }
-      ]
-    },
-    {
-      code: 'vacuum', name: '扫拖机器人', category: 'appliance', sub: '自动清扫 · 回充 · 吸力',
-      capabilities: [
-        { key: 'power', label: '清扫运行', kind: 'bool', default: false },
-        { key: 'mode', label: '工作模式', kind: 'enum', options: ['自动清扫', '沿边', '回充'] },
-        { key: 'suction', label: '吸力档位', kind: 'enum', options: ['轻柔', '标准', '强力'] }
-      ]
-    },
-    {
-      code: 'outlet', name: '智能插座', category: 'power', sub: '供电开关 · 待机断电',
-      capabilities: [
-        { key: 'power', label: '供电开关', kind: 'bool', default: false },
-        { key: 'eco_cut', label: '待机断电保护', kind: 'bool', default: true }
-      ]
-    },
+    { code: 'lock', name: '智能门锁', category: 'security', sub: '门锁锁定 · 自动上锁' },
+    { code: 'fan', name: '智能落地扇', category: 'hvac', sub: '风速 1–4 档 · 摇头' },
+    { code: 'speaker', name: '智能音箱', category: 'media', sub: '音量 · 静音' },
+    { code: 'vacuum', name: '扫拖机器人', category: 'appliance', sub: '自动清扫 · 回充 · 吸力' },
+    { code: 'outlet', name: '智能插座', category: 'power', sub: '供电开关 · 待机断电' },
     { code: 'sensor', name: '环境存在传感器', category: 'sensor', sub: '只读 · 人体 / 温湿 / 光照' },
     { code: 'phone_tracker', name: '手机地理围栏', category: 'sensor', sub: '只读 · 距家距离 / 归途检测' },
     { code: 'contact_sensor', name: '门窗磁传感器', category: 'sensor', sub: '只读 · 开闭 / 开启时长' },
@@ -499,149 +554,456 @@
     { code: 'wireless_button', name: '无线情景开关', category: 'trigger', sub: '触发器 · 单击 / 双击 / 长按' },
     { code: 'water_leak', name: '水浸传感器', category: 'sensor', sub: '只读 · 漏水告警' },
     { code: 'smoke_gas', name: '烟雾燃气报警器', category: 'sensor', sub: '只读 · 烟雾 / 燃气浓度' },
-    { code: 'air_sensor', name: '空气质量传感器', category: 'sensor', sub: '只读 · CO₂ / PM2.5 / TVOC' }
+    { code: 'air_sensor', name: '空气质量传感器', category: 'sensor', sub: '只读 · CO₂ / PM2.5 / TVOC' },
   ];
 
+  const CATEGORIES = [
+    ['appliance', '通用电器'], ['climate', '温湿环境'], ['hvac', '暖通空调'], ['lighting', '照明灯具'],
+    ['shade', '窗帘遮阳'], ['security', '安防门锁'], ['media', '影音娱乐'], ['power', '电源插座'],
+    ['sensor', '环境传感'], ['trigger', '触发器'],
+  ];
+  const ROLES = [
+    ['lighting', '灯光'], ['hvac', '空调'], ['floor_heat', '地暖'], ['shade', '窗帘'],
+    ['air_purifier', '净化'], ['humidifier', '加湿'], ['dehumidifier', '除湿'], ['security_lock', '门锁'],
+    ['power_outlet', '插座'], ['cleaning', '清洁'], ['media', '影音'], ['sensor', '传感器'],
+  ];
+  const SHAPES = [['box', '方块'], ['cylinder', '圆柱'], ['puck', '扁圆'], ['panel', '壁挂板'], ['tall', '立柱'], ['dome', '半球']];
+  const COLORS = ['#60a5fa', '#34d399', '#fbbf24', '#fb923c', '#a78bfa', '#f472b6', '#94a3b8'];
+  const CURVES = [['constant', '恒定'], ['linear', '线性'], ['delta_temp', '温差'], ['duty_cycle', '间歇'], ['formula', '公式']];
+
+  const TEMPLATES = {
+    heater: {
+      label: '智能取暖器', code: 'custom_heater', name: '智能取暖器', device_kind: 'hybrid', category: 'hvac',
+      automation_roles: ['floor_heat', 'hvac'], shape3d: 'panel', color: '#fb923c', w: 62, h: 18, height3d: 58,
+      lumens_gain: 0, risk_level: 'normal', hide_in_main: false, non_spatial: false, participation_mode: 'auto',
+      capabilities: [
+        { key: 'power', label: '电源', kind: 'bool', default: false },
+        { key: 'mode', label: '模式', kind: 'enum', options: '舒适, 节能, 防冻', default: '舒适' },
+        { key: 'target', label: '目标温度', kind: 'range', min: 16, max: 32, step: 1, unit: '°C', default: 24, staged_when_off: true },
+      ],
+      read_capabilities: [{ key: 'surface_temp', label: '机身温度', kind: 'range', min: 15, max: 85, unit: '°C', default: 36 }],
+      energy_profile: {
+        supply: 'mains', rated_w: 2000, idle_w: 2, battery_wh: 0, curve_mode: 'formula', curve_cap: 'target',
+        duty_period_s: 120, duty_ratio: 0.5,
+        formula: 'idle + (rated - idle) * clamp(abs(indoor - val) / 8, 0.2, 1) * (eco ? 0.55 : 1)',
+        low_power_mode: { enabled: true, cap: 'eco_mode', value: true, factor: 0.55 },
+      },
+    },
+    diffuser: {
+      label: '香薰加湿机', code: 'custom_diffuser', name: '香薰加湿机', device_kind: 'actuator', category: 'climate',
+      automation_roles: ['humidifier'], shape3d: 'cylinder', color: '#34d399', w: 24, h: 24, height3d: 32,
+      lumens_gain: 0, risk_level: 'normal', hide_in_main: false, non_spatial: false, participation_mode: 'auto',
+      capabilities: [
+        { key: 'power', label: '电源', kind: 'bool', default: false },
+        { key: 'mist', label: '雾量', kind: 'range', min: 10, max: 100, step: 5, unit: '%', default: 60 },
+        { key: 'scent', label: '香型', kind: 'enum', options: '无香, 雪松, 柑橘', default: '雪松' },
+      ],
+      read_capabilities: [],
+      energy_profile: {
+        supply: 'mains', rated_w: 45, idle_w: 0.8, battery_wh: 0, curve_mode: 'linear', curve_cap: 'mist',
+        duty_period_s: 120, duty_ratio: 0.5, formula: 'idle + (rated - idle) * pow(val / 100, 1.35)',
+        low_power_mode: { enabled: true, cap: 'eco_mode', value: true, factor: 0.5 },
+      },
+    },
+    feeder: {
+      label: '电池喂食器', code: 'custom_feeder', name: '宠物喂食器', device_kind: 'hybrid', category: 'appliance',
+      automation_roles: [], shape3d: 'tall', color: '#a78bfa', w: 32, h: 28, height3d: 44,
+      lumens_gain: 0, risk_level: 'normal', hide_in_main: false, non_spatial: false, participation_mode: 'none',
+      capabilities: [
+        { key: 'power', label: '运行', kind: 'bool', default: true },
+        { key: 'portion', label: '单次份量', kind: 'range', min: 1, max: 10, step: 1, unit: '份', default: 2 },
+      ],
+      read_capabilities: [{ key: 'food_pct', label: '余粮', kind: 'range', min: 0, max: 100, unit: '%', default: 72 }],
+      energy_profile: {
+        supply: 'battery', rated_w: 18, idle_w: 0.1, battery_wh: 38, curve_mode: 'duty_cycle', curve_cap: 'portion',
+        duty_period_s: 60, duty_ratio: 0.25, formula: 'eco ? idle * 2 : rated * 0.6',
+        low_power_mode: { enabled: true, cap: 'eco_mode', value: true, factor: 0.45 },
+      },
+    },
+    co2: {
+      label: 'CO₂ 传感器', code: 'custom_co2_sensor', name: 'CO₂ 空气监测仪', device_kind: 'sensor', category: 'sensor',
+      automation_roles: ['sensor'], shape3d: 'puck', color: '#60a5fa', w: 16, h: 16, height3d: 10,
+      lumens_gain: 0, risk_level: 'normal', hide_in_main: true, non_spatial: false, participation_mode: 'none',
+      capabilities: [],
+      read_capabilities: [
+        { key: 'co2_ppm', label: 'CO₂ 浓度', kind: 'range', min: 350, max: 5000, unit: 'ppm', default: 620 },
+        { key: 'air_level', label: '空气等级', kind: 'enum', options: '优, 良, 闷热', default: '优' },
+      ],
+      energy_profile: {
+        supply: 'battery', rated_w: 0.5, idle_w: 0.02, battery_wh: 12, curve_mode: 'constant', curve_cap: '',
+        duty_period_s: 120, duty_ratio: 0.5, formula: 'idle + rated * 0.2',
+        low_power_mode: { enabled: false, cap: 'eco_mode', value: true, factor: 0.5 },
+      },
+    },
+    blank: {
+      label: '空白', code: '', name: '', device_kind: 'actuator', category: 'appliance',
+      automation_roles: [], shape3d: 'box', color: '#94a3b8', w: 40, h: 36, height3d: 40,
+      lumens_gain: 0, risk_level: 'normal', hide_in_main: false, non_spatial: false, participation_mode: 'auto',
+      capabilities: [{ key: 'power', label: '电源', kind: 'bool', default: false }],
+      read_capabilities: [],
+      energy_profile: {
+        supply: 'mains', rated_w: 120, idle_w: 0.5, battery_wh: 0, curve_mode: 'constant', curve_cap: '',
+        duty_period_s: 120, duty_ratio: 0.5, formula: 'idle + (rated - idle) * (val / 100) * (eco ? 0.5 : 1)',
+        low_power_mode: { enabled: false, cap: 'eco_mode', value: true, factor: 0.5 },
+      },
+    },
+  };
+
   const esc = s => String(s ?? '').replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
+  const clone = x => JSON.parse(JSON.stringify(x));
 
   let activeIdx = 0;
   let currentPin = '';
-  let customCategory = 'appliance';
-  let customCaps = [
-    { kind: 'enum', label: '模式', options: '自动, 静音, 强力' },
-    { kind: 'range', label: '目标温度', min: '18', max: '30', unit: '°C' }
-  ];
+  let subTab = 'basic';
+  let draft = clone(TEMPLATES.heater);
 
-  const tabPresets = document.getElementById('tabPresets');
-  const tabCustom = document.getElementById('tabCustom');
-  const panePresets = document.getElementById('panePresets');
-  const paneCustom = document.getElementById('paneCustom');
-
-  function setModeTab(mode) {
-    const isCustom = mode === 'custom';
-    tabPresets.setAttribute('aria-selected', String(!isCustom));
-    tabCustom.setAttribute('aria-selected', String(isCustom));
-    panePresets.hidden = isCustom;
-    paneCustom.hidden = !isCustom;
+  function renderCurveHtml() {
+    const ep = draft.energy_profile;
+    const rated = Math.max(1, Number(ep.rated_w || 10));
+    const idle = Math.max(0, Number(ep.idle_w || 0));
+    const rangeCap = draft.capabilities.find(c => c.key === ep.curve_cap && c.kind === 'range');
+    const vMin = rangeCap ? Number(rangeCap.min) : 0;
+    const vMax = rangeCap ? Number(rangeCap.max) : 100;
+    const period = Math.max(10, Number(ep.duty_period_s || 120));
+    const N = 36, std = [], eco = [];
+    let maxW = rated;
+    for (let i = 0; i < N; i++) {
+      const f = i / (N - 1);
+      const val = ep.curve_mode === 'delta_temp' ? 16 + f * 16 : vMin + f * (vMax - vMin);
+      const tSec = f * period * 1.5;
+      const ws = computeWatts(ep, { rated, idle, val, vMin, vMax, indoor: 24, outdoor: 20, eco: false, tSec });
+      const we = computeWatts(ep, { rated, idle, val, vMin, vMax, indoor: 24, outdoor: 20, eco: true, tSec });
+      std.push(ws); eco.push(we);
+      if (ws > maxW) maxW = ws;
+      if (we > maxW) maxW = we;
+    }
+    const W = 420, H = 92, p = 7;
+    const toPath = arr => arr.map((y, i) => `${i === 0 ? 'M' : 'L'}${(p + (i / (N - 1)) * (W - p * 2)).toFixed(1)},${(p + (1 - Math.min(1, y / Math.max(1, maxW * 1.08))) * (H - p * 2)).toFixed(1)}`).join(' ');
+    return `
+      <div class="curve-card" id="curveCard">
+        <div class="curve-head">
+          <span>功率曲线</span>
+          <strong>${Math.round(Math.max(...std))}W${ep.low_power_mode?.enabled ? ` / 节能 ${Math.round(Math.max(...eco))}W` : ''}</strong>
+        </div>
+        <svg class="curve-svg" viewBox="0 0 ${W} ${H}">
+          <line x1="${p}" y1="${H - p}" x2="${W - p}" y2="${H - p}" class="curve-axis"/>
+          <path d="${toPath(std)}" class="curve-line"/>
+          ${ep.low_power_mode?.enabled ? `<path d="${toPath(eco)}" class="curve-line is-eco"/>` : ''}
+        </svg>
+      </div>`;
   }
-  tabPresets.onclick = () => setModeTab('presets');
-  tabCustom.onclick = () => setModeTab('custom');
+
+  function renderBasic() {
+    const d = draft;
+    return `
+      <div class="ct-grid-2">
+        <div class="field-group"><label class="field-label">名称</label><input data-f="name" value="${esc(d.name)}" placeholder="智能取暖器"></div>
+        <div class="field-group"><label class="field-label">编码</label><input data-f="code" value="${esc(d.code)}" placeholder="custom_heater"></div>
+      </div>
+      <div class="field-group"><span class="field-label">类型</span><div class="pill-row">
+        ${[['actuator', '可控设备'], ['sensor', '传感器'], ['hybrid', '可控 + 传感']].map(([k, l]) => `<button type="button" class="mini-pill ${d.device_kind === k ? 'is-on' : ''}" data-kind="${k}">${l}</button>`).join('')}
+      </div></div>
+      <div class="field-group"><span class="field-label">分类</span><div class="pill-row">
+        ${CATEGORIES.map(([k, l]) => `<button type="button" class="mini-pill ${d.category === k ? 'is-on' : ''}" data-cat="${k}">${l}</button>`).join('')}
+      </div></div>
+      <div class="field-group"><span class="field-label">分组角色</span><div class="pill-row">
+        ${ROLES.map(([k, l]) => `<button type="button" class="mini-pill ${d.automation_roles.includes(k) ? 'is-on' : ''}" data-role="${k}">${l}</button>`).join('')}
+      </div></div>
+      <div class="ct-grid-2">
+        <div class="field-group"><span class="field-label">外形</span><div class="pill-row">
+          ${SHAPES.map(([k, l]) => `<button type="button" class="mini-pill ${d.shape3d === k ? 'is-on' : ''}" data-shape="${k}">${l}</button>`).join('')}
+        </div></div>
+        <div class="field-group"><span class="field-label">颜色</span><div class="color-row">
+          ${COLORS.map(c => `<button type="button" class="swatch ${d.color === c ? 'is-on' : ''}" style="background:${c}" data-color="${c}" aria-label="${c}"></button>`).join('')}
+        </div></div>
+      </div>
+      <details class="adv-box">
+        <summary>更多设置</summary>
+        <div class="adv-body">
+          <div class="ct-grid-3">
+            <div class="field-group"><label class="field-label">宽 cm</label><input type="number" data-num="w" value="${esc(d.w)}"></div>
+            <div class="field-group"><label class="field-label">深 cm</label><input type="number" data-num="h" value="${esc(d.h)}"></div>
+            <div class="field-group"><label class="field-label">高 cm</label><input type="number" data-num="height3d" value="${esc(d.height3d)}"></div>
+          </div>
+          <div class="field-group"><label class="field-label">照度增益 lx</label><input type="number" data-num="lumens_gain" value="${esc(d.lumens_gain || 0)}"></div>
+          <div class="switch-grid">
+            <label class="toggle-row"><span>操作二次确认</span><input type="checkbox" class="sw" data-risk ${d.risk_level === 'high' ? 'checked' : ''}></label>
+            <label class="toggle-row"><span>响应全关</span><input type="checkbox" class="sw" data-part ${d.participation_mode !== 'none' ? 'checked' : ''}></label>
+            <label class="toggle-row"><span>主界面隐藏</span><input type="checkbox" class="sw" data-bool="hide_in_main" ${d.hide_in_main ? 'checked' : ''}></label>
+            <label class="toggle-row"><span>不绑定房间</span><input type="checkbox" class="sw" data-bool="non_spatial" ${d.non_spatial ? 'checked' : ''}></label>
+          </div>
+        </div>
+      </details>`;
+  }
 
   function renderCaps() {
-    const host = document.getElementById('capList');
-    if (!customCaps.length) {
-      host.innerHTML = '<p class="cap-empty">默认提供开关控制，可按需添加滑块或模式选项</p>';
-      return;
-    }
-    host.innerHTML = customCaps.map((c, i) => `
-      <div class="cap-row" data-ci="${i}">
-        <span class="cap-kind-tag">${c.kind === 'enum' ? '模式' : '滑块'}</span>
-        <div class="cap-fields">
-          <input class="w-name" data-f="label" value="${esc(c.label)}" placeholder="名称">
-          ${c.kind === 'enum'
-            ? `<input class="w-opts" data-f="options" value="${esc(c.options)}" placeholder="逗号隔开，如 自动,睡眠,强力">`
-            : `<input class="w-num" type="number" data-f="min" value="${esc(c.min)}" placeholder="最小">
-               <span class="cap-tilde">–</span>
-               <input class="w-num" type="number" data-f="max" value="${esc(c.max)}" placeholder="最大">
-               <input class="w-unit" data-f="unit" value="${esc(c.unit)}" placeholder="单位">`}
-        </div>
-        <button type="button" class="del-btn" data-del-cap="${i}" aria-label="移除能力">✕</button>
-      </div>
-    `).join('');
+    const d = draft;
+    const canWrite = d.device_kind !== 'sensor';
+    const canRead = d.device_kind !== 'actuator';
+    const enumCaps = d.capabilities.filter(c => c.kind === 'enum');
+    return `
+      ${canWrite ? `<div class="section-box">
+        <div class="section-head"><h3>控制项</h3><div class="pill-row">
+          <button type="button" class="mini-pill" data-add-cap="bool">+ 开关</button>
+          <button type="button" class="mini-pill" data-add-cap="range">+ 滑块</button>
+          <button type="button" class="mini-pill" data-add-cap="enum">+ 模式</button>
+        </div></div>
+        <div class="cap-list">${d.capabilities.length ? d.capabilities.map((c, i) => `
+          <div class="cap-row" data-ci="${i}">
+            <span class="cap-kind">${c.kind === 'bool' ? '开关' : c.kind === 'range' ? '滑块' : '模式'}</span>
+            <input class="w-key" data-cf="key" value="${esc(c.key)}" placeholder="key">
+            <input class="w-lbl" data-cf="label" value="${esc(c.label)}" placeholder="名称">
+            ${c.kind === 'range' ? `<input class="w-num" type="number" data-cf="min" value="${esc(c.min)}" placeholder="最小"><input class="w-num" type="number" data-cf="max" value="${esc(c.max)}" placeholder="最大"><input class="w-num" type="number" step="0.5" data-cf="step" value="${esc(c.step ?? 1)}" placeholder="步长"><input class="w-unit" data-cf="unit" value="${esc(c.unit || '')}" placeholder="单位">` : c.kind === 'enum' ? `<input class="w-opts" data-cf="options" value="${esc(c.options)}" placeholder="逗号分隔">` : `<label class="inline-chk"><input type="checkbox" data-cb="default" ${c.default ? 'checked' : ''}>默认开</label>`}
+            <button type="button" class="del-btn" data-del-cap="${i}">✕</button>
+            ${c.kind !== 'bool' ? `<div class="cap-sub">
+              <label class="inline-chk"><input type="checkbox" data-cb="staged_when_off" ${c.staged_when_off ? 'checked' : ''}>关机暂存</label>
+              ${enumCaps.length && c.kind === 'range' ? `<label class="inline-sel">锁定条件 <select data-lock="${i}"><option value="">无</option>${enumCaps.flatMap(ec => String(ec.options || '').split(/[,，]/).map(s => s.trim()).filter(Boolean).map(opt => { const val = `${ec.key}=${opt}`; const cur = c.readonly_when && Object.entries(c.readonly_when)[0]; return `<option value="${esc(val)}" ${cur && `${cur[0]}=${cur[1]}` === val ? 'selected' : ''}>${esc(ec.label)}=${esc(opt)}</option>`; })).join('')}</select></label>` : ''}
+            </div>` : ''}
+          </div>`).join('') : '<p class="cap-empty">无</p>'}</div>
+      </div>` : ''}
+      ${canRead ? `<div class="section-box">
+        <div class="section-head"><h3>传感数据</h3><div class="pill-row">
+          <button type="button" class="mini-pill" data-add-rcap="range">+ 数值</button>
+          <button type="button" class="mini-pill" data-add-rcap="bool">+ 状态</button>
+          <button type="button" class="mini-pill" data-add-rcap="enum">+ 枚举</button>
+        </div></div>
+        <div class="cap-list">${d.read_capabilities.length ? d.read_capabilities.map((c, i) => `
+          <div class="cap-row" data-rci="${i}">
+            <span class="cap-kind">${c.kind === 'bool' ? '状态' : c.kind === 'range' ? '数值' : '枚举'}</span>
+            <input class="w-key" data-rcf="key" value="${esc(c.key)}" placeholder="key">
+            <input class="w-lbl" data-rcf="label" value="${esc(c.label)}" placeholder="名称">
+            ${c.kind === 'range' ? `<input class="w-num" type="number" data-rcf="min" value="${esc(c.min)}"><input class="w-num" type="number" data-rcf="max" value="${esc(c.max)}"><input class="w-unit" data-rcf="unit" value="${esc(c.unit || '')}" placeholder="单位">` : c.kind === 'enum' ? `<input class="w-opts" data-rcf="options" value="${esc(c.options)}" placeholder="逗号分隔">` : '<span style="font-size:.73rem;color:var(--muted)">真 / 假</span>'}
+            <button type="button" class="del-btn" data-del-rcap="${i}">✕</button>
+          </div>`).join('') : '<p class="cap-empty">无</p>'}</div>
+      </div>` : ''}`;
   }
 
-  document.getElementById('capList').addEventListener('input', e => {
-    const row = e.target.closest('[data-ci]');
-    if (!row) return;
-    customCaps[Number(row.dataset.ci)][e.target.dataset.f] = e.target.value;
-  });
-  document.getElementById('capList').addEventListener('click', e => {
-    const del = e.target.closest('[data-del-cap]');
-    if (del) { customCaps.splice(Number(del.dataset.delCap), 1); renderCaps(); }
-  });
-  document.getElementById('addRangeCap').onclick = () => {
-    customCaps.push({ kind: 'range', label: '档位', min: '1', max: '5', unit: '档' });
-    renderCaps();
-  };
-  document.getElementById('addEnumCap').onclick = () => {
-    customCaps.push({ kind: 'enum', label: '模式', options: '标准, 节能, 强力' });
-    renderCaps();
-  };
-  document.getElementById('catRow').onclick = e => {
-    const b = e.target.closest('[data-cat]');
-    if (!b) return;
-    customCategory = b.dataset.cat;
-    document.querySelectorAll('#catRow [data-cat]').forEach(x => x.classList.toggle('is-on', x === b));
-  };
+  function renderEnergy() {
+    const ep = draft.energy_profile;
+    const rangeCaps = draft.capabilities.filter(c => c.kind === 'range');
+    const ecoPct = Math.round(Number(ep.low_power_mode?.factor ?? 0.5) * 100);
+    const fc = ep.curve_mode === 'formula' ? validateFormula(ep.formula, [...draft.capabilities.map(c => c.key), ...draft.read_capabilities.map(c => c.key)]) : { ok: true };
+    return `
+      <div class="field-group"><span class="field-label">供电</span><div class="pill-row">
+        <button type="button" class="mini-pill ${ep.supply === 'mains' ? 'is-on' : ''}" data-supply="mains">插电</button>
+        <button type="button" class="mini-pill ${ep.supply === 'battery' ? 'is-on' : ''}" data-supply="battery">电池</button>
+      </div></div>
+      <div class="ct-grid-3">
+        <div class="field-group"><label class="field-label">额定功率 W</label><input type="number" step="0.5" data-ep="rated_w" value="${esc(ep.rated_w)}"></div>
+        <div class="field-group"><label class="field-label">待机功率 W</label><input type="number" step="0.1" data-ep="idle_w" value="${esc(ep.idle_w)}"></div>
+        ${ep.supply === 'battery' ? `<div class="field-group"><label class="field-label">电池容量 Wh</label><input type="number" step="0.5" data-ep="battery_wh" value="${esc(ep.battery_wh || 20)}"></div>` : '<div></div>'}
+      </div>
+      <div class="section-box">
+        <label class="toggle-row">
+          <strong>低能耗模式</strong>
+          <input type="checkbox" class="sw" data-lpm-en ${ep.low_power_mode?.enabled ? 'checked' : ''}>
+        </label>
+        ${ep.low_power_mode?.enabled ? `<div class="lpm-row"><span>节能倍率</span><input type="range" min="10" max="90" step="5" data-lpm-factor value="${ecoPct}"><strong class="mono">${ecoPct}%</strong></div>` : ''}
+      </div>
+      <div class="field-group"><span class="field-label">功耗曲线</span><div class="pill-row">
+        ${CURVES.map(([k, l]) => `<button type="button" class="mini-pill ${ep.curve_mode === k ? 'is-on' : ''}" data-curve="${k}">${l}</button>`).join('')}
+      </div></div>
+      ${(ep.curve_mode === 'linear' || ep.curve_mode === 'delta_temp') && rangeCaps.length ? `
+        <div class="field-group"><label class="field-label">关联项</label><select data-ep-sel="curve_cap">
+          ${rangeCaps.map(c => `<option value="${esc(c.key)}" ${ep.curve_cap === c.key ? 'selected' : ''}>${esc(c.label)} (${esc(c.key)})</option>`).join('')}
+        </select></div>` : ''}
+      ${ep.curve_mode === 'duty_cycle' ? `<div class="ct-grid-2">
+        <div class="field-group"><label class="field-label">周期 (秒)</label><input type="number" min="10" max="3600" data-ep="duty_period_s" value="${esc(ep.duty_period_s || 120)}"></div>
+        <div class="field-group"><label class="field-label">占空比 (%)</label><input type="number" min="5" max="100" data-duty-pct value="${Math.round(Number(ep.duty_ratio ?? 0.5) * 100)}"></div>
+      </div>` : ''}
+      ${ep.curve_mode === 'formula' ? `<div class="field-group">
+        <label class="field-label">公式 (W)</label>
+        <input class="formula-inp" data-formula value="${esc(ep.formula || '')}" placeholder="idle + (rated - idle) * pow(val / 100, 1.4)">
+        <div class="var-row">${['rated', 'idle', 'val', 'indoor', 'outdoor', 'eco', 't', 'clamp(', 'pow('].map(v => `<button type="button" class="var-chip" data-ins-var="${esc(v)}">${esc(v)}</button>`).join('')}</div>
+        ${!fc.ok ? `<p class="err-msg">${esc(fc.error)}</p>` : ''}
+      </div>` : ''}
+      ${renderCurveHtml()}`;
+  }
+
+  function renderCustomPane() {
+    document.querySelectorAll('.sub-tabs [data-sub]').forEach(b => b.setAttribute('aria-selected', String(b.dataset.sub === subTab)));
+    document.getElementById('customPane').innerHTML = subTab === 'caps' ? renderCaps() : subTab === 'energy' ? renderEnergy() : renderBasic();
+  }
+
+  function renderTemplates() {
+    const row = document.getElementById('tplRow');
+    row.innerHTML = '<span class="tpl-lbl">模板</span>' + Object.entries(TEMPLATES).map(([k, t]) => `<button type="button" class="mini-pill" data-tpl="${k}">${esc(t.label)}</button>`).join('');
+  }
+
+  function setErr(msg) {
+    const el = document.getElementById('customErr');
+    el.textContent = msg || '';
+    el.hidden = !msg;
+  }
+
+  function buildPayload() {
+    const d = draft;
+    const capabilities = d.capabilities.map(c => {
+      if (c.kind === 'bool') return { key: c.key.trim(), label: c.label.trim(), kind: 'bool', default: Boolean(c.default) };
+      if (c.kind === 'range') return {
+        key: c.key.trim(), label: c.label.trim(), kind: 'range',
+        min: Number(c.min), max: Number(c.max), step: Number(c.step || 1), unit: String(c.unit || ''),
+        default: c.default !== undefined ? Number(c.default) : Number(c.min),
+        staged_when_off: Boolean(c.staged_when_off),
+        ...(c.readonly_when ? { readonly_when: c.readonly_when } : {}),
+      };
+      const opts = String(c.options || '').split(/[,，、/]/).map(s => s.trim()).filter(Boolean);
+      return { key: c.key.trim(), label: c.label.trim(), kind: 'enum', options: opts, default: opts.includes(c.default) ? c.default : opts[0], staged_when_off: Boolean(c.staged_when_off) };
+    });
+    const read_capabilities = d.read_capabilities.map(c => {
+      if (c.kind === 'bool') return { key: c.key.trim(), label: c.label.trim(), kind: 'bool', default: Boolean(c.default) };
+      if (c.kind === 'range') return { key: c.key.trim(), label: c.label.trim(), kind: 'range', min: Number(c.min), max: Number(c.max), unit: String(c.unit || ''), default: Number(c.default ?? c.min) };
+      const opts = String(c.options || '').split(/[,，、/]/).map(s => s.trim()).filter(Boolean);
+      return { key: c.key.trim(), label: c.label.trim(), kind: 'enum', options: opts, default: opts[0] };
+    });
+    return {
+      code: (d.code || '').trim() || ('dev_' + Date.now().toString(36).slice(-4)),
+      name: (d.name || '').trim(),
+      device_kind: d.device_kind,
+      category: d.category,
+      automation_roles: d.automation_roles,
+      shape3d: d.shape3d,
+      color: d.color,
+      w: Number(d.w || 40), h: Number(d.h || 36), height3d: Number(d.height3d || 40),
+      lumens_gain: Number(d.lumens_gain || 0),
+      risk_level: d.risk_level,
+      hide_in_main: Boolean(d.hide_in_main),
+      non_spatial: Boolean(d.non_spatial),
+      participation: d.participation_mode === 'none' ? 'none' : 'auto',
+      capabilities: d.device_kind === 'sensor' ? [] : capabilities,
+      read_capabilities: d.device_kind === 'actuator' ? [] : read_capabilities,
+      energy_profile: {
+        ...d.energy_profile,
+        rated_w: Number(d.energy_profile.rated_w || 0),
+        idle_w: Number(d.energy_profile.idle_w || 0),
+        battery_wh: Number(d.energy_profile.battery_wh || 20),
+        duty_period_s: Number(d.energy_profile.duty_period_s || 120),
+        duty_ratio: Number(d.energy_profile.duty_ratio || 0.5),
+      },
+    };
+  }
 
   async function issue(payload) {
+    setErr('');
     const r = await fetch('/api/pairing/devices', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload)
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
     });
     const data = await r.json();
+    if (!r.ok) { setErr(data.error || data.message || '生成失败，请先在主界面登录家庭成员账号'); return; }
     currentPin = data.setup_code;
     const qrUrl = `/api/pairing/qr?code=${encodeURIComponent(data.setup_code)}&t=${Date.now()}`;
     document.getElementById('qrImg').src = qrUrl;
     document.getElementById('dlQrBtn').href = qrUrl;
     document.getElementById('pinText').textContent = data.setup_code;
     document.getElementById('devLabel').textContent = data.name;
+    const parts = [];
+    if (data.device_kind) parts.push({ actuator: '可控设备', sensor: '传感器', hybrid: '可控 + 传感' }[data.device_kind] || data.device_kind);
+    if (Array.isArray(data.capabilities) && data.capabilities.length) parts.push(`${data.capabilities.length} 项控制`);
+    if (Array.isArray(data.read_capabilities) && data.read_capabilities.length) parts.push(`${data.read_capabilities.length} 项传感`);
+    if (data.energy_profile) {
+      parts.push(data.energy_profile.supply === 'battery' ? `电池 ${data.energy_profile.battery_wh}Wh` : `${data.energy_profile.rated_w}W`);
+      if (data.energy_profile.low_power_mode?.enabled) parts.push('低能耗模式');
+    }
+    document.getElementById('devMeta').textContent = parts.join(' · ');
   }
 
-  function renderPresets() {
-    document.getElementById('presetGrid').innerHTML = PRESETS.map((p, i) => `
-      <button type="button" class="dev-btn ${i === activeIdx ? 'is-on' : ''}" data-i="${i}">
-        <strong>${esc(p.name)}</strong>
-        <span>${esc(p.sub)}</span>
-      </button>
-    `).join('');
-  }
+  // Event wiring
+  const tabPresets = document.getElementById('tabPresets');
+  const tabCustom = document.getElementById('tabCustom');
+  const panePresets = document.getElementById('panePresets');
+  const paneCustom = document.getElementById('paneCustom');
+  tabPresets.onclick = () => { tabPresets.setAttribute('aria-selected', 'true'); tabCustom.setAttribute('aria-selected', 'false'); panePresets.hidden = false; paneCustom.hidden = true; };
+  tabCustom.onclick = () => { tabPresets.setAttribute('aria-selected', 'false'); tabCustom.setAttribute('aria-selected', 'true'); panePresets.hidden = true; paneCustom.hidden = false; renderCustomPane(); };
 
-  document.getElementById('presetGrid').onclick = e => {
-    const b = e.target.closest('[data-i]');
+  document.querySelector('.sub-tabs').onclick = e => {
+    const b = e.target.closest('[data-sub]');
     if (!b) return;
-    activeIdx = Number(b.dataset.i);
-    renderPresets();
-    issue(PRESETS[activeIdx]);
+    subTab = b.dataset.sub;
+    renderCustomPane();
+  };
+  document.getElementById('tplRow').onclick = e => {
+    const b = e.target.closest('[data-tpl]');
+    if (!b) return;
+    draft = clone(TEMPLATES[b.dataset.tpl] || TEMPLATES.blank);
+    renderCustomPane();
+  };
+  const pane = document.getElementById('customPane');
+  pane.onclick = e => {
+    const t = e.target;
+    const d = draft;
+    if (t.dataset.kind) { d.device_kind = t.dataset.kind; renderCustomPane(); return; }
+    if (t.dataset.cat) { d.category = t.dataset.cat; renderCustomPane(); return; }
+    if (t.dataset.role) { d.automation_roles = d.automation_roles.includes(t.dataset.role) ? d.automation_roles.filter(x => x !== t.dataset.role) : [...d.automation_roles, t.dataset.role]; renderCustomPane(); return; }
+    if (t.dataset.shape) { d.shape3d = t.dataset.shape; renderCustomPane(); return; }
+    if (t.dataset.color) { d.color = t.dataset.color; renderCustomPane(); return; }
+    if (t.dataset.supply) { d.energy_profile.supply = t.dataset.supply; renderCustomPane(); return; }
+    if (t.dataset.curve) { d.energy_profile.curve_mode = t.dataset.curve; renderCustomPane(); return; }
+    if (t.dataset.insVar) { d.energy_profile.formula = (d.energy_profile.formula || '') + t.dataset.insVar; renderCustomPane(); return; }
+    if (t.dataset.addCap) {
+      const k = t.dataset.addCap, n = d.capabilities.length + 1;
+      d.capabilities.push(k === 'bool' ? { key: `flag_${n}`, label: '开关', kind: 'bool', default: false } : k === 'range' ? { key: `val_${n}`, label: '调节', kind: 'range', min: 0, max: 100, step: 1, unit: '%', default: 50 } : { key: `mode_${n}`, label: '模式', kind: 'enum', options: '标准, 节能, 强力', default: '标准' });
+      renderCustomPane(); return;
+    }
+    if (t.dataset.delCap !== undefined) { d.capabilities.splice(Number(t.dataset.delCap), 1); renderCustomPane(); return; }
+    if (t.dataset.addRcap) {
+      const k = t.dataset.addRcap, n = d.read_capabilities.length + 1;
+      d.read_capabilities.push(k === 'bool' ? { key: `state_${n}`, label: '状态', kind: 'bool', default: false } : k === 'range' ? { key: `sensor_${n}`, label: '读数', kind: 'range', min: 0, max: 100, unit: '', default: 25 } : { key: `level_${n}`, label: '等级', kind: 'enum', options: '优, 良, 差', default: '优' });
+      renderCustomPane(); return;
+    }
+    if (t.dataset.delRcap !== undefined) { d.read_capabilities.splice(Number(t.dataset.delRcap), 1); renderCustomPane(); return; }
+  };
+  pane.oninput = e => {
+    const t = e.target; const d = draft;
+    if (t.dataset.f) d[t.dataset.f] = t.value;
+    else if (t.dataset.num) d[t.dataset.num] = Number(t.value);
+    else if (t.dataset.ep) { d.energy_profile[t.dataset.ep] = Number(t.value); const cc = document.getElementById('curveCard'); if (cc) cc.outerHTML = renderCurveHtml(); }
+    else if (t.hasAttribute('data-duty-pct')) { d.energy_profile.duty_ratio = Math.max(0.05, Math.min(1, Number(t.value) / 100)); const cc = document.getElementById('curveCard'); if (cc) cc.outerHTML = renderCurveHtml(); }
+    else if (t.hasAttribute('data-formula')) { d.energy_profile.formula = t.value; const cc = document.getElementById('curveCard'); if (cc) cc.outerHTML = renderCurveHtml(); }
+    else if (t.hasAttribute('data-lpm-factor')) { d.energy_profile.low_power_mode.factor = Number(t.value) / 100; const m = t.parentElement?.querySelector('.mono'); if (m) m.textContent = t.value + '%'; const cc = document.getElementById('curveCard'); if (cc) cc.outerHTML = renderCurveHtml(); }
+    else if (t.dataset.cf) { const row = t.closest('[data-ci]'); if (row) d.capabilities[Number(row.dataset.ci)][t.dataset.cf] = ['min', 'max', 'step'].includes(t.dataset.cf) ? Number(t.value) : t.value; }
+    else if (t.dataset.rcf) { const row = t.closest('[data-rci]'); if (row) d.read_capabilities[Number(row.dataset.rci)][t.dataset.rcf] = ['min', 'max'].includes(t.dataset.rcf) ? Number(t.value) : t.value; }
+  };
+  pane.onchange = e => {
+    const t = e.target; const d = draft;
+    if (t.hasAttribute('data-risk')) d.risk_level = t.checked ? 'high' : 'normal';
+    else if (t.hasAttribute('data-part')) d.participation_mode = t.checked ? 'auto' : 'none';
+    else if (t.dataset.bool) d[t.dataset.bool] = t.checked;
+    else if (t.hasAttribute('data-lpm-en')) { d.energy_profile.low_power_mode.enabled = t.checked; renderCustomPane(); }
+    else if (t.dataset.epSel) { d.energy_profile[t.dataset.epSel] = t.value; renderCustomPane(); }
+    else if (t.hasAttribute('data-lock')) {
+      const c = d.capabilities[Number(t.dataset.lock)];
+      if (c) { c.readonly_when = t.value ? { [t.value.split('=')[0]]: t.value.split('=')[1] } : null; }
+    } else if (t.dataset.cb) { const row = t.closest('[data-ci]'); if (row) d.capabilities[Number(row.dataset.ci)][t.dataset.cb] = t.checked; }
   };
 
   document.getElementById('customForm').onsubmit = e => {
     e.preventDefault();
-    const name = e.target.elements.name.value.trim();
-    if (!name) return;
+    if (!draft.name.trim()) { subTab = 'basic'; renderCustomPane(); setErr('请填写设备名称'); return; }
     activeIdx = -1;
     renderPresets();
-    const capabilities = [{ key: 'power', label: '电源', kind: 'bool', default: false }];
-    customCaps.forEach((c, idx) => {
-      if (c.kind === 'enum') {
-        const opts = String(c.options || '').split(/[,，、/]/).map(s => s.trim()).filter(Boolean);
-        if (opts.length >= 2) capabilities.push({ key: idx === 0 ? 'mode' : `mode_${idx}`, label: c.label || '模式', kind: 'enum', options: opts });
-      } else {
-        const lo = Number(c.min), hi = Number(c.max);
-        if (Number.isFinite(lo) && Number.isFinite(hi) && lo < hi) {
-          capabilities.push({ key: `val_${idx}`, label: c.label || '调节', kind: 'range', min: lo, max: hi, unit: c.unit || '', default: Math.round((lo + hi) / 2) });
-        }
-      }
-    });
-    issue({
-      code: 'dev_' + Date.now().toString(36).slice(-4),
-      name,
-      category: customCategory,
-      capabilities
-    });
+    issue(buildPayload());
   };
 
+  function renderPresets() {
+    document.getElementById('presetGrid').innerHTML = PRESETS.map((p, i) => `
+      <button type="button" class="dev-btn ${i === activeIdx ? 'is-on' : ''}" data-i="${i}">
+        <strong>${esc(p.name)}</strong><span>${esc(p.sub)}</span>
+      </button>`).join('');
+  }
+  document.getElementById('presetGrid').onclick = e => {
+    const b = e.target.closest('[data-i]'); if (!b) return;
+    activeIdx = Number(b.dataset.i); renderPresets(); issue(PRESETS[activeIdx]);
+  };
   document.getElementById('copyBtn').onclick = async () => {
     if (!currentPin) return;
     try { await navigator.clipboard.writeText(currentPin); } catch {}
-    const btn = document.getElementById('copyBtn');
-    btn.textContent = '已复制';
+    const btn = document.getElementById('copyBtn'); btn.textContent = '已复制';
     setTimeout(() => { btn.textContent = '复制配对码'; }, 1200);
   };
 
   renderPresets();
-  renderCaps();
+  renderTemplates();
+  renderCustomPane();
   issue(PRESETS[activeIdx]);
 })();
 </script>

@@ -492,6 +492,332 @@ class HomeToolset:
         self.ui_widgets.append({"kind": k, "title": str(title or "")[:36], "items": clean_items})
         return {"ok": True, "kind": k, "rendered": len(clean_items)}
 
+    def _resolve_room_name(self, room_id: str | None) -> str:
+        rid = str(room_id or "").strip()
+        if rid.startswith("room:"):
+            rid = rid[5:]
+        if rid in ("whole_home", "*"):
+            return "全屋"
+        if rid == "public_main":
+            return "公共区"
+        if rid == "rest":
+            return "卧室"
+        r = next((x for x in (self.vis_plan.get("rooms") or []) if x.get("id") == rid), None)
+        return str(r["name"]) if r and r.get("name") else rid
+
+    def _resolve_device_name(self, device_id: str | None) -> str:
+        did = str(device_id or "").strip()
+        it = next((x for x in (self.vis_plan.get("items") or []) if x.get("id") == did), None)
+        return str(it["name"]) if it and it.get("name") else did
+
+    def _resolve_target_name(self, kind: str, target_id: str) -> str:
+        if kind == "scenes":
+            sc = (self.strategy.repo.read_scenes(self.key) or {}).get(target_id)
+            return str(sc.get("name")) if sc and sc.get("name") else "未命名场景"
+        rules = self.strategy.repo.read_automations(self.key) or []
+        r = next((x for x in rules if x.get("id") == target_id), None)
+        return str(r.get("name")) if r and r.get("name") else "未命名规则"
+
+    @staticmethod
+    def _fmt_duration(seconds: float | int | None) -> str:
+        try:
+            s = int(round(float(seconds or 0)))
+        except (TypeError, ValueError):
+            s = 0
+        if s >= 3600 and s % 3600 == 0:
+            return f"{s // 3600}小时"
+        if s >= 60 and s % 60 == 0:
+            return f"{s // 60}分钟"
+        return f"{max(0, s)}秒"
+
+    def _extract_rule_flow(self, program: dict | None) -> tuple[list[str], list[dict]]:
+        if not isinstance(program, dict):
+            return [], []
+        roots = (program.get("blocks") or {}).get("blocks") or []
+        op_map = {"EQ": "=", "NEQ": "≠", "LT": "<", "LTE": "≤", "GT": ">", "GTE": "≥", "AND": "且", "OR": "或"}
+        role_map = {
+            "lighting": "灯光", "lamp": "灯光", "hvac": "空调", "ac": "空调",
+            "floor_heat": "地暖", "shade": "窗帘", "curtain": "窗帘",
+            "purifier": "净化器", "security": "安防", "media": "影音",
+            "socket": "插座", "fan": "风扇", "humidifier": "加湿器", "dehumidifier": "除湿器",
+        }
+        cap_map = {
+            "power": "开关", "level": "亮度", "target": "温度", "heat_temp": "地暖温度",
+            "position": "开合度", "color_temp": "色温", "mode": "模式",
+            "fan_speed": "风速", "volume": "音量", "locked": "门锁", "target_rh": "湿度",
+        }
+        cap_unit = {"level": "%", "position": "%", "target": "°C", "heat_temp": "°C", "color_temp": "K", "volume": "%", "target_rh": "%"}
+        meter_map = {"watts": ("实时功率", "W"), "kwh": ("今日用电", "kWh"), "power": ("实时功率", "W")}
+        env_map = {"temp": ("室温", "°C"), "humidity": ("湿度", "%"), "lux": ("照度", "lux"), "co2": ("CO₂", "ppm")}
+        fam_map = {
+            "someone_home": "家中有人", "everyone_away": "全屋离家", "all_away": "全屋离家",
+            "all_sleeping": "全员入睡", "anyone_sleeping": "有人入睡", "nobody_sleeping": "无人入睡",
+            "night": "夜间", "day": "白天",
+        }
+        fam_neg = {
+            "someone_home": "家中无人", "everyone_away": "家中有人", "all_away": "家中有人",
+            "all_sleeping": "未全员入睡", "anyone_sleeping": "无人入睡", "nobody_sleeping": "有人入睡",
+            "night": "非夜间", "day": "非白天",
+        }
+        policy_map = {"dnd_on": "开启免打扰", "dnd_off": "关闭免打扰", "private_on": "设为隐私", "private_off": "取消隐私"}
+        sec_map = {"armed": "布防", "away": "离家布防", "home": "居家布防", "disarmed": "撤防"}
+        scenes_map = {sid: sc.get("name", sid) for sid, sc in (self.strategy.repo.read_scenes(self.key) or {}).items()}
+        members_map = {mb.get("id"): mb.get("name", mb.get("id")) for mb in (self.m.get("members") or [])}
+
+        def expr_unit(node: dict | None) -> str:
+            if not isinstance(node, dict):
+                return ""
+            t = node.get("type", "")
+            f = node.get("fields") or {}
+            if t == "meter":
+                return meter_map.get(str(f.get("KEY", "watts")), ("", ""))[1]
+            if t == "room_env":
+                return env_map.get(str(f.get("KEY", "")), ("", ""))[1]
+            if t == "climate":
+                k = str(f.get("KEY", ""))
+                return {"indoor": "°C", "outdoor": "°C", "humidity": "%", "lux": "lux", "pm25": "μg/m³"}.get(k, "")
+            if t == "read_device":
+                return cap_unit.get(str(f.get("CAP", "")), "")
+            return ""
+
+        def fmt_num(val) -> str:
+            try:
+                fv = float(val)
+                return str(int(fv)) if fv.is_integer() else f"{fv:g}"
+            except (TypeError, ValueError):
+                return str(val if val is not None else "")
+
+        def fmt_expr(node: dict | None, negated: bool = False) -> str:
+            if not isinstance(node, dict):
+                return ""
+            t = node.get("type", "")
+            f = node.get("fields") or {}
+            ins = node.get("inputs") or {}
+            sub = lambda k: (ins.get(k) or {}).get("block") or (ins.get(k) or {}).get("shadow")
+            if t == "logic_negate":
+                inner = sub("BOOL")
+                if inner and inner.get("type") in ("presence", "room_state", "family_state", "energy_state"):
+                    return fmt_expr(inner, negated=not negated)
+                txt = fmt_expr(inner)
+                return txt if negated else f"不满足({txt})"
+            if t == "held":
+                inner_txt = fmt_expr(sub("IF"))
+                return f"{inner_txt} 持续 {self._fmt_duration(f.get('SECONDS'))}"
+            if t == "between":
+                val_n = sub("VALUE")
+                unit = expr_unit(val_n)
+                return f"{fmt_expr(val_n)} 在 {fmt_num(fmt_expr(sub('MIN')))}–{fmt_num(fmt_expr(sub('MAX')))}{unit} 之间"
+            if t == "meter":
+                who = "全屋" if str(f.get("ID", "*")) == "*" else self._resolve_device_name(f.get("ID"))
+                lbl, _ = meter_map.get(str(f.get("KEY", "watts")), (str(f.get("KEY", "")), ""))
+                return f"{who}{lbl}"
+            if t == "energy_state":
+                k = str(f.get("KEY", "over_threshold"))
+                if k == "over_budget":
+                    return "电量未超预算" if negated else "电量超出预算"
+                return "功率未超上限" if negated else "功率超出上限"
+            if t == "climate":
+                k = str(f.get("KEY", "indoor"))
+                lbl = {"indoor": "室内温度", "outdoor": "室外温度", "humidity": "室内湿度", "lux": "环境照度", "pm25": "PM2.5", "weather": "天气"}.get(k, k)
+                return lbl
+            if t == "room_env":
+                rn = self._resolve_room_name(f.get("ROOM"))
+                lbl, _ = env_map.get(str(f.get("KEY", "temp")), (str(f.get("KEY", "")), ""))
+                return f"{rn}{lbl}"
+            if t == "presence":
+                rn = self._resolve_room_name(f.get("ROOM"))
+                return f"{rn}无人" if negated else f"{rn}有人"
+            if t == "room_state":
+                rn = self._resolve_room_name(f.get("ROOM"))
+                k = str(f.get("KEY", "occupied"))
+                if k == "vacant":
+                    return f"{rn}有人" if negated else f"{rn}无人"
+                if k == "occupied":
+                    return f"{rn}无人" if negated else f"{rn}有人"
+                return f"{rn}{k}"
+            if t == "family_state":
+                k = str(f.get("KEY", "someone_home"))
+                return (fam_neg if negated else fam_map).get(k, k)
+            if t == "count_devices":
+                sc = self._resolve_room_name(f.get("SCOPE"))
+                rl = role_map.get(str(f.get("ROLE", "")), str(f.get("ROLE", "")))
+                return f"{sc}开启{rl}数量"
+            if t == "member_in_room":
+                who = str(f.get("WHO", "any"))
+                mn = "任一成员" if who == "any" else members_map.get(who, who)
+                return f"{mn}在{self._resolve_room_name(f.get('ROOM'))}"
+            if t == "geofence_distance":
+                who = str(f.get("WHO", "any"))
+                mn = "任一成员" if who == "any" else members_map.get(who, who)
+                op = op_map.get(str(f.get("OP", "LTE")), "≤")
+                return f"{mn}距家 {op} {fmt_num(f.get('METERS'))}m"
+            if t == "lock_unlock":
+                who = str(f.get("WHO", "any"))
+                mn = "任一成员" if who == "any" else members_map.get(who, who)
+                return f"{mn}开锁"
+            if t == "button_press":
+                return f"按键{f.get('ACTION', '单击')}"
+            if t == "sleep_detect":
+                who = str(f.get("WHO", "any"))
+                mn = "全员" if who == "all" else ("有人" if who == "any" else members_map.get(who, who))
+                st = {"in_bed": "在床", "asleep": "入睡", "deep_sleep": "深睡", "out_of_bed": "离床"}.get(str(f.get("STATE", "asleep")), str(f.get("STATE", "")))
+                return f"{mn}{st}"
+            if t == "window":
+                return f"时段 {f.get('FROM', '')}–{f.get('TO', '')}"
+            if t == "at_time":
+                hv = float(f.get("HOUR") or 0)
+                hh = int(hv)
+                mm = int(round((hv - hh) * 60))
+                return f"每天 {hh:02d}:{mm:02d}"
+            if t == "sun_event":
+                ev = "日落" if f.get("EVENT") == "sunset" else "日出"
+                off = int(f.get("OFFSET") or 0)
+                return ev if off == 0 else (f"{ev}后{off}分钟" if off > 0 else f"{ev}前{abs(off)}分钟")
+            if t == "weekday":
+                d = str(f.get("DAY", "weekdays"))
+                return {"weekdays": "工作日", "weekends": "周末"}.get(d, d)
+            if t == "read_device":
+                return f"{self._resolve_device_name(f.get('ID'))}{cap_map.get(str(f.get('CAP', '')), str(f.get('CAP', '')))}"
+            if t == "math_number":
+                return fmt_num(f.get("NUM"))
+            if t == "text":
+                return str(f.get("TEXT", ""))
+            if t == "logic_boolean":
+                return "开" if str(f.get("BOOL")) == "TRUE" else "关"
+            if t == "logic_compare":
+                a_node = sub("A")
+                b_node = sub("B")
+                unit = expr_unit(a_node)
+                b_txt = fmt_expr(b_node)
+                if unit and b_node and b_node.get("type") == "math_number":
+                    b_txt = f"{b_txt}{unit}"
+                return f"{fmt_expr(a_node)} {op_map.get(str(f.get('OP')), f.get('OP'))} {b_txt}"
+            if t == "logic_operation":
+                return f"{fmt_expr(sub('A'))} {op_map.get(str(f.get('OP')), '且')} {fmt_expr(sub('B'))}"
+            return t
+
+        def collect_conds(node: dict | None) -> list[str]:
+            if not isinstance(node, dict):
+                return []
+            if node.get("type") == "logic_operation" and str((node.get("fields") or {}).get("OP")) == "AND":
+                ins = node.get("inputs") or {}
+                sub = lambda k: (ins.get(k) or {}).get("block") or (ins.get(k) or {}).get("shadow")
+                return collect_conds(sub("A")) + collect_conds(sub("B"))
+            txt = fmt_expr(node)
+            return [txt] if txt else []
+
+        def fmt_simple_action(cur: dict) -> str:
+            cf = cur.get("fields") or {}
+            ct = cur.get("type", "")
+            ins = cur.get("inputs") or {}
+            sub = lambda k: (ins.get(k) or {}).get("block") or (ins.get(k) or {}).get("shadow")
+            if ct in ("set_group", "set_device"):
+                cap = str(cf.get("CAP", "power"))
+                op = str(cf.get("OP", "set"))
+                vb = sub("VALUE")
+                target = (
+                    f"{self._resolve_room_name(cf.get('SCOPE'))}{role_map.get(str(cf.get('ROLE', '')), str(cf.get('ROLE', '')))}"
+                    if ct == "set_group"
+                    else self._resolve_device_name(cf.get("ID"))
+                )
+                if cap == "power" and op == "set" and vb and vb.get("type") == "logic_boolean":
+                    return f"{'开启' if str((vb.get('fields') or {}).get('BOOL')) == 'TRUE' else '关闭'}{target}"
+                val_txt = fmt_expr(vb)
+                unit = cap_unit.get(cap, "")
+                if unit and vb and vb.get("type") == "math_number":
+                    val_txt = f"{val_txt}{unit}"
+                cap_lbl = cap_map.get(cap, cap)
+                verb = {"set": "设为", "inc": "调高", "dec": "调低"}.get(op, "设为")
+                return f"{target}{cap_lbl}{verb} {val_txt}"
+            if ct == "toggle_group":
+                return f"切换{self._resolve_room_name(cf.get('SCOPE'))}{role_map.get(str(cf.get('ROLE', '')), str(cf.get('ROLE', '')))}"
+            if ct == "toggle_device":
+                return f"切换{self._resolve_device_name(cf.get('ID'))}"
+            if ct == "notify":
+                return f"发送提醒「{fmt_expr(sub('VALUE'))}」"
+            if ct == "cooldown":
+                return f"冷却 {self._fmt_duration(cf.get('SECONDS'))}"
+            if ct == "wait":
+                return f"等待 {self._fmt_duration(fmt_expr(sub('SECONDS')))}"
+            if ct == "wait_until":
+                return f"等待 {fmt_expr(sub('IF'))}（最长 {self._fmt_duration(cf.get('SECONDS'))}）"
+            if ct == "guard":
+                return f"仅当 {fmt_expr(sub('IF'))} 时继续"
+            if ct == "scene":
+                return f"运行场景「{scenes_map.get(str(cf.get('ID', '')), str(cf.get('ID', '')))}」"
+            if ct == "set_room_policy":
+                return f"{self._resolve_room_name(cf.get('ROOM'))}{policy_map.get(str(cf.get('ACTION', '')), str(cf.get('ACTION', '')))}"
+            if ct == "set_security":
+                return f"安防设为{sec_map.get(str(cf.get('STATE', '')), str(cf.get('STATE', '')))}"
+            if ct == "energy_shed":
+                return "自动卸载空转大功率设备"
+            return ct
+
+        def walk_chain(start: dict | None, flat_only: bool = False) -> list:
+            out: list = []
+            cur = start
+            while isinstance(cur, dict) and len(out) < 12:
+                ct = cur.get("type", "")
+                ins = cur.get("inputs") or {}
+                sub = lambda k: (ins.get(k) or {}).get("block") or (ins.get(k) or {}).get("shadow")
+                if ct == "controls_if":
+                    cond0 = fmt_expr(sub("IF0"))
+                    then0 = walk_chain(sub("DO0"), flat_only=True)
+                    else_ifs = []
+                    idx = 1
+                    while sub(f"IF{idx}"):
+                        else_ifs.append({"cond": fmt_expr(sub(f"IF{idx}")), "then": walk_chain(sub(f"DO{idx}"), flat_only=True)})
+                        idx += 1
+                    else_list = walk_chain(sub("ELSE"), flat_only=True) if sub("ELSE") else []
+                    if flat_only:
+                        seg = f"若 {cond0} 则 {'、'.join(then0)}"
+                        if else_list:
+                            seg += f"，否则 {'、'.join(else_list)}"
+                        out.append(seg)
+                    else:
+                        out.append({"kind": "branch", "cond": cond0, "then": then0, "else_if": else_ifs, "else": else_list})
+                elif ct == "parallel":
+                    a_list = walk_chain(sub("A"), flat_only=True)
+                    b_list = walk_chain(sub("B"), flat_only=True)
+                    if flat_only:
+                        out.append("并行：" + "、".join(a_list + b_list))
+                    else:
+                        out.append({"kind": "parallel", "a": a_list, "b": b_list})
+                else:
+                    txt = fmt_simple_action(cur)
+                    out.append(txt if flat_only else {"kind": "act", "text": txt})
+                cur = (cur.get("next") or {}).get("block")
+            return out
+
+        conds: list[str] = []
+        steps: list[dict] = []
+        for r in roots:
+            if r.get("type") == "when":
+                conds.extend(collect_conds(((r.get("inputs") or {}).get("IF") or {}).get("block")))
+                steps.extend(walk_chain((r.get("next") or {}).get("block")))
+        return conds[:6], steps[:10]
+
+    def _summarize_program(self, program: dict | None) -> str:
+        conds, steps = self._extract_rule_flow(program)
+        if not conds and not steps:
+            return ""
+        act_parts: list[str] = []
+        for st in steps:
+            if st.get("kind") == "branch":
+                s = f"若 {st.get('cond')} → {'、'.join(st.get('then') or [])}"
+                for ei in (st.get("else_if") or []):
+                    s += f"；否则若 {ei.get('cond')} → {'、'.join(ei.get('then') or [])}"
+                if st.get("else"):
+                    s += f"；否则 → {'、'.join(st.get('else') or [])}"
+                act_parts.append(s)
+            elif st.get("kind") == "parallel":
+                act_parts.append("并行：" + "、".join((st.get("a") or []) + (st.get("b") or [])))
+            elif st.get("text"):
+                act_parts.append(st["text"])
+        left = " 且 ".join(conds)
+        right = "；".join(act_parts)
+        return f"当 {left} → {right}" if (left and right) else (left or right)
+
     def list_scenes_and_automations(self) -> dict:
         """List existing scenes and automation rules so the LLM avoids duplicate IDs/conflicts."""
         self.control.check_edit_permission(self.role)
@@ -503,18 +829,437 @@ class HomeToolset:
                 for sid, sc in scenes.items()
             ],
             "automations": [
-                {"id": r["id"], "name": r.get("name", r["id"]), "enabled": bool(r.get("enabled")), "trigger": r.get("trigger")}
+                {
+                    "id": r["id"],
+                    "name": r.get("name", r["id"]),
+                    "enabled": bool(r.get("enabled")),
+                    "trigger": r.get("trigger"),
+                    "has_program": bool(r.get("program")),
+                    "on_exit": (r.get("program") or {}).get("on_exit", "keep") if r.get("program") else "keep",
+                    "summary": self._summarize_program(r.get("program")),
+                }
                 for r in rules
             ],
         }
 
+    @staticmethod
+    def _build_val_block(val):
+        import uuid as _uuid
+        bid = str(_uuid.uuid4())
+        if isinstance(val, bool):
+            return {"id": bid, "type": "logic_boolean", "fields": {"BOOL": "TRUE" if val else "FALSE"}}
+        if isinstance(val, (int, float)):
+            return {"id": bid, "type": "math_number", "fields": {"NUM": val}}
+        return {"id": bid, "type": "text", "fields": {"TEXT": str(val if val is not None else "")}}
+
+    def _build_studio_expr(self, spec: dict | None) -> dict | None:
+        import uuid as _uuid
+        if not isinstance(spec, dict):
+            return None
+        kind = str(spec.get("kind") or "")
+        bid = str(_uuid.uuid4())
+
+        def wrap_cmp(node: dict, default_op: str = "GTE"):
+            if "op" not in spec or "value" not in spec:
+                return node
+            op = str(spec.get("op") or default_op).upper()
+            op = {">": "GT", ">=": "GTE", "<": "LT", "<=": "LTE", "=": "EQ", "==": "EQ", "!=": "NEQ"}.get(op, op)
+            if op not in ("EQ", "NEQ", "LT", "LTE", "GT", "GTE"):
+                op = default_op
+            return {
+                "id": str(_uuid.uuid4()),
+                "type": "logic_compare",
+                "fields": {"OP": op},
+                "inputs": {
+                    "A": {"block": node},
+                    "B": {"block": self._build_val_block(spec.get("value"))},
+                },
+            }
+
+        if kind in ("and", "or"):
+            items = [self._build_studio_expr(it) for it in (spec.get("items") or [])]
+            items = [x for x in items if x]
+            if not items:
+                return None
+            acc = items[0]
+            op_key = "AND" if kind == "and" else "OR"
+            for nxt in items[1:]:
+                acc = {
+                    "id": str(_uuid.uuid4()),
+                    "type": "logic_operation",
+                    "fields": {"OP": op_key},
+                    "inputs": {"A": {"block": acc}, "B": {"block": nxt}},
+                }
+            return acc
+        if kind == "not":
+            inner = self._build_studio_expr(spec.get("item") or spec.get("cond"))
+            if not inner:
+                return None
+            return {"id": bid, "type": "logic_negate", "inputs": {"BOOL": {"block": inner}}}
+        if kind == "held":
+            inner = self._build_studio_expr(spec.get("item") or spec.get("cond"))
+            if not inner:
+                return None
+            return {
+                "id": bid,
+                "type": "held",
+                "fields": {"SECONDS": max(1, int(spec.get("seconds") or 60))},
+                "inputs": {"IF": {"block": inner}},
+            }
+        if kind == "between":
+            val_expr = self._build_studio_expr(spec.get("item") or spec.get("expr"))
+            if not val_expr or "min" not in spec or "max" not in spec:
+                return None
+            return {
+                "id": bid,
+                "type": "between",
+                "inputs": {
+                    "VALUE": {"block": val_expr},
+                    "MIN": {"block": self._build_val_block(spec.get("min"))},
+                    "MAX": {"block": self._build_val_block(spec.get("max"))},
+                },
+            }
+        if kind == "meter":
+            return wrap_cmp({"id": bid, "type": "meter", "fields": {"ID": str(spec.get("id") or "*"), "KEY": str(spec.get("key") or "watts")}}, "GT")
+        if kind == "energy_state":
+            return {"id": bid, "type": "energy_state", "fields": {"KEY": str(spec.get("key") or "over_threshold")}}
+        if kind == "climate":
+            return wrap_cmp({"id": bid, "type": "climate", "fields": {"KEY": str(spec.get("key") or "indoor")}}, "GTE")
+        if kind == "room_env":
+            return wrap_cmp({"id": bid, "type": "room_env", "fields": {"ROOM": str(spec.get("room") or "living"), "KEY": str(spec.get("key") or "temp")}}, "GTE")
+        if kind == "count_devices":
+            return wrap_cmp({"id": bid, "type": "count_devices", "fields": {"SCOPE": str(spec.get("scope") or "whole_home"), "ROLE": str(spec.get("role") or "lighting")}}, "GTE")
+        if kind == "member_in_room":
+            return {"id": bid, "type": "member_in_room", "fields": {"WHO": str(spec.get("who") or "any"), "ROOM": str(spec.get("room") or "living")}}
+        if kind == "presence":
+            return {"id": bid, "type": "presence", "fields": {"ROOM": str(spec.get("room") or "living")}}
+        if kind == "family_state":
+            return {"id": bid, "type": "family_state", "fields": {"KEY": str(spec.get("key") or "someone_home")}}
+        if kind == "room_state":
+            return {"id": bid, "type": "room_state", "fields": {"ROOM": str(spec.get("room") or "living"), "KEY": str(spec.get("key") or "occupied")}}
+        if kind == "geofence_distance":
+            return {"id": bid, "type": "geofence_distance", "fields": {
+                "WHO": str(spec.get("who") or "any"),
+                "OP": str(spec.get("op") or "LTE"),
+                "METERS": float(spec.get("meters") or 1500),
+                "DIR": str(spec.get("dir") or "any"),
+            }}
+        if kind == "lock_unlock":
+            return {"id": bid, "type": "lock_unlock", "fields": {"WHO": str(spec.get("who") or "any"), "METHOD": str(spec.get("method") or "any")}}
+        if kind == "button_press":
+            return {"id": bid, "type": "button_press", "fields": {"ID": str(spec.get("id") or "any"), "ACTION": str(spec.get("action") or "单击")}}
+        if kind == "sleep_detect":
+            return {"id": bid, "type": "sleep_detect", "fields": {"WHO": str(spec.get("who") or "any"), "STATE": str(spec.get("state") or "asleep")}}
+        if kind == "window":
+            return {"id": bid, "type": "window", "fields": {"FROM": str(spec.get("from") or "22:00"), "TO": str(spec.get("to") or "06:00")}}
+        if kind == "at_time":
+            return {"id": bid, "type": "at_time", "fields": {"HOUR": float(spec.get("hour") or 8)}}
+        if kind == "sun_event":
+            return {"id": bid, "type": "sun_event", "fields": {"EVENT": str(spec.get("event") or "sunset"), "OFFSET": int(spec.get("offset") or 0)}}
+        if kind == "weekday":
+            return {"id": bid, "type": "weekday", "fields": {"DAY": str(spec.get("day") or "weekdays")}}
+        if kind == "read_device" and spec.get("device_id") and spec.get("cap"):
+            return wrap_cmp({"id": bid, "type": "read_device", "fields": {"ID": str(spec["device_id"]), "CAP": str(spec["cap"])}}, "EQ")
+        return None
+
+    def _link_action_chain(self, actions: list[dict] | None) -> dict | None:
+        blocks = [b for b in (self._build_studio_action(a) for a in (actions or [])) if b]
+        if not blocks:
+            return None
+        for i in range(len(blocks) - 1):
+            blocks[i]["next"] = {"block": blocks[i + 1]}
+        return blocks[0]
+
+    def _build_studio_action(self, act: dict | None) -> dict | None:
+        import uuid as _uuid
+        if not isinstance(act, dict):
+            return None
+        kind = str(act.get("kind") or "")
+        bid = str(_uuid.uuid4())
+        if kind == "if":
+            cond0 = self._build_studio_expr(act.get("cond") or act.get("if_cond"))
+            if not cond0:
+                return None
+            inputs: dict = {"IF0": {"block": cond0}}
+            do0 = self._link_action_chain(act.get("then") or act.get("then_actions"))
+            if do0:
+                inputs["DO0"] = {"block": do0}
+            else_ifs = act.get("else_if") if isinstance(act.get("else_if"), list) else []
+            ei_count = 0
+            for ei in else_ifs:
+                if not isinstance(ei, dict):
+                    continue
+                ei_cond = self._build_studio_expr(ei.get("cond"))
+                if not ei_cond:
+                    continue
+                ei_count += 1
+                inputs[f"IF{ei_count}"] = {"block": ei_cond}
+                ei_do = self._link_action_chain(ei.get("then") or ei.get("actions"))
+                if ei_do:
+                    inputs[f"DO{ei_count}"] = {"block": ei_do}
+            else_chain = self._link_action_chain(act.get("else") or act.get("else_actions"))
+            if else_chain:
+                inputs["ELSE"] = {"block": else_chain}
+            return {
+                "id": bid,
+                "type": "controls_if",
+                "extraState": {"elseIfCount": ei_count, "hasElse": bool(else_chain)},
+                "inputs": inputs,
+            }
+        if kind == "parallel":
+            inputs = {}
+            a_chain = self._link_action_chain(act.get("a") or act.get("branch_a"))
+            b_chain = self._link_action_chain(act.get("b") or act.get("branch_b"))
+            if a_chain:
+                inputs["A"] = {"block": a_chain}
+            if b_chain:
+                inputs["B"] = {"block": b_chain}
+            if not inputs:
+                return None
+            return {"id": bid, "type": "parallel", "inputs": inputs}
+        if kind == "guard":
+            g_cond = self._build_studio_expr(act.get("cond") or act.get("if_cond"))
+            if not g_cond:
+                return None
+            return {"id": bid, "type": "guard", "inputs": {"IF": {"block": g_cond}}}
+        if kind == "wait_until":
+            w_cond = self._build_studio_expr(act.get("cond") or act.get("if_cond"))
+            if not w_cond:
+                return None
+            return {
+                "id": bid,
+                "type": "wait_until",
+                "fields": {"SECONDS": max(1, int(act.get("seconds") or 300))},
+                "inputs": {"IF": {"block": w_cond}},
+            }
+        if kind == "set_group":
+            op = str(act.get("op") or "set")
+            if op not in ("set", "inc", "dec"):
+                op = "set"
+            return {
+                "id": bid, "type": "set_group",
+                "fields": {"SCOPE": str(act.get("scope") or "public_main"), "ROLE": str(act.get("role") or "lighting"), "CAP": str(act.get("cap") or "level"), "OP": op},
+                "inputs": {"VALUE": {"block": self._build_val_block(act.get("value"))}},
+            }
+        if kind == "set_device" and act.get("device_id") and act.get("cap"):
+            op = str(act.get("op") or "set")
+            if op not in ("set", "inc", "dec"):
+                op = "set"
+            return {
+                "id": bid, "type": "set_device",
+                "fields": {"ID": str(act["device_id"]), "CAP": str(act["cap"]), "OP": op},
+                "inputs": {"VALUE": {"block": self._build_val_block(act.get("value"))}},
+            }
+        if kind == "toggle_group":
+            return {"id": bid, "type": "toggle_group", "fields": {"SCOPE": str(act.get("scope") or "public_main"), "ROLE": str(act.get("role") or "lighting")}}
+        if kind == "toggle_device" and act.get("device_id"):
+            return {"id": bid, "type": "toggle_device", "fields": {"ID": str(act["device_id"])}}
+        if kind == "scene" and act.get("scene_id"):
+            return {"id": bid, "type": "scene", "fields": {"ID": str(act["scene_id"])}}
+        if kind == "set_security":
+            return {"id": bid, "type": "set_security", "fields": {"STATE": str(act.get("state") or "disarmed")}}
+        if kind == "set_room_policy" and act.get("room"):
+            return {"id": bid, "type": "set_room_policy", "fields": {"ROOM": str(act["room"]), "ACTION": str(act.get("action") or "dnd_on")}}
+        if kind == "cooldown":
+            return {"id": bid, "type": "cooldown", "fields": {"SECONDS": max(1, int(act.get("seconds") or 300))}}
+        if kind == "wait":
+            return {"id": bid, "type": "wait", "inputs": {"SECONDS": {"block": self._build_val_block(max(1, int(act.get("seconds") or 10)))}}}
+        if kind == "notify":
+            return {"id": bid, "type": "notify", "inputs": {"VALUE": {"block": self._build_val_block(str(act.get("text") or "提醒"))}}}
+        return None
+
+    def pruned_widgets(self) -> list[dict]:
+        """Keep at most 1-2 clean outcome cards; drop intermediate probe cards when a rule/scene card exists."""
+        if not self.ui_widgets:
+            return []
+        outcomes = [w for w in self.ui_widgets if w.get("kind") in ("rule_card", "scene_card")]
+        if outcomes:
+            dedup: dict[str, dict] = {}
+            for w in outcomes:
+                key = f"{w.get('kind')}:{w.get('rule_id') or w.get('scene_id') or w.get('name')}"
+                dedup[key] = w
+            return list(dedup.values())[-2:]
+        dedup_kind: dict[str, dict] = {}
+        for w in self.ui_widgets:
+            dedup_kind[str(w.get("kind") or "")] = w
+        return list(dedup_kind.values())[-2:]
+
+    def _emit_rule_card(self, rule_id: str, name: str, enabled: bool, program: dict | None = None,
+                        summary: str = "", warnings: int = 0, on_exit: str = "keep", status_label: str = "") -> None:
+        conds, steps = self._extract_rule_flow(program) if isinstance(program, dict) else ([], [])
+        if not conds and not steps and summary:
+            if "→" in summary:
+                left, right = summary.split("→", 1)
+                conds = [s.strip() for s in left.replace("当 ", "").split(" 且 ") if s.strip()][:4]
+                steps = [{"kind": "act", "text": s.strip()} for s in right.split("、") if s.strip()][:6]
+            else:
+                conds = [summary]
+        self.ui_widgets.append({
+            "kind": "rule_card",
+            "rule_id": rule_id,
+            "name": name,
+            "enabled": bool(enabled),
+            "status_label": status_label or ("已启用" if enabled else "已停用"),
+            "warnings": int(warnings or 0),
+            "on_exit": on_exit,
+            "conditions": conds,
+            "steps": steps,
+        })
+
+    def _emit_energy_card(self, report: dict, cfg: dict | None = None) -> None:
+        tot = report.get("total") or {}
+        c = cfg or {}
+        devs = (report.get("devices") or [])[:4]
+        self.ui_widgets.append({
+            "kind": "energy_card",
+            "watts": round(float(tot.get("watts") or 0), 1),
+            "threshold": round(float(c.get("threshold") or tot.get("threshold") or 2500), 0),
+            "kwh": round(float(tot.get("kwh") or 0), 2),
+            "daily_budget": round(float(c.get("daily_budget") or tot.get("daily_budget") or 15), 1),
+            "over_threshold": bool(tot.get("over_threshold")),
+            "over_budget": bool(tot.get("over_budget")),
+            "alerts": list(report.get("alerts") or [])[:3],
+            "top_devices": [
+                {"name": d.get("name", ""), "watts": round(float(d.get("watts") or 0), 0), "waste": bool(d.get("waste"))}
+                for d in devs
+            ],
+        })
+
+    def create_studio_automation(
+        self,
+        name: str,
+        when: dict,
+        actions: list[dict],
+        on_exit: str = "keep",
+        restore_delay: int = 0,
+        manual_policy: str = "yield",
+        enabled: bool = True,
+    ) -> dict:
+        """Create a full Studio block-flow automation rule with compiler verification and native rule_card UI."""
+        import uuid as _uuid
+        self.control.check_edit_permission(self.role)
+        cond_block = self._build_studio_expr(when)
+        if not cond_block:
+            return {"ok": False, "error": "触发条件格式无效"}
+        act_blocks = [b for b in (self._build_studio_action(a) for a in (actions or [])) if b]
+        if not act_blocks:
+            return {"ok": False, "error": "至少需要一个有效动作"}
+        for i in range(len(act_blocks) - 1):
+            act_blocks[i]["next"] = {"block": act_blocks[i + 1]}
+        when_root = {
+            "id": str(_uuid.uuid4()),
+            "type": "when",
+            "inputs": {"IF": {"block": cond_block}},
+            "next": {"block": act_blocks[0]},
+        }
+        prog = {
+            "policy": "parallel",
+            "manual_policy": "takeover" if manual_policy == "takeover" else "yield",
+            "on_exit": "restore" if on_exit == "restore" else "keep",
+            "restore_delay": max(0, min(3600, int(restore_delay or 0))),
+            "blocks": {"languageVersion": 0, "blocks": [when_root]},
+        }
+        record = {"name": str(name).strip()[:32] or "新自动化", "enabled": bool(enabled), "program": prog}
+        try:
+            res = self.strategy.save_studio_automation("__new__", record)
+        except Problem as exc:
+            return {"ok": False, "error": str(exc)}
+        rid = (res or {}).get("id", "")
+        summary = self._summarize_program(prog)
+        self._emit_rule_card(rid, record["name"], bool(enabled), program=prog, summary=summary, warnings=(res or {}).get("warnings", 0), on_exit=prog["on_exit"], status_label="已创建")
+        self.add_trace("act", f"创建自动化「{record['name']}」", summary)
+        return {"ok": True, "rule_id": rid, "name": record["name"], "warnings": (res or {}).get("warnings", 0), "summary": summary}
+
+    def edit_studio_automation(
+        self,
+        rule_id: str,
+        append_actions: list[dict] | None = None,
+        replace_actions: list[dict] | None = None,
+        update_when: dict | None = None,
+        name: str | None = None,
+        on_exit: str | None = None,
+        restore_delay: int | None = None,
+        manual_policy: str | None = None,
+        enabled: bool | None = None,
+    ) -> dict:
+        """Modify an existing Studio automation rule: append/replace actions, update condition, rename, toggle, or set on_exit."""
+        import copy as _copy
+        self.control.check_edit_permission(self.role)
+        rules = self.strategy.repo.read_automations(self.key)
+        existing = next((r for r in rules if r["id"] == rule_id), None)
+        if not existing:
+            return {"ok": False, "error": f"找不到自动化规则 {rule_id}"}
+        prog = _copy.deepcopy(existing.get("program"))
+        if not isinstance(prog, dict) or not (prog.get("blocks") or {}).get("blocks"):
+            return {"ok": False, "error": "该规则不是可视化流程规则，请使用 compose_automation 修改"}
+
+        roots = prog["blocks"]["blocks"]
+        when_root = next((b for b in roots if b.get("type") == "when"), None)
+        if not when_root:
+            return {"ok": False, "error": "该规则缺少触发条件入口"}
+
+        if update_when:
+            cond_block = self._build_studio_expr(update_when)
+            if cond_block:
+                when_root["inputs"] = {"IF": {"block": cond_block}}
+
+        added = 0
+        if replace_actions is not None:
+            new_blocks = [b for b in (self._build_studio_action(a) for a in replace_actions) if b]
+            for i in range(len(new_blocks) - 1):
+                new_blocks[i]["next"] = {"block": new_blocks[i + 1]}
+            if new_blocks:
+                when_root["next"] = {"block": new_blocks[0]}
+                added = len(new_blocks)
+        elif append_actions:
+            tail = when_root
+            while isinstance((tail.get("next") or {}).get("block"), dict):
+                tail = tail["next"]["block"]
+            for act in append_actions:
+                nb = self._build_studio_action(act)
+                if nb:
+                    tail["next"] = {"block": nb}
+                    tail = nb
+                    added += 1
+
+        if on_exit in ("keep", "restore"):
+            prog["on_exit"] = on_exit
+        if restore_delay is not None:
+            prog["restore_delay"] = max(0, min(3600, int(restore_delay)))
+        if manual_policy in ("yield", "takeover"):
+            prog["manual_policy"] = manual_policy
+
+        updated = dict(existing)
+        if name and str(name).strip():
+            updated["name"] = str(name).strip()[:32]
+        if enabled is not None:
+            updated["enabled"] = bool(enabled)
+        updated["program"] = prog
+        try:
+            res = self.strategy.save_studio_automation(rule_id, updated)
+        except Problem as exc:
+            return {"ok": False, "error": str(exc)}
+        summary = self._summarize_program(prog)
+        self._emit_rule_card(rule_id, updated["name"], bool(updated.get("enabled", True)), program=prog, summary=summary, warnings=(res or {}).get("warnings", 0), on_exit=prog.get("on_exit", "keep"), status_label="已更新")
+        self.add_trace("act", f"修改自动化「{updated['name']}」", f"变更 {added} 个动作 · {summary}")
+        return {
+            "ok": True,
+            "rule_id": rule_id,
+            "name": updated["name"],
+            "added": added,
+            "warnings": (res or {}).get("warnings", 0),
+            "summary": summary,
+        }
+
     def get_energy_report(self, room_id: str | None = None, only_active: bool = False) -> dict:
-        """Fetch real-time power, daily kWh/cost, waste alerts, and 7-day history from the studio energy meter."""
+        """Fetch real-time power, daily kWh, waste alerts, and 7-day history from the studio energy meter."""
         self.control.check_edit_permission(self.role)
         report = self.control.get_energy_report(self.key, room_id=room_id, only_active=bool(only_active))
+        cfg_res = self.control.get_energy_config(self.key)
+        self._emit_energy_card(report, (cfg_res or {}).get("config"))
         total_w = report.get("total", {}).get("watts", 0)
         dev_cnt = len(report.get("devices") or [])
-        self.add_trace("probe", "读取用电遥测报表", f"当前 {round(float(total_w), 1)} W · {dev_cnt} 台设备")
+        self.add_trace("probe", "查看全屋用电", f"当前 {round(float(total_w), 1)} W")
         return report
 
     def diagnose_automation(self, kind: str, target_id: str) -> dict:
@@ -522,36 +1267,101 @@ class HomeToolset:
         self.control.check_edit_permission(self.role)
         k = "scenes" if kind == "scenes" else "automations"
         report = self.control.diagnose_automation(self.key, kind=k, target_id=target_id)
-        err_c = report.get("errorCount", 0)
-        warn_c = report.get("warningCount", 0)
-        self.add_trace("probe", f"编译诊断 {target_id}", f"{err_c} 错误 / {warn_c} 提示")
+        err_c = int(report.get("errorCount") or 0)
+        warn_c = int(report.get("warningCount") or 0)
+        t_name = self._resolve_target_name(k, target_id)
+        self.ui_widgets.append({
+            "kind": "diagnose_card",
+            "target_kind": k,
+            "target_id": target_id,
+            "title": f"编译诊断 · {t_name}",
+            "ok": err_c == 0,
+            "errors": err_c,
+            "warnings": warn_c,
+            "items": [
+                {"severity": d.get("severity", "warning"), "message": str(d.get("message") or "")}
+                for d in (report.get("diagnostics") or [])[:5]
+            ],
+        })
+        self.add_trace("probe", f"编译诊断「{t_name}」", f"{err_c} 错误 / {warn_c} 提示")
         return report
 
-    def update_energy_config(self, **kwargs) -> dict:
-        """Update power threshold, daily kWh budget, or long-running hours."""
+    def simulate_automation(self, kind: str, target_id: str, scenario: dict | None = None) -> dict:
+        """Run a rollback-safe sandbox simulation for a scene or automation rule under an optional mock environment."""
         self.control.check_edit_permission(self.role)
-        patch = {k: v for k, v in kwargs.items() if v is not None}
-        res = self.control.update_energy_config(self.key, **patch)
+        k = "scenes" if kind == "scenes" else "automations"
+        res = self.control.simulate_automation(self.key, kind=k, target_id=target_id, scenario=scenario or {})
+        diffs = res.get("diffs") or []
+        blocked = res.get("blocked") or []
+        t_name = self._resolve_target_name(k, target_id)
+        self.ui_widgets.append({
+            "kind": "diagnose_card",
+            "target_kind": k,
+            "target_id": target_id,
+            "title": f"沙箱验算「{t_name}」· {'命中触发' if res.get('matched') else '未触发'}",
+            "ok": bool(res.get("ok", True)),
+            "errors": 0 if res.get("ok", True) else 1,
+            "warnings": len(blocked),
+            "items": (
+                [{"severity": "ok", "message": f"{d.get('name')} {d.get('capLabel')}: {d.get('beforeText')} → {d.get('afterText')}"} for d in diffs[:4]]
+                + [{"severity": "warning", "message": f"拦截 {b.get('name')}: {b.get('detail')}"} for b in blocked[:2]]
+            ),
+        })
+        self.add_trace("probe", f"沙箱验算「{t_name}」", f"{len(diffs)} 项变更 / {len(blocked)} 项拦截")
+        return res
+
+    def update_energy_config(self, **kwargs) -> dict:
+        """Update power threshold (W), daily kWh budget, or long-running hours."""
+        self.control.check_edit_permission(self.role)
+        allowed = {k: v for k, v in kwargs.items() if k in ("threshold", "daily_budget", "hours") and v is not None}
+        res = self.control.update_energy_config(self.key, **allowed)
         cfg = res.get("config") or res
+        report = self.control.get_energy_report(self.key)
+        self._emit_energy_card(report, cfg)
         self.add_trace("act", "更新用电配置", f"上限 {cfg.get('threshold')}W · 预算 {cfg.get('daily_budget')}kWh")
         return res
+
+    def set_room_dnd(self, room_id: str, sleep: bool) -> dict:
+        """Toggle sleep DND shield for a room."""
+        self.control.check_edit_permission(self.role)
+        self.strategy.update_environment(
+            self.key, self.m, {"update_room": {"room": room_id, "sleep": bool(sleep)}}
+        )
+        self._sync_vis()
+        r_obj = next((r for r in self.vis_plan.get("rooms", []) if r["id"] == room_id), None)
+        r_name = r_obj["name"] if r_obj else room_id
+        lbl = "已开启免打扰" if sleep else "已关闭免打扰"
+        self.ui_widgets.append({"kind": "setting_card", "title": f"{r_name} · 免打扰", "status": lbl, "badge": "房间策略"})
+        self.add_trace("act", f"{r_name} · 免打扰", lbl, room_id=room_id)
+        return {"ok": True, "room_id": room_id, "sleep": bool(sleep)}
 
     def update_device_settings(
         self,
         device_id: str,
         power_on_behavior: str | None = None,
         sim_fault: str | None = None,
+        pin_manual: bool | None = None,
+        room_id: str | None = None,
+        angle: float | None = None,
     ) -> dict:
-        """Update device power-on recovery behavior or simulated fault state."""
+        """Update device power-on recovery behavior, simulated fault state, manual pin lock, room assignment, or rotation angle."""
         self.control.check_edit_permission(self.role)
-        res = self.control.update_device_settings(
-            self.key,
-            device_id=device_id,
-            power_on_behavior=power_on_behavior,
-            sim_fault=sim_fault,
-        )
+        kwargs = {}
+        if power_on_behavior is not None:
+            kwargs["power_on_behavior"] = power_on_behavior
+        if sim_fault is not None:
+            kwargs["sim_fault"] = sim_fault
+        if pin_manual is not None:
+            kwargs["pin_manual"] = bool(pin_manual)
+        if room_id is not None:
+            kwargs["room_id"] = room_id
+        if angle is not None:
+            kwargs["angle"] = float(angle)
+        res = self.control.update_device_settings(self.key, device_id=device_id, **kwargs)
         self._sync_vis()
-        self.add_trace("act", f"更新设备设置 · {device_id}", f"断电恢复={power_on_behavior or '未变'} 故障={sim_fault or '未变'}", device_id=device_id)
+        d_name = self._resolve_device_name(device_id)
+        self.ui_widgets.append({"kind": "setting_card", "title": f"设备设置 · {d_name}", "status": "已更新", "badge": "底层配置"})
+        self.add_trace("act", f"更新设备设置 · {d_name}", " ".join(f"{k}={v}" for k, v in kwargs.items()), device_id=device_id)
         return {"ok": True, "device_id": device_id, "result": res}
 
     def set_room_privacy(self, room_id: str, private: bool) -> dict:
@@ -614,6 +1424,14 @@ class HomeToolset:
         if security and security != "none":
             body["global_actions"] = [{"security": security}]
         spec = self.strategy.upsert_scene(self.key, body, role=self.role)
+        self.ui_widgets.append({
+            "kind": "scene_card",
+            "scene_id": spec["id"],
+            "name": spec["name"],
+            "description": spec.get("description", ""),
+            "action_count": len(spec.get("group_actions", [])) + len(spec.get("actions", [])),
+            "status_label": "已更新" if scene_id else "已创建",
+        })
         self.add_trace(
             "act",
             f"创建场景「{spec['name']}」",
@@ -676,6 +1494,7 @@ class HomeToolset:
         except Problem as exc:
             return {"ok": False, "error": str(exc)}
         state_lbl = "启用" if spec["enabled"] else "停用"
+        self._emit_rule_card(spec["id"], spec["name"], bool(spec["enabled"]), program=spec.get("program"), warnings=0, on_exit=(spec.get("program") or {}).get("on_exit", "keep"), status_label=f"已{state_lbl}")
         self.add_trace("act", f"{state_lbl}自动化「{spec['name']}」", f"enabled={spec['enabled']}")
         return {"ok": True, "rule_id": spec["id"], "name": spec["name"], "enabled": spec["enabled"]}
 
@@ -689,6 +1508,7 @@ class HomeToolset:
             self.strategy.delete_automation(self.key, rule_id, role=self.role)
         except Problem as exc:
             return {"ok": False, "error": str(exc)}
+        self._emit_rule_card(rule_id, existing["name"], False, program=None, warnings=0, on_exit="keep", status_label="已删除")
         self.add_trace("act", f"删除自动化「{existing['name']}」", f"rule_id={rule_id}")
         return {"ok": True, "rule_id": rule_id, "name": existing["name"]}
 
@@ -1489,6 +2309,79 @@ class HomeAgentHarness:
             {
                 "type": "function",
                 "function": {
+                    "name": "create_studio_automation",
+                    "description": (
+                        "创建一条可视化 Studio 自动化规则。支持多分支条件判断(if/else_if/else)、并行(parallel)、逻辑取反(not)、持续(held)、区间(between)、相对调高/调低(op=inc|dec)、守卫(guard)、等待条件(wait_until)与条件结束恢复(on_exit='restore')。"
+                        "严禁依赖黑盒省电宏，请针对实际房间/设备与有人无人状态编排清晰透明的规则。"
+                    ),
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "name": {"type": "string"},
+                            "when": {
+                                "type": "object",
+                                "description": (
+                                    "条件节点：meter|climate|room_env|count_devices|member_in_room|presence|room_state|family_state|energy_state|"
+                                    "geofence_distance|lock_unlock|button_press|sleep_detect|window|at_time|sun_event|weekday|read_device|"
+                                    "and({items:[...]})|or({items:[...]})|not({item:...})|held({item:...,seconds:60})|between({item:...,min:20,max:26})。"
+                                    "数值型支持 op(GT|GTE|LT|LTE|EQ|NEQ) 与 value"
+                                ),
+                            },
+                            "actions": {
+                                "type": "array",
+                                "items": {
+                                    "type": "object",
+                                    "properties": {
+                                        "kind": {
+                                            "type": "string",
+                                            "enum": ["set_group", "set_device", "toggle_group", "toggle_device", "if", "parallel", "guard", "wait_until", "scene", "set_security", "set_room_policy", "cooldown", "wait", "notify"],
+                                        }
+                                    },
+                                    "required": ["kind"],
+                                },
+                                "description": (
+                                    "动作列表：set_group({scope,role,cap,op:'set|inc|dec',value}) | set_device({device_id,cap,op,value}) | "
+                                    "toggle_group/toggle_device | if({cond,then:[...],else_if:[{cond,then:[...]}],else:[...]}) | "
+                                    "parallel({a:[...],b:[...]}) | guard({cond}) | wait_until({cond,seconds}) | cooldown({seconds}) | wait({seconds}) | notify({text}) | scene({scene_id})"
+                                ),
+                            },
+                            "on_exit": {"type": "string", "enum": ["keep", "restore"]},
+                            "restore_delay": {"type": "number"},
+                            "manual_policy": {"type": "string", "enum": ["yield", "takeover"]},
+                            "enabled": {"type": "boolean"},
+                        },
+                        "required": ["name", "when", "actions"],
+                    },
+                },
+            },
+            {
+                "type": "function",
+                "function": {
+                    "name": "edit_studio_automation",
+                    "description": (
+                        "修改现有自动化规则：追加/替换动作（支持 if/else_if/else 多分支、parallel、guard、wait_until、set_group/set_device）、更新触发条件（支持 not/held/between）、重命名、启停或修改 on_exit='keep'|'restore'。"
+                        "修改前先调 list_scenes_and_automations 查 ID，不要擅自直接去操控已关闭的设备。"
+                    ),
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "rule_id": {"type": "string", "description": "要修改的自动化规则 ID"},
+                            "name": {"type": "string"},
+                            "enabled": {"type": "boolean"},
+                            "on_exit": {"type": "string", "enum": ["keep", "restore"]},
+                            "restore_delay": {"type": "number"},
+                            "manual_policy": {"type": "string", "enum": ["yield", "takeover"]},
+                            "update_when": {"type": "object"},
+                            "append_actions": {"type": "array", "items": {"type": "object"}},
+                            "replace_actions": {"type": "array", "items": {"type": "object"}},
+                        },
+                        "required": ["rule_id"],
+                    },
+                },
+            },
+            {
+                "type": "function",
+                "function": {
                     "name": "compose_automation",
                     "description": (
                         "创建并持久化一条自动化规则（当-如果-执行流程）。"
@@ -1624,13 +2517,45 @@ class HomeAgentHarness:
             {
                 "type": "function",
                 "function": {
+                    "name": "simulate_automation",
+                    "description": "在可回滚沙箱中模拟运行场景或自动化规则（可传入模拟小时/温度/湿度/照度/天气/存在状态），返回预期变更与守卫拦截",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "kind": {"type": "string", "enum": ["automations", "scenes"]},
+                            "target_id": {"type": "string"},
+                            "scenario": {"type": "object"},
+                        },
+                        "required": ["kind", "target_id"],
+                    },
+                },
+            },
+            {
+                "type": "function",
+                "function": {
+                    "name": "set_room_dnd",
+                    "description": "开启或关闭指定房间的睡眠免打扰护盾",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "room_id": {"type": "string"},
+                            "sleep": {"type": "boolean"},
+                        },
+                        "required": ["room_id", "sleep"],
+                    },
+                },
+            },
+            {
+                "type": "function",
+                "function": {
                     "name": "update_energy_config",
-                    "description": "修改家庭用电上限：功率上限W(threshold)、日预算上限kWh(daily_budget)",
+                    "description": "修改家庭用电上限：功率上限W(threshold)、日预算上限kWh(daily_budget)、长时运行阈值小时(hours)",
                     "parameters": {
                         "type": "object",
                         "properties": {
                             "threshold": {"type": "number"},
                             "daily_budget": {"type": "number"},
+                            "hours": {"type": "number"},
                         },
                     },
                 },
@@ -1639,13 +2564,16 @@ class HomeAgentHarness:
                 "type": "function",
                 "function": {
                     "name": "update_device_settings",
-                    "description": "调整设备底层模拟设置：断电来电恢复策略（off/restore/on）或故障模拟（none/offline/timeout）",
+                    "description": "调整设备设置：断电恢复(off/restore/on)、故障模拟(none/offline/timeout)、手动锁定(pin_manual)、迁移房间(room_id)或旋转角度(angle)",
                     "parameters": {
                         "type": "object",
                         "properties": {
                             "device_id": {"type": "string"},
                             "power_on_behavior": {"type": "string", "enum": ["off", "restore", "on"]},
                             "sim_fault": {"type": "string", "enum": ["none", "offline", "timeout"]},
+                            "pin_manual": {"type": "boolean"},
+                            "room_id": {"type": "string"},
+                            "angle": {"type": "number"},
                         },
                         "required": ["device_id"],
                     },
@@ -1701,7 +2629,7 @@ class HomeAgentHarness:
                     "2) **正文极度精简**：最终 text 回复限 **1 句、40 字以内**，绝不写流水账；可用 `**加粗**` 突出关键结果。\n"
                     "3) **结构化优先 UI 卡片**：查日志用 `present_ui_card(kind='timeline')`，对比/统计用 `kind='metrics'`，追问建议用 `kind='actions'`。\n"
                     "4) **安全与手动优先**：门锁/摄像头/全屋离家自动进二次确认，非明确要求勿覆盖 `manual_override` 设备；房间访客隔离统一用 `set_room_privacy`；物理传感器为只读条件源（`query_devices(category='sensor')`）。\n"
-                    "5) **单一规则中心**：家里所有自动行为（照明、空调、湿度、净化、窗帘）均由可见的「自动化」与「场景」统一驱动，无隐藏暗箱。新建场景用 `compose_scene`，新建规则用 `compose_automation`（支持 AND/OR 与 IF/ELSE）；修改前先调 `list_scenes_and_automations` 查 ID。"
+                    "5) **单一规则中心**：新建/修改 Studio 自动化优先用 `create_studio_automation` / `edit_studio_automation`（支持 `if/else_if/else` 多分支、`parallel`、`not`、`held`、`between`、`guard`、`wait_until`、`op=inc|dec`、`on_exit='restore'`）。**严禁偷懒用黑盒省电宏**——编写省电/联动自动化时，必须先查清当前各房有人/无人状态与实际亮着/高耗电设备，再用 `if` 分支精准编排（例如：无人房间关闭空调/地暖/灯光，有人房间空调调高 2°C、灯光调暗 20%）。修改前先调 `list_scenes_and_automations` 查 ID，不要擅自直接去操控已关闭的设备。用电上限/预算用 `update_energy_config`（不含电价）。"
                 ),
             },
         ]
@@ -1784,7 +2712,7 @@ class HomeAgentHarness:
                         "pending_high_risk": tools.pending_high_risk,
                         "pending_scene_requests": tools.pending_scene_requests,
                         "high_risk_reasons": tools.high_risk_reasons,
-                        "ui_widgets": tools.ui_widgets,
+                        "ui_widgets": tools.pruned_widgets(),
                         "llm_usage": usage_acc,
                         "reply": reply,
                         "explanation": f"外部大模型工具编排完成：{reply}",
@@ -1802,14 +2730,15 @@ class HomeAgentHarness:
                             envs = tools.get_home_environment()
                             hh = tools.get_household_state()
                             obs = {"rooms": envs, **hh}
-                            tools.add_trace("probe", "读取各房与家庭状态", f"共 {len(envs)} 个房间 · 模式 {hh['mode']}")
+                            mode_cn = {"normal": "日常", "sleep": "睡眠", "away": "离家", "arriving": "快到家"}.get(str(hh.get("mode", "")), str(hh.get("mode", "")))
+                            tools.add_trace("probe", "查看房间与家庭状态", f"{len(envs)} 个房间 · {mode_cn}")
                         elif fn == "query_devices":
                             obs = tools.query_devices(
                                 room_id=args.get("room_id"),
                                 category=args.get("category"),
                                 only_on=bool(args.get("only_on", False)),
                             )
-                            tools.add_trace("probe", "检索家庭设备", f"匹配 {len(obs)} 台设备")
+                            tools.add_trace("probe", "查看设备状态", f"{len(obs)} 台设备")
                         elif fn == "inspect_room_camera":
                             obs = tools.inspect_room_camera(args.get("room_id", "living"), camera_b64)
                             tools.add_trace("probe", f"巡检{obs['room_name']}镜头", f"亮度 {obs['luma']} ({obs['perceived']})", room_id=obs["room_id"])
@@ -1833,7 +2762,7 @@ class HomeAgentHarness:
                             )
                         elif fn == "list_scenes_and_automations":
                             obs = tools.list_scenes_and_automations()
-                            tools.add_trace("probe", "读取现有场景与自动化", f"{len(obs['scenes'])} 个场景 · {len(obs['automations'])} 条规则")
+                            tools.add_trace("probe", "读取场景与规则", f"{len(obs['scenes'])} 个场景 · {len(obs['automations'])} 条规则")
                         elif fn == "set_room_privacy":
                             obs = tools.set_room_privacy(
                                 room_id=str(args.get("room_id", "")),
@@ -1850,6 +2779,28 @@ class HomeAgentHarness:
                                 security=str(args.get("security", "none")),
                                 scene_id=args.get("scene_id"),
                                 auto_trigger=args.get("auto_trigger"),
+                            )
+                        elif fn == "create_studio_automation":
+                            obs = tools.create_studio_automation(
+                                name=str(args.get("name", "新自动化")),
+                                when=args.get("when") if isinstance(args.get("when"), dict) else {},
+                                actions=args.get("actions") if isinstance(args.get("actions"), list) else [],
+                                on_exit=str(args.get("on_exit", "keep")),
+                                restore_delay=int(args.get("restore_delay") or 0),
+                                manual_policy=str(args.get("manual_policy", "yield")),
+                                enabled=bool(args.get("enabled", True)),
+                            )
+                        elif fn == "edit_studio_automation":
+                            obs = tools.edit_studio_automation(
+                                rule_id=str(args.get("rule_id", "")),
+                                append_actions=args.get("append_actions"),
+                                replace_actions=args.get("replace_actions"),
+                                update_when=args.get("update_when"),
+                                name=args.get("name"),
+                                on_exit=args.get("on_exit"),
+                                restore_delay=args.get("restore_delay"),
+                                manual_policy=args.get("manual_policy"),
+                                enabled=args.get("enabled"),
                             )
                         elif fn == "compose_automation":
                             obs = tools.compose_automation(
@@ -1886,6 +2837,17 @@ class HomeAgentHarness:
                                 kind=str(args.get("kind", "automations")),
                                 target_id=str(args.get("target_id", "")),
                             )
+                        elif fn == "simulate_automation":
+                            obs = tools.simulate_automation(
+                                kind=str(args.get("kind", "automations")),
+                                target_id=str(args.get("target_id", "")),
+                                scenario=args.get("scenario"),
+                            )
+                        elif fn == "set_room_dnd":
+                            obs = tools.set_room_dnd(
+                                room_id=str(args.get("room_id", "")),
+                                sleep=bool(args.get("sleep", True)),
+                            )
                         elif fn == "update_energy_config":
                             obs = tools.update_energy_config(**args)
                         elif fn == "update_device_settings":
@@ -1893,6 +2855,9 @@ class HomeAgentHarness:
                                 device_id=str(args.get("device_id", "")),
                                 power_on_behavior=args.get("power_on_behavior"),
                                 sim_fault=args.get("sim_fault"),
+                                pin_manual=args.get("pin_manual"),
+                                room_id=args.get("room_id"),
+                                angle=args.get("angle"),
                             )
                         else:
                             obs = {"error": "unknown_tool"}
@@ -1908,7 +2873,7 @@ class HomeAgentHarness:
                     "pending_high_risk": tools.pending_high_risk,
                     "pending_scene_requests": tools.pending_scene_requests,
                     "high_risk_reasons": tools.high_risk_reasons,
-                    "ui_widgets": tools.ui_widgets,
+                    "ui_widgets": tools.pruned_widgets(),
                     "llm_usage": usage_acc,
                     "reply": "已完成多步工具编排控制。",
                     "explanation": "外部大模型工具编排完成（达到单次最大步数上限）。",
@@ -1923,7 +2888,7 @@ class HomeAgentHarness:
                     "pending_high_risk": tools.pending_high_risk,
                     "pending_scene_requests": tools.pending_scene_requests,
                     "high_risk_reasons": tools.high_risk_reasons,
-                    "ui_widgets": tools.ui_widgets,
+                    "ui_widgets": tools.pruned_widgets(),
                     "llm_usage": usage_acc,
                     "reply": "已完成已下发步骤的控制。",
                     "explanation": "外部大模型工具编排完成。",

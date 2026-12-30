@@ -124,19 +124,15 @@ export const api = (() => {
     loginGuestPin: (pin) => request('/login', 'POST', { pin }),
     switchRole: () => signIn(true),
     reauthenticate: () => signIn(false),
-    status: () => request('/status'),
     types: () => api('/types'),
     registerType: (body) => api('/types', 'POST', body),
+    deleteType: (code) => api('/types/' + encodeURIComponent(code), 'DELETE'),
     getLlmConfig: () => request('/llm/config'),
     saveLlmConfig: (body) => request('/llm/config', 'PUT', body),
     listLlmModels: (body = {}) => request('/llm/models', 'POST', body),
     testLlmConfig: () => request('/llm/test', 'POST', {}),
     getEnergyConfig: (key) => request(resource(key, '/energy/config')),
-    saveEnergyConfig: (key, body) => request(resource(key, '/energy/config'), 'PUT', body),
-    getStudio: (key) => request(resource(key, '/studio')),
     get: (key, since) => api(resource(key, since ? '?since=' + encodeURIComponent(since) : '')),
-    save: (key, plan, rev, replace = false, force = false) =>
-      api(resource(key), 'PUT', { plan, rev, replace, force }),
     importPreview: (key, format, content, mode = 'merge') =>
       api(resource(key, '/import/preview'), 'POST', { format, content, mode }),
     importBatch: (key, format, content, mode = 'merge') =>
@@ -145,22 +141,13 @@ export const api = (() => {
     exportJsonUrl: (key) => `/api/plans/${encodeURIComponent(key)}/export?format=json&download=1`,
     addDevice: (key, body) => api(resource(key, '/devices'), 'POST', body),
     updateDevice: (key, id, body) => api(resource(key, '/devices/' + encodeURIComponent(id)), 'PUT', body),
-    scene: async (key, mode, opts: Record<string, any> = {}) => {
-      if (opts.preview && opts.draft) {
-        const result = await api(
-          resource(key, '/scenes/' + encodeURIComponent(mode) + '/trigger'),
-          'POST',
-          opts,
-        );
-        return result.snapshot ?? result;
-      }
-      return api(resource(key, '/scene'), 'POST', { mode, ...opts });
-    },
+    saveWalls: (key, walls) => api(resource(key, '/walls'), 'PUT', { walls }),
+    scene: (key, mode, opts: Record<string, any> = {}) =>
+      api(resource(key, '/scene'), 'POST', { mode, ...opts }),
     exitScene: (key, id) => api(resource(key, '/scenes/' + encodeURIComponent(id) + '/exit'), 'POST', {}),
     saveScene: (key: string, body: { id: string; name: string; group_actions?: SceneGroup[] }) =>
       api(resource(key, '/scenes'), 'POST', body),
     deleteScene: (key, id) => api(resource(key, '/scenes/' + encodeURIComponent(id)), 'DELETE'),
-    listAutomations: (key) => api(resource(key, '/automations')),
     upsertAutomation: (key: string, payload: RuleDraft) =>
       api(resource(key, '/automations'), 'POST', payload),
     deleteAutomation: (key, id) => api(resource(key, '/automations/' + encodeURIComponent(id)), 'DELETE'),
@@ -205,5 +192,6 @@ export const api = (() => {
     dismissInspection: (key) => api(resource(key, '/inspect/dismiss'), 'POST', {}),
     lookupPairing: (code, latest = false) =>
       request('/pairing/lookup?' + (latest ? 'latest=1' : 'code=' + encodeURIComponent(code))),
+    issuePairingDevice: (body) => request('/pairing/devices', 'POST', body),
   };
 })();

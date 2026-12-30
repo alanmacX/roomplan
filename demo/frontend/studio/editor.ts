@@ -214,7 +214,7 @@ export function catalog(data: Data) {
   add(
     'geofence_distance',
     amber,
-    '%1 距家距离 %2 %3 米 · %4',
+    '%1 距家距离 %2 %3 米 %4',
     [
       drop('WHO', whoAnyAll),
       drop('OP', [
@@ -298,7 +298,32 @@ export function catalog(data: Data) {
     ],
     reporter,
   );
-  add('presence', sky, '%1 有人', [drop('ROOM', roomOptions)], bool);
+  add('room_env', sky, '%1 的 %2', [
+    drop('ROOM', data.rooms),
+    drop(
+      'KEY',
+      labels({
+        temp: '房间温度 °C',
+        humidity: '房间湿度 %',
+        lux: '房间照度 lx',
+        co2: '二氧化碳 ppm',
+      }),
+    ),
+  ], num);
+  add(
+    'member_in_room',
+    sky,
+    '%1 在 %2',
+    [drop('WHO', whoAny), drop('ROOM', roomOptions)],
+    bool,
+  );
+  add(
+    'presence',
+    sky,
+    '%1 有人',
+    [drop('ROOM', roomOptions)],
+    bool,
+  );
   add(
     'room_state',
     sky,
@@ -320,7 +345,7 @@ export function catalog(data: Data) {
   add(
     'meter',
     sky,
-    '%1 · %2',
+    '%1 %2',
     [
       drop('ID', [['全屋', '*'], ...Object.values<any>(data.devices).map((d) => [d.name, d.id])]),
       drop(
@@ -371,17 +396,22 @@ export function catalog(data: Data) {
 
   // --- Device & System Actions ---
   add('device_multi', emerald, '控制 %1', [drop('ID', writable)], action);
+  const valueOps = [
+    ['设为', 'set'],
+    ['调高', 'inc'],
+    ['调低', 'dec'],
+  ];
   add(
     'set_device',
     emerald,
-    '设置 %1 的 %2 为 %3',
-    [drop('ID', writable), drop('CAP', caps), input('VALUE')],
+    '设置 %1 的 %2 %3 %4',
+    [drop('ID', writable), drop('CAP', caps), drop('OP', valueOps), input('VALUE')],
     action,
   );
   const scopes = labels({
     whole_home: '全屋',
     public: '所有公共区',
-    public_main: '公共活动区 · 不含走廊',
+    public_main: '公共活动区（不含走廊）',
     rest: '所有卧室',
     work: '书房/工作区',
     corridor: '玄关与走廊',
@@ -406,10 +436,24 @@ export function catalog(data: Data) {
     mode: '运行模式',
   });
   add(
+    'count_devices',
+    sky,
+    '%1 %2 开启数量',
+    [drop('SCOPE', scopes), drop('ROLE', roles)],
+    num,
+  );
+  add(
     'set_group',
     emerald,
-    '%1 %2 · %3 设为 %4',
-    [drop('SCOPE', scopes), drop('ROLE', roles), drop('CAP', groupCaps), input('VALUE')],
+    '%1 %2 %3 %4 %5',
+    [drop('SCOPE', scopes), drop('ROLE', roles), drop('CAP', groupCaps), drop('OP', valueOps), input('VALUE')],
+    action,
+  );
+  add(
+    'toggle_group',
+    emerald,
+    '切换 %1 %2 开关',
+    [drop('SCOPE', scopes), drop('ROLE', roles)],
     action,
   );
   add('toggle_device', emerald, '切换 %1 开关', [drop('ID', writable)], action);
@@ -491,7 +535,8 @@ export function catalog(data: Data) {
     action,
   );
   add('wait', violet, '等待 %1 秒', [input('SECONDS', 'Number')], action);
-  add('wait_until', violet, '等到 %1 · 最多等 %2 秒', [input('IF', 'Boolean'), seconds(300)], action);
+  add('wait_until', violet, '等到 %1，最多等 %2 秒', [input('IF', 'Boolean'), seconds(300)], action);
+  add('cooldown', violet, '距上次执行不足 %1 秒则跳过', [seconds(300)], action);
   add('guard', violet, '若 %1 不满足则停止', [input('IF', 'Boolean')], action);
   add('parallel', violet, '同时执行 %1 %2', [slot('A'), slot('B')], action);
 

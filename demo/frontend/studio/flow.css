@@ -28,13 +28,10 @@
 .flow .cat-data { --c: var(--cat-data); }
 .flow .cat-var { --c: var(--cat-var); }
 
-.timeline,
-.palette {
+.timeline {
   overflow: auto;
   scrollbar-width: thin;
   scrollbar-color: var(--glass-border-strong) transparent;
-}
-.timeline {
   padding: 2px 4px 36px 2px;
   min-width: 0;
 }
@@ -53,10 +50,6 @@
   border-radius: var(--r-card);
   box-shadow: var(--elev-card);
   transition: background-color 0.15s ease, box-shadow 0.15s ease, opacity 0.15s ease;
-}
-:root[data-theme='day'] .step {
-  background: var(--glass-card);
-  box-shadow: var(--elev-card);
 }
 .step.is-root {
   background: color-mix(in srgb, var(--glass-card) 115%, #ffffff0d);
@@ -266,14 +259,46 @@
   flex-wrap: wrap;
   gap: 4px;
   max-width: 100%;
-  border-radius: 9px;
-  padding: 1px 2px;
+  border-radius: 10px;
+  padding: 2px 6px;
+  --chip-c: var(--cat-condition);
+  background: color-mix(in srgb, var(--chip-c) 11%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--chip-c) 26%, transparent);
   transition: background-color 0.14s ease, box-shadow 0.14s ease;
 }
-.expr-chip:not(.is-op):hover,
-.expr-chip:not(.is-op):focus-within {
-  background: color-mix(in srgb, var(--glass-pill) 78%, transparent);
-  box-shadow: 0 0 0 1px color-mix(in srgb, var(--glass-border-strong) 80%, transparent);
+.expr-chip[draggable='true'] {
+  cursor: grab;
+}
+.expr-chip[draggable='true']:active {
+  cursor: grabbing;
+}
+.expr-chip.expr-tone-sensor { --chip-c: #38bdf8; }
+.expr-chip.expr-tone-trigger { --chip-c: #f59e0b; }
+.expr-chip.expr-tone-logic { --chip-c: #8b5cf6; }
+.expr-chip.expr-tone-logic.expr-d1 { --chip-c: #f59e0b; }
+.expr-chip.expr-tone-logic.expr-d2 { --chip-c: #06b6d4; }
+.expr-chip.expr-tone-logic.expr-d3 { --chip-c: #ec4899; }
+.expr-chip.expr-tone-math { --chip-c: #10b981; }
+.expr-chip.expr-tone-var { --chip-c: #ec4899; }
+.expr-chip.expr-tone-lit {
+  padding: 0 2px;
+  background: transparent;
+  box-shadow: none;
+}
+:root[data-theme='day'] .expr-chip:not(.expr-tone-lit) {
+  background: color-mix(in srgb, var(--chip-c) 9%, #ffffff);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--chip-c) 28%, transparent);
+}
+.expr-chip:not(.expr-tone-lit):hover:not(:has(.expr-chip:hover)),
+.expr-chip:not(.expr-tone-lit):focus-within:not(:has(.expr-chip:focus-within)) {
+  background: color-mix(in srgb, var(--chip-c) 17%, transparent);
+  box-shadow: inset 0 0 0 1.25px color-mix(in srgb, var(--chip-c) 52%, transparent);
+}
+:root[data-theme='night'] .step-actions {
+  opacity: 0.58;
+}
+:root[data-theme='night'] .drag-handle {
+  opacity: 0.52;
 }
 .expr-del-btn {
   display: inline-grid;
@@ -281,20 +306,22 @@
   width: 0;
   height: 16px;
   padding: 0;
-  margin: 0;
+  margin-left: 0;
+  overflow: hidden;
   border-radius: 50%;
   background: rgba(239, 68, 68, 0.16);
   color: var(--glass-danger-ink, #dc2626);
   opacity: 0;
-  overflow: hidden;
+  transform: scale(0.76);
   pointer-events: none;
-  transition: width 0.14s ease, opacity 0.14s ease, margin-left 0.14s ease, background-color 0.14s ease;
+  transition: width 0.14s ease, margin-left 0.14s ease, opacity 0.14s ease, transform 0.16s var(--ease-spring), background-color 0.14s ease;
 }
-.expr-chip:hover > .expr-del-btn,
-.expr-chip:focus-within > .expr-del-btn {
+.expr-chip:hover:not(:has(.expr-chip:hover)) > .expr-del-btn,
+.expr-chip:focus-within:not(:has(.expr-chip:focus-within)) > .expr-del-btn {
   width: 16px;
-  margin-left: 2px;
+  margin-left: 1px;
   opacity: 0.92;
+  transform: scale(1);
   pointer-events: auto;
 }
 .expr-del-btn:hover {
@@ -342,6 +369,28 @@
   align-items: center;
   gap: 5px;
   flex-wrap: wrap;
+  border-radius: 9px;
+  padding: 1px 3px;
+  transition: background-color 0.12s ease, box-shadow 0.12s ease;
+}
+.smart-val.slot-drop-hot {
+  background: color-mix(in srgb, var(--glass-link) 18%, transparent);
+  outline: 1.5px dashed var(--glass-link);
+  outline-offset: 1px;
+}
+.compare-smart .auto-unit-badge {
+  font-weight: 600;
+  font-size: 0.72rem;
+  color: var(--glass-link);
+  margin-left: -1px;
+}
+.flow .token.op-rel-select {
+  background: color-mix(in srgb, var(--cat-action) 20%, transparent);
+  color: #34d399;
+  font-weight: 600;
+}
+:root[data-theme='day'] .flow .token.op-rel-select {
+  color: #047857;
 }
 .smart-toggle {
   height: 25px;
@@ -478,10 +527,6 @@
   background: var(--glass-surface);
   box-shadow: none;
 }
-:root[data-theme='day'] .nested .step {
-  background: var(--glass-surface);
-  box-shadow: none;
-}
 .divider {
   display: flex;
   align-items: center;
@@ -606,34 +651,48 @@
   border-radius: 999px;
   border: 1px dashed var(--glass-border-strong);
 }
+/* Crisp non-shifting drop insertion bars on step cards */
+.step.drop-before::before,
+.step.drop-after::after {
+  content: '';
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  height: 3px;
+  border-radius: 999px;
+  background: var(--glass-link);
+  box-shadow: 0 0 8px color-mix(in srgb, var(--glass-link) 65%, transparent);
+  pointer-events: none;
+  z-index: 6;
+}
+.step.drop-before::before {
+  top: -7px;
+}
+.step.drop-after::after {
+  bottom: -7px;
+}
 .dragging-stmt .joint {
-  height: 26px;
-  margin: 3px 0;
-}
-.dragging-stmt .joint::before {
-  display: none;
-}
-.dragging-stmt .joint .joint-pill {
-  opacity: 0.88;
-  border: 1px dashed color-mix(in srgb, var(--glass-link) 58%, transparent);
-  background: color-mix(in srgb, var(--glass-link) 10%, transparent);
-  color: var(--glass-link);
+  height: 14px;
+  margin: 0;
 }
 .dragging-stmt .joint.tail {
   width: 100%;
-  height: 38px;
+  height: 36px;
 }
 .dragging-stmt .joint.tail .joint-pill {
   width: 100%;
-  height: 36px;
+  height: 34px;
   border-radius: var(--r-card);
+  border: 1px dashed color-mix(in srgb, var(--glass-link) 58%, transparent);
+  background: color-mix(in srgb, var(--glass-link) 10%, transparent);
+  color: var(--glass-link);
 }
 .dragging-stmt .joint.vacant {
   border-radius: 10px;
   border: 1px dashed var(--glass-border-strong);
 }
 .dragging-stmt .joint.drop-hot {
-  height: 32px;
+  height: 28px;
   border-radius: 10px;
   background: color-mix(in srgb, var(--glass-link) 18%, transparent);
   border: 1.5px dashed var(--glass-link);
@@ -642,7 +701,8 @@
   border: 0;
   background: transparent;
 }
-.dragging-expr .operand {
+.dragging-expr .operand,
+.dragging-expr .smart-val {
   padding: 2px 6px;
   border-radius: 9px;
   border: 1px dashed color-mix(in srgb, var(--glass-link) 50%, transparent);
@@ -652,12 +712,19 @@
   border-color: var(--glass-link);
   color: var(--glass-link);
 }
-.operand.slot-drop-hot {
+.operand.slot-drop-hot,
+.operand.drag-over,
+.slotpick-empty.drag-over {
   padding: 2px 7px;
   border-radius: 10px;
   border: 1.5px dashed var(--glass-link) !important;
   background: color-mix(in srgb, var(--glass-link) 18%, transparent) !important;
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--glass-link) 22%, transparent);
+}
+.operand.drop-ready,
+.slotpick-empty.drop-ready {
+  border-color: color-mix(in srgb, var(--glass-link) 55%, transparent);
+  background: color-mix(in srgb, var(--glass-link) 8%, transparent);
 }
 .palette-seg {
   display: grid;
@@ -889,6 +956,9 @@
   font-weight: 700;
   padding: 12px 2px 5px;
   user-select: none;
+}
+.palette summary svg {
+  transition: transform 0.16s var(--ease-spring);
 }
 .palette details[open] summary svg {
   transform: rotate(90deg);

@@ -205,10 +205,10 @@ const format = (v: number) =>
             v-for="(b, i) in bars"
             :class="{ active: b === selected }"
             v-hint
-            :aria-label="b.day + ' · ' + format(b.kwh) + ' kWh'"
+            :aria-label="b.day + ' ' + format(b.kwh) + ' kWh'"
             @click="inspect = b.day"
           >
-            <i :style="{ height: (100 * b.kwh) / peak + '%' }"></i
+            <i :style="{ transform: 'scaleY(' + Math.max(0.015, b.kwh / peak) + ')' }"></i
             ><small v-if="i % 3 === 0 || (i === bars.length - 1 && i % 3 !== 1)">{{
               period === 2 ? b.day.slice(5, 7) : b.day.slice(5)
             }}</small>
@@ -232,7 +232,7 @@ const format = (v: number) =>
           <span>今日预算进度</span>
           <b>{{ format(data.total?.kwh ?? 0) }} / {{ format(cfgBudget) }} kWh（{{ budgetPct }}%）</b>
         </div>
-        <div class="energy-budget-track"><i :class="{ over: overBudget }" :style="{ width: budgetPct + '%' }"></i></div>
+        <div class="energy-budget-track"><i :class="{ over: overBudget }" :style="{ transform: 'scaleX(' + Math.min(1, Math.max(0, budgetPct / 100)) + ')' }"></i></div>
       </div>
       <div class="energy-cfg-grid">
         <label class="energy-field"><span>功率上限 (W)</span><input type="number" min="100" max="25000" step="100" v-model.number="cfgThreshold" @input="cfgDirty = true" /></label>
@@ -255,7 +255,7 @@ const format = (v: number) =>
             >
           </div>
           <div v-if="d.alerts.length" class="alert">
-            <TriangleAlert :size="12" />{{ d.alerts.join(' · ') }}
+            <TriangleAlert :size="12" />{{ d.alerts.join(' ') }}
           </div>
         </div>
         <span>{{ format(d.watts) }}</span><span>{{ format(d.kwh) }}</span>
@@ -410,10 +410,13 @@ strong,
   bottom: 0;
   left: 19%;
   width: 62%;
+  height: 100%;
+  transform-origin: bottom center;
   border-radius: 4px;
   background: var(--glass-sub);
   min-height: 2px;
   opacity: 0.5;
+  transition: transform 0.28s var(--ease-spring), opacity 0.16s ease, background-color 0.16s ease;
 }
 .active i,
 .plot button:hover i {
@@ -546,10 +549,12 @@ strong,
 }
 .energy-budget-track i {
   display: block;
+  width: 100%;
   height: 100%;
+  transform-origin: left center;
   border-radius: 999px;
   background: linear-gradient(90deg, #10b981, #f59e0b);
-  transition: width 0.25s ease;
+  transition: transform 0.28s var(--ease-spring);
 }
 .energy-budget-track i.over {
   background: linear-gradient(90deg, #f59e0b, #ef4444);
@@ -582,26 +587,6 @@ strong,
 .energy-field input:focus {
   outline: none;
   box-shadow: inset 0 0 0 1.5px var(--glass-link);
-}
-form {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 12px;
-  position: sticky;
-  top: 0;
-  z-index: 2;
-  background: var(--glass-card);
-  padding: 16px;
-  border-radius: var(--r-card);
-  box-shadow: var(--elev-card);
-  backdrop-filter: blur(40px);
-}
-input:not([type='checkbox']) {
-  width: 84px;
-}
-p {
-  margin: 0;
 }
 @media (min-width: 560px) and (max-width: 690px) {
   .overview {
@@ -652,9 +637,6 @@ p {
   .identity {
     grid-column: 1/-1;
     flex-wrap: wrap;
-  }
-  .device > svg {
-    display: none;
   }
   .device > span {
     text-align: left;

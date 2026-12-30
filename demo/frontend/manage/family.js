@@ -152,7 +152,7 @@ export function createFamilyView({ ctx, state, esc, getRooms, getItems = () => [
                     <span class="mg-badge muted">${esc(zoneLbl)}</span>
                     ${isPrivate ? '<span class="mg-badge info">隐私</span>' : ''}
                   </div>
-                  <div class="mg-asset-sub">${esc(subParts.join(' · '))}</div>
+                  <div class="mg-asset-sub">${subParts.map(p => `<span>${esc(p)}</span>`).join('')}</div>
                 </div>
               </div>
               <div class="mg-asset-acts">
@@ -213,9 +213,6 @@ export function createFamilyView({ ctx, state, esc, getRooms, getItems = () => [
       </div>`;
   }
 
-  // ---------------------------------------------------------------------------
-  // Tab 5: 访客（通行证 + 一次性审批）
-  // ---------------------------------------------------------------------------
   const getMembers = () => {
     const snap = ctx.getSnapshot();
     return snap?.role !== 'guest' && Array.isArray(snap?.members) ? snap.members : [];
@@ -327,7 +324,10 @@ export function createFamilyView({ ctx, state, esc, getRooms, getItems = () => [
               </div>
               <div class="mg-pe-inline">
                 <span class="mg-muted">空调风速</span>
-                <div class="mg-inline-pills">${['静音', '自动', '强风'].map(v => pickPill('ac_fan', v, v)).join('')}</div>
+                <div class="mg-inline-pills">${(() => {
+                  const normFan = draft.ac_fan === '低风' ? '静音' : ['静音', '自动', '强风'].includes(draft.ac_fan) ? draft.ac_fan : '自动';
+                  return ['静音', '自动', '强风'].map(v => `<button type="button" class="mg-mini-pill ${normFan === v ? 'is-on' : ''}" data-mf-pick="ac_fan:${esc(v)}" aria-pressed="${normFan === v}">${esc(v)}</button>`).join('');
+                })()}</div>
               </div>
               <div class="mg-pe-inline">
                 <span class="mg-muted">灯光色温</span>
@@ -404,14 +404,8 @@ export function createFamilyView({ ctx, state, esc, getRooms, getItems = () => [
               <div class="mg-my-info">
                 <div class="mg-asset-title">
                   <strong>${esc(current.name)}</strong>
-                  <span class="mg-badge ${statusMeta(current).tone}">${statusMeta(current).status}</span>
                 </div>
-                <p class="mg-muted">专属卧室 · ${esc(roomName(current.bedroom_id))}</p>
-                <div class="mg-member-tags">
-                  <span class="mg-tag">日 ${temp(current.pref_temp, 25)}°C / 睡 ${temp(current.sleep_temp, 26)}°C</span>
-                  <span class="mg-tag">${esc(current.light_temp || '自然光')} ${current.light_level ?? 75}%</span>
-                  <span class="mg-tag">作息 ${esc(current.bedtime || '23:00')}–${esc(current.waketime || '07:30')}</span>
-                </div>
+                <p class="mg-my-room"><span>专属卧室</span><strong>${esc(roomName(current.bedroom_id))}</strong></p>
               </div>
             </div>
           `}
@@ -432,7 +426,6 @@ export function createFamilyView({ ctx, state, esc, getRooms, getItems = () => [
                 <div class="mg-peer-info">
                   <div class="mg-asset-title">
                     <strong>${esc(mb.name)}</strong>
-                    <span class="mg-badge ${st.tone}">${st.status}</span>
                   </div>
                   <span class="mg-muted">${esc(roomName(mb.bedroom_id))}</span>
                 </div>
@@ -495,8 +488,8 @@ export function createFamilyView({ ctx, state, esc, getRooms, getItems = () => [
         <section class="mg-card mg-pass-active">
           <div class="mg-card-head">
             <div>
-              <h4>${esc(gp.label)} · 生效中</h4>
-              <p class="mg-muted">有效至 ${esc(expStr)} · Wi-Fi ${esc(gp.wifi_note || '未填写')}</p>
+              <h4>${esc(gp.label)} <span class="mg-guest-live">生效中</span></h4>
+              <p class="mg-muted mg-guest-meta"><span>有效至 <strong>${esc(expStr)}</strong></span><span>Wi-Fi <strong>${esc(gp.wifi_note || '未填写')}</strong></span></p>
             </div>
             <div class="mg-asset-acts">
               <button type="button" class="mg-act-btn" data-gp-try-pin="${esc(gp.pin)}">用此口令体验</button>
@@ -520,9 +513,9 @@ export function createFamilyView({ ctx, state, esc, getRooms, getItems = () => [
           <div class="mg-card-head"><h4>发放临时通行证</h4></div>
           <div class="mg-nearby-grid">
             ${[
-              ['party', '聚会卡', '4 小时 · 公共区'],
-              ['stay', '留宿卡', '2 天 · 公共区与客房'],
-              ['service', '家政卡', '2 小时 · 仅照明窗帘']
+              ['party', '聚会卡', '4 小时 公共区'],
+              ['stay', '留宿卡', '2 天 公共区与客房'],
+              ['service', '家政卡', '2 小时 仅照明窗帘']
             ].map(([k, title, sub]) => `
               <button type="button" class="mg-nearby-card ${state.gpPreset === k ? 'is-selected' : ''}" data-gp-preset="${k}">
                 <strong>${title}</strong>

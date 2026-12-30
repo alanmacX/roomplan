@@ -1,4 +1,3 @@
-import { glassHint } from './frontend/core/glassHint.ts';
 import { createAssistantCards } from './frontend/assistant/cards.js';
 import { createDevicePanel } from './frontend/spatial/devices.js';
 import { createNotifications } from './frontend/spatial/notifications.js';
@@ -20,6 +19,8 @@ import { SHORT_ROOM, categories, ICONS } from './frontend/spatial/icons.js';
   let activeTrigger = null;
   let memberDockOpen = false;
   let guestReqPickerOpen = false;
+  let lastGuestBannerSig = '';
+  let prevGuestReqOpen = false;
   let lastHeroSig = '';
 
   function setMemberDockOpen(open) {
@@ -31,7 +32,13 @@ import { SHORT_ROOM, categories, ICONS } from './frontend/spatial/icons.js';
   }
 
   function closeMenu() {
-    if (activePopover) { activePopover.remove(); activePopover = null; }
+    if (activePopover) {
+      const stale = activePopover;
+      activePopover = null;
+      stale.classList.add('is-leaving');
+      stale.style.pointerEvents = 'none';
+      setTimeout(() => stale.remove(), 140);
+    }
     if (activeTrigger) { activeTrigger.setAttribute('aria-expanded', 'false'); activeTrigger = null; }
   }
 
@@ -105,14 +112,13 @@ import { SHORT_ROOM, categories, ICONS } from './frontend/spatial/icons.js';
     if (host && host !== node.parentNode) host.append(node);
     node.textContent = msg;
     node.classList.toggle('is-bad', Boolean(bad));
-    if (!node.hidden) {
-      node.style.animation = 'none';
-      void node.offsetWidth;
-      node.style.animation = '';
-    }
     node.hidden = false;
+    // Trigger CSS enter transition cleanly even when updating an already-visible toast
+    node.classList.remove('is-visible');
+    void node.offsetWidth;
+    node.classList.add('is-visible');
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => { node.hidden = true; }, 2400);
+    toastTimer = setTimeout(() => { node.classList.remove('is-visible'); }, 2400);
   }
 
   function syncSlidingPills(scope = document) {
@@ -178,8 +184,9 @@ import { SHORT_ROOM, categories, ICONS } from './frontend/spatial/icons.js';
     scanHome.add(thresholds, scanObjects);
     const customHome = new T.Group();
     customHome.visible = false;
+    const customWallsGroup = new T.Group();
     const deviceNodesGroup = new T.Group();
-    scene.add(scanHome, customHome, deviceNodesGroup);
+    scene.add(scanHome, customHome, customWallsGroup, deviceNodesGroup);
 
     // Studio PMREM & PBR LED Bulb
     const decode = (s, K) => new K(Uint8Array.from(atob(s), ch => ch.charCodeAt(0)).buffer);
@@ -274,19 +281,25 @@ import { SHORT_ROOM, categories, ICONS } from './frontend/spatial/icons.js';
       const ctx = c.getContext('2d');
 
       ctx.save();
-      ctx.shadowColor = 'rgba(15, 23, 42, 0.34)';
-      ctx.shadowBlur = 14;
-      ctx.shadowOffsetY = 4;
+      if (isOn) {
+        ctx.shadowColor = accent;
+        ctx.shadowBlur = 18;
+        ctx.shadowOffsetY = 3;
+      } else {
+        ctx.shadowColor = 'rgba(15, 23, 42, 0.24)';
+        ctx.shadowBlur = 10;
+        ctx.shadowOffsetY = 3;
+      }
       ctx.beginPath();
-      ctx.arc(96, 96, 74, 0, Math.PI * 2);
-      ctx.fillStyle = isOn ? accent : 'rgba(44, 54, 68, 0.86)';
+      ctx.arc(96, 96, 72, 0, Math.PI * 2);
+      ctx.fillStyle = isOn ? accent : 'rgba(38, 49, 64, 0.72)';
       ctx.fill();
       ctx.restore();
 
       ctx.beginPath();
-      ctx.arc(96, 96, 74, 0, Math.PI * 2);
-      ctx.strokeStyle = isOn ? '#ffffff' : 'rgba(255, 255, 255, 0.9)';
-      ctx.lineWidth = 7;
+      ctx.arc(96, 96, 72, 0, Math.PI * 2);
+      ctx.strokeStyle = isOn ? '#ffffff' : 'rgba(255, 255, 255, 0.68)';
+      ctx.lineWidth = isOn ? 6.5 : 5;
       ctx.stroke();
 
       const tex = new T.CanvasTexture(c);
@@ -294,7 +307,7 @@ import { SHORT_ROOM, categories, ICONS } from './frontend/spatial/icons.js';
       badgeCache.set(cacheKey, tex);
 
       const rawSvg = ICONS[iconKey] || ICONS.power;
-      const iconColor = isOn ? '#ffffff' : '#e2e8f0';
+      const iconColor = isOn ? '#ffffff' : '#cbd5e1';
       const sizedSvg = rawSvg
         .replace(/^<svg\s+width="\d+"\s+height="\d+"/, '<svg xmlns="http://www.w3.org/2000/svg" width="84" height="84"')
         .replace(/currentColor/g, iconColor);
@@ -317,15 +330,22 @@ import { SHORT_ROOM, categories, ICONS } from './frontend/spatial/icons.js';
     };
 
     // Apple 11-Room Scan Geometry
-    const mat = (color, rough = 0.86, opacity = 1) => new T.MeshStandardMaterial({
+    const mat = (color, rough = 0.88, opacity = 1) => new T.MeshStandardMaterial({
       color, roughness: rough, side: T.DoubleSide, flatShading: true,
       transparent: opacity < 1, opacity
     });
     const structure = {
-      floor: mat('#b8b9a4'), wall: mat('#e4e0d4'), door: mat('#b49f85'),
-      window: mat('#97b1b6'), opening: mat('#e4e0d4')
+      floor: mat('#cbc8bc', 0.90), wall: mat('#ebe7de', 0.92), door: mat('#bba488', 0.84),
+      window: mat('#9bb8c4', 0.36), opening: mat('#ebe7de', 0.92)
     };
-    const thresholdMat = mat('#b8b9a4');
+    const thresholdMat = mat('#cbc8bc', 0.90);
+    const wallEdgeMat = new T.LineBasicMaterial({ color: '#7c8794', transparent: true, opacity: 0.20 });
+    const roomHighlightGroup = new T.Group();
+    const roomOverlays = new Map();
+    scene.add(roomHighlightGroup);
+    let hoveredRoomId = null;
+    let dragTargetRoomId = null;
+    const warmStone = new T.Color('#dcd8cf');
     const vec = (p, y = 0) => new T.Vector3(p[0], y, p[1]);
 
     function makeRoomLabelTex(text) {
@@ -440,7 +460,8 @@ import { SHORT_ROOM, categories, ICONS } from './frontend/spatial/icons.js';
           const mKey = `${part.kind}|${original.getHexString()}`;
           mMat = scanFurnMats.get(mKey);
           if (!mMat) {
-            mMat = mat(tint || original);
+            const calmTint = new T.Color(tint || original).lerp(warmStone, 0.2);
+            mMat = mat(calmTint, 0.84);
             scanFurnMats.set(mKey, mMat);
           }
         } else {
@@ -453,11 +474,35 @@ import { SHORT_ROOM, categories, ICONS } from './frontend/spatial/icons.js';
         mesh.updateMatrix();
         mesh.userData = { original, tint };
         (part.furniture ? scanObjects : scanHome).add(mesh);
+        if (!part.furniture && part.kind === 'wall') {
+          const edges = new T.LineSegments(new T.EdgesGeometry(g, 38), wallEdgeMat);
+          edges.matrixAutoUpdate = false;
+          edges.updateMatrix();
+          scanHome.add(edges);
+        }
         if (!part.furniture) rBounds.union(g.boundingBox);
       }
       const floorBounds = new T.Box3().setFromPoints(entry.outline.map(p => vec(p)));
       scanRooms.set(entry.id, { ...entry, bounds: rBounds, floorBounds, neighbors: new Map() });
-      const labelText = SHORT_ROOM[entry.id] || entry.name || entry.id;
+      if (Array.isArray(entry.outline) && entry.outline.length >= 3) {
+        const shape = new T.Shape();
+        entry.outline.forEach(([px, pz], idx) => {
+          if (idx === 0) shape.moveTo(px, -pz);
+          else shape.lineTo(px, -pz);
+        });
+        shape.closePath();
+        const overlay = new T.Mesh(
+          new T.ShapeGeometry(shape),
+          new T.MeshBasicMaterial({ color: '#38bdf8', transparent: true, opacity: 0, depthWrite: false })
+        );
+        overlay.rotation.x = -Math.PI / 2;
+        overlay.position.y = 0.016;
+        overlay.visible = false;
+        overlay.renderOrder = 2;
+        roomHighlightGroup.add(overlay);
+        roomOverlays.set(entry.id, overlay);
+      }
+      const labelText = entry.name || SHORT_ROOM[entry.id] || entry.id;
       const lblCenter = floorBounds.getCenter(new T.Vector3());
       const lblSprite = new T.Sprite(new T.SpriteMaterial({
         map: makeRoomLabelTex(labelText),
@@ -513,7 +558,7 @@ import { SHORT_ROOM, categories, ICONS } from './frontend/spatial/icons.js';
     const sun = new T.DirectionalLight('#fff5e5', 2.0);
     sun.position.set(-6, 21, 10);
     sun.castShadow = true;
-    sun.shadow.mapSize.set(1024, 1024);
+    sun.shadow.mapSize.set(2048, 2048);
     Object.assign(sun.shadow.camera, { left: -17, right: 17, top: 17, bottom: -17, near: 0.25, far: 50 });
     sun.shadow.normalBias = 0.022;
     sun.shadow.bias = -0.00012;
@@ -545,10 +590,6 @@ import { SHORT_ROOM, categories, ICONS } from './frontend/spatial/icons.js';
     cursorGroup.add(floorRing, topRing, riser);
     cursorGroup.visible = false;
     scene.add(cursorGroup);
-
-    const selRing = makeRing(0.11, 0.135, new T.MeshBasicMaterial({ color: '#273946', side: T.DoubleSide, transparent: true, opacity: 0.8, depthTest: false }));
-    selRing.visible = false;
-    scene.add(selRing);
 
     // Dedicated Indoor Wall-Mounted Perspective Camera + Ceiling Enclosure for Room Camera Feeds
     const indoorCam = new T.PerspectiveCamera(68, 16 / 10, 0.08, 24);
@@ -676,8 +717,7 @@ import { SHORT_ROOM, categories, ICONS } from './frontend/spatial/icons.js';
     const camTarget = new T.Vector3();
     let canvasRect = { left: 0, top: 0, width: 1, height: 1 };
 
-    // Smooth 3D State & Selection Halo Tween Engine (0% CPU when idle!)
-    const ringAnim = { x: 0, z: 0, tx: 0, tz: 0, pulse: 0, initialized: false };
+    // Smooth 3D Device Light/Louver/Curtain Tween Engine (0% CPU when idle)
     let fxFrame = 0, fxLast = null;
 
     function startFxLoop() {
@@ -689,22 +729,7 @@ import { SHORT_ROOM, categories, ICONS } from './frontend/spatial/icons.js';
       const dt = fxLast === null ? 1 / 60 : Math.min(0.06, (now - fxLast) / 1000);
       fxLast = now;
       let active = false;
-      const kPos = 1 - Math.exp(-18 * dt);
       const kLight = 1 - Math.exp(-11.5 * dt);
-
-      if (selRing.visible && ringAnim.initialized) {
-        const dx = ringAnim.tx - ringAnim.x, dz = ringAnim.tz - ringAnim.z;
-        if (Math.hypot(dx, dz) > 0.0015 || ringAnim.pulse > 0.004) {
-          ringAnim.x += dx * kPos;
-          ringAnim.z += dz * kPos;
-          ringAnim.pulse *= Math.exp(-10 * dt);
-          selRing.position.set(ringAnim.x, 0.018, ringAnim.z);
-          active = true;
-        } else {
-          ringAnim.x = ringAnim.tx; ringAnim.z = ringAnim.tz; ringAnim.pulse = 0;
-          selRing.position.set(ringAnim.x, 0.018, ringAnim.z);
-        }
-      }
 
       for (const vis of deviceVisuals.values()) {
         if (vis.light && vis.tgtIntensity !== undefined) {
@@ -774,7 +799,8 @@ import { SHORT_ROOM, categories, ICONS } from './frontend/spatial/icons.js';
           (roomOfPlanItem(it)?.id || (it.mount === 'ceiling' && 'living')) === room.id);
         const node = document.createElement('div');
         node.className = 'plan-bubble';
-        node.innerHTML = `<button type="button" class="bubble-name" data-place="${esc(room.id)}">${esc(shortRoomLabel(room))}</button>`;
+        node.dataset.roomBubble = room.id;
+        node.innerHTML = `<div class="bubble-head"><button type="button" class="bubble-name" data-place="${esc(room.id)}">${esc(shortRoomLabel(room))}</button><span class="bubble-members" data-room-members="${esc(room.id)}"></span></div>`;
         for (const it of items) {
           const button = document.createElement('button');
           button.type = 'button';
@@ -782,14 +808,50 @@ import { SHORT_ROOM, categories, ICONS } from './frontend/spatial/icons.js';
           node.append(button);
           bubbleDevices.set(it.id, button);
         }
-        const columns = Math.min(4, items.length);
+        const columns = Math.min(4, Math.max(1, items.length));
         node.style.setProperty('--cols', columns);
         bubbleLayer.append(node);
         const center = bounds.getCenter(new T.Vector3());
         center.y = 0;
-        bubbles.push({ id: room.id, node, center, columns, rows: Math.ceil(items.length / 4) });
+        bubbles.push({ id: room.id, node, center, columns, rows: Math.ceil(items.length / 4), membersSig: '' });
       }
       syncBubbles();
+      syncBubbleMembers();
+    }
+
+    function memberStatusText(mb) {
+      if (mb.presence === 'away') return '已离家';
+      if (mb.presence === 'arriving') return '快到家';
+      if (mb.sleeping) return '睡眠中';
+      return '在家';
+    }
+
+    function syncBubbleMembers() {
+      const members = Array.isArray(snapshot?.members) && snapshot?.role !== 'guest' ? snapshot.members : [];
+      const activeId = String(snapshot?.active_member_id ?? members[0]?.id ?? '');
+      for (const bubble of bubbles) {
+        const slot = bubble.node.querySelector('[data-room-members]');
+        if (!slot) continue;
+        const here = [];
+        for (const mb of members) {
+          const entry = residentActors.get(String(mb.id));
+          if (entry?.visible && entry.roomId === bubble.id) here.push(mb);
+        }
+        // Keep active member last so it sits on top in the overlapped cluster
+        here.sort((a, b) => (String(a.id) === activeId ? 1 : 0) - (String(b.id) === activeId ? 1 : 0));
+        const sig = here.map(m => `${m.id}:${m.name}:${m.avatar_url}:${m.avatar_color}:${Boolean(m.sleeping)}:${String(m.id) === activeId}:${activeWalks.has(String(m.id))}`).join('|');
+        if (bubble.membersSig === sig) continue;
+        bubble.membersSig = sig;
+        slot.innerHTML = here.map(mb => {
+          const id = String(mb.id);
+          const lbl = `${mb.name} ${memberStatusText(mb)}`;
+          const awayCls = activeWalks.has(id) ? ' is-walking-away' : '';
+          return `<button type="button" class="bubble-member-btn${awayCls}" data-map-member="${esc(id)}" data-sleeping="${Boolean(mb.sleeping)}" aria-pressed="${id === activeId}" title="${esc(lbl)}" aria-label="${esc(lbl)}">${avatarMarkup(mb)}</button>`;
+        }).join('');
+        const nextCols = Math.max(bubble.columns, Math.min(4, here.length ? Math.max(bubble.columns, 2) : bubble.columns));
+        bubble.node.style.setProperty('--cols', nextCols);
+        bubble.pose = null;
+      }
     }
 
     function syncBubbles() {
@@ -804,13 +866,13 @@ import { SHORT_ROOM, categories, ICONS } from './frontend/spatial/icons.js';
           button.style.setProperty('--tint', accent);
         }
         button.classList.toggle('on', it.type === 'camera' ? isOn : isItemOn(it));
-        const label = it.name + ' · ' + shortStateText(it);
+        const label = it.name + ' ' + shortStateText(it);
         if (button.getAttribute('aria-label') !== label) button.setAttribute('aria-label', label);
       }
     }
 
     function layoutBubbles(width, height, reserve, metersPerPixel, portraitBoxes) {
-      const visible = plan2D && state.polar < 0.22 && !focusPoint && !placingDevice;
+      const visible = plan2D && state.polar < 0.22 && !focusPoint && !placingDevice && !spatialEditMode;
       if (bubbleLayer.hidden === visible) {
         previewDevice();
         bubbleLayer.hidden = !visible;
@@ -841,19 +903,15 @@ import { SHORT_ROOM, categories, ICONS } from './frontend/spatial/icons.js';
           node.classList.toggle('collapsed', collapsed);
           for (const button of node.querySelectorAll('.bubble-device')) button.inert = collapsed;
         }
-        const w = collapsed ? 54 : Math.max(56, columns * 34 + 10) * scale;
-        const h = collapsed ? 40 : (32 + rows * 34) * scale;
+        const w = collapsed ? 58 : Math.max(84, columns * 30 + 18) * scale;
+        const h = collapsed ? 40 : (34 + rows * 31) * scale;
         const outside = x < 0 || x > right || y < 0 || y > height;
         if (node.hidden !== outside) node.hidden = outside;
         if (node.hidden) continue;
         if (bubble.pose === pose) {
-          const box = bubble.box;
-          node.classList.toggle('over-person', people.some(p =>
-            Math.abs(p.x-box.x) < box.w/2+12 && Math.abs(p.y-box.y) < box.h/2+12));
-          occupied.push(box);
+          occupied.push(bubble.box);
           continue;
         }
-        node.classList.remove('over-person');
         let best, cost = Infinity;
         for (let i = 0; i <= 10; i++) {
           for (let j = 0; j < (i ? 12 : 1); j++) {
@@ -877,7 +935,7 @@ import { SHORT_ROOM, categories, ICONS } from './frontend/spatial/icons.js';
         bubble.pose = pose;
         bubble.box = best;
         occupied.push(best);
-        node.style.transform = `translate3d(${Math.round(best.x-w/2)}px,${Math.round(best.y-h/2)}px,0) scale(${scale})`;
+        node.style.transform = `translate3d(${(best.x-w/2).toFixed(2)}px,${(best.y-h/2).toFixed(2)}px,0) scale(${scale})`;
       }
       syncBubbleHighlights();
     }
@@ -894,6 +952,7 @@ import { SHORT_ROOM, categories, ICONS } from './frontend/spatial/icons.js';
     });
     bubbleLayer.addEventListener('pointerleave', () => previewDevice());
     bubbleLayer.addEventListener('click', e => {
+      if (e.target.closest('[data-map-member]')) return;
       const button = e.target.closest('button');
       if (button?.dataset.mapDevice) openMapDevice(button.dataset.mapDevice);
       if (!button?.dataset.mapDevice) {
@@ -913,7 +972,6 @@ import { SHORT_ROOM, categories, ICONS } from './frontend/spatial/icons.js';
       }
       selection.category = selectedRoom ? null : deviceCategory(item).key;
       selection.active = selection.device = did;
-      updateSelectionRing();
       syncUI();
       updateURL();
       const controls = el('deviceControls');
@@ -933,20 +991,20 @@ import { SHORT_ROOM, categories, ICONS } from './frontend/spatial/icons.js';
       const mScale = metersPerPixel * T.MathUtils.clamp(0.72 / metersPerPixel, 26, 38);
       for (const [id, vis] of deviceVisuals) {
         if (!vis.marker) continue;
+        const item = localPlan?.items?.find(x => x.id === id);
+        const on = item ? isItemOn(item) : false;
         const highlighted = changedDevices.has(id);
         const emphasis = highlighted && detail < 0.35;
         vis.marker.visible = (bubbleLayer.hidden || !bubbleDevices.has(id)) && (emphasis || overheadFactor > 0.015);
-        vis.marker.material.opacity = emphasis ? 1 : overheadFactor;
-        vis.marker.renderOrder = emphasis ? 8 : 6;
-        vis.marker.scale.setScalar(emphasis ? metersPerPixel * 42 : id === selection.active ? mScale * 1.22 : mScale);
+        vis.marker.material.opacity = emphasis ? 1 : (on ? overheadFactor : overheadFactor * 0.76);
+        vis.marker.renderOrder = emphasis ? 8 : (on ? 7 : 6);
+        const baseScale = on ? mScale * 1.05 : mScale * 0.90;
+        vis.marker.scale.setScalar(emphasis ? metersPerPixel * 42 : id === selection.active ? baseScale * 1.18 : baseScale);
       }
+      syncRoomHighlights();
       const ringAdj = T.MathUtils.clamp(metersPerPixel * 70, 0.85, 2.0);
       floorRing.scale.setScalar(ringAdj);
       topRing.scale.setScalar(ringAdj);
-      if (selRing.visible) {
-        selRing.scale.setScalar(ringAdj * (1 + ringAnim.pulse * 0.28));
-        selRing.material.opacity = 0.78 + ringAnim.pulse * 0.2;
-      }
     }
 
     function render() {
@@ -986,13 +1044,21 @@ import { SHORT_ROOM, categories, ICONS } from './frontend/spatial/icons.js';
       if (scanHome.visible !== targetScanVis || customHome.visible !== targetCustVis) markShadowDirty();
       scanHome.visible = targetScanVis;
       customHome.visible = targetCustVis;
+      customWallsGroup.visible = showHome;
       base.visible = showHome;
       base.position.y = isScanMode() ? -0.177 : -0.05;
       for (const [id, vis] of deviceVisuals) vis.node.visible = showHome || id === closeupBulbId;
 
       camera.updateMatrixWorld();
-      layoutBubbles(viewport.clientWidth, viewport.clientHeight, reservePx, (half * 2) / viewport.clientHeight, positionPortraits(viewport.clientWidth, viewport.clientHeight));
-      updateDeviceMarkers((half * 2) / viewport.clientHeight, polar, state.detail);
+      // Keep matrixWorldInverse in sync BEFORE projecting DOM pins, bubbles, and SVG trails (fixes 1-frame zoom/orbit twitch).
+      camera.matrixWorldInverse.copy(camera.matrixWorld).invert();
+      const vpW = viewport.clientWidth, vpH = viewport.clientHeight;
+      const mpp = (half * 2) / vpH;
+      const portraitBoxes = positionPortraits(vpW, vpH);
+      updateTrails(vpW, vpH);
+      if (spatialEditMode) renderEditOverlay();
+      layoutBubbles(vpW, vpH, reservePx, mpp, portraitBoxes);
+      updateDeviceMarkers(mpp, polar, state.detail);
       renderer.render(scene, camera);
       positionPreview();
     }
@@ -1348,21 +1414,7 @@ import { SHORT_ROOM, categories, ICONS } from './frontend/spatial/icons.js';
 
     function syncButlerPlaceholder(activeMember = null) {
       const butlerInp = el('butlerInput');
-      if (!butlerInp) return;
-      const isGuest = snapshot?.role === 'guest';
-      let member = activeMember;
-      if (!member && !isGuest && Array.isArray(snapshot?.members)) {
-        const ms = snapshot.members;
-        member = ms.find(m => m.id === snapshot?.active_member_id) || ms[0] || null;
-      }
-      const h = getEffectiveHour();
-      const greet = (h >= 5 && h < 11) ? '早上好'
-        : (h >= 11 && h < 14) ? '中午好'
-        : (h >= 14 && h < 18) ? '下午好'
-        : '晚上好';
-      butlerInp.placeholder = (!isGuest && member?.name)
-        ? `${member.name}，${greet}！`
-        : (isGuest ? '你好，可以帮你控制公共区设备' : `${greet}！`);
+      if (butlerInp) butlerInp.placeholder = defaultAskPlaceholder(activeMember);
     }
     let lastTopologySig = '';
 
@@ -1486,10 +1538,36 @@ import { SHORT_ROOM, categories, ICONS } from './frontend/spatial/icons.js';
       });
     }
 
+    function rebuildCustomWalls3D() {
+      disposeGroup(customWallsGroup);
+      if (!localPlan || !isScanMode()) return;
+      const WALL_H = 2.52, WALL_T = 0.11;
+      for (const w of (localPlan.walls || [])) {
+        if (!w.custom || !w.a || !w.b) continue;
+        const [ax, az] = planToWorld(w.a[0], w.a[1]);
+        const [bx, bz] = planToWorld(w.b[0], w.b[1]);
+        const len = Math.hypot(bx - ax, bz - az);
+        if (len < 0.04) continue;
+        const geo = new T.BoxGeometry(len + WALL_T * 0.4, WALL_H, WALL_T);
+        const wm = new T.Mesh(geo, structure.wall);
+        wm.position.set((ax + bx) / 2, WALL_H / 2, (az + bz) / 2);
+        wm.rotation.y = -Math.atan2(bz - az, bx - ax);
+        wm.castShadow = true;
+        wm.receiveShadow = true;
+        wm.matrixAutoUpdate = false;
+        wm.updateMatrix();
+        const edges = new T.LineSegments(new T.EdgesGeometry(geo, 38), wallEdgeMat);
+        wm.add(edges);
+        customWallsGroup.add(wm);
+      }
+      markShadowDirty();
+    }
+
     function rebuild3DFromPlan() {
       disposeGroup(deviceNodesGroup);
       deviceVisuals.clear();
       if (!localPlan) return;
+      rebuildCustomWalls3D();
 
       if (!isScanMode()) {
         disposeGroup(customHome);
@@ -1584,7 +1662,9 @@ import { SHORT_ROOM, categories, ICONS } from './frontend/spatial/icons.js';
           const rm = roomOfPlanItem(it);
           const rmCenter = rm?.tag ? planToWorld(rm.tag[0], rm.tag[1]) : [0, 0];
           const dx = rmCenter[0] - wx, dz = rmCenter[1] - wz;
-          const aimYaw = (Math.hypot(dx, dz) > 0.08) ? Math.atan2(dx, dz) : -((it.angle || 0) * Math.PI) / 180;
+          const aimYaw = (it.angle != null && Number(it.angle) !== 0)
+            ? -((Number(it.angle)) * Math.PI) / 180
+            : ((Math.hypot(dx, dz) > 0.08) ? Math.atan2(dx, dz) : 0);
           const posY = 1.92;
           const masked = !it.power || it.mode === '隐私遮蔽';
           const node = new T.Group();
@@ -1713,22 +1793,107 @@ import { SHORT_ROOM, categories, ICONS } from './frontend/spatial/icons.js';
             worldPos: new T.Vector3(wx, posY, wz),
             isCeilingBulb: false
           });
+        } else if (it.type === 'vacuum') {
+          const node = new T.Group();
+          node.position.set(wx, 0.048, wz);
+          node.rotation.y = -((it.angle || 0) * Math.PI) / 180;
+          const chassis = new T.Mesh(new T.CylinderGeometry(0.20, 0.21, 0.088, 28), mat('#2c3440', 0.42, 0.18));
+          chassis.castShadow = true; chassis.receiveShadow = true;
+          chassis.userData.deviceId = it.id;
+          const topRing = new T.Mesh(new T.CylinderGeometry(0.18, 0.18, 0.012, 28), mat('#475569', 0.35, 0.35));
+          topRing.position.y = 0.046;
+          const lidar = new T.Mesh(new T.CylinderGeometry(0.056, 0.06, 0.036, 20), mat('#0f172a', 0.28, 0.4));
+          lidar.position.set(0, 0.064, -0.045);
+          lidar.userData.deviceId = it.id;
+          const bumper = new T.Mesh(new T.BoxGeometry(0.22, 0.05, 0.05), mat('#e2e8f0', 0.35));
+          bumper.position.set(0, 0, 0.185);
+          const led = new T.Mesh(new T.BoxGeometry(0.048, 0.014, 0.016), new T.MeshBasicMaterial({ color: it.power ? '#38bdf8' : '#64748b' }));
+          led.position.set(0, 0.052, 0.115);
+          node.add(chassis, topRing, lidar, bumper, led);
+          const marker = new T.Sprite(new T.SpriteMaterial({
+            map: getBadgeTexture(it), transparent: true, depthTest: false, depthWrite: false, toneMapped: false
+          }));
+          marker.position.y = 0.24;
+          marker.renderOrder = 6;
+          marker.userData.deviceId = it.id;
+          node.add(marker);
+          deviceNodesGroup.add(node);
+          deviceVisuals.set(it.id, {
+            node, marker, hit: chassis, worldPos: new T.Vector3(wx, 0.08, wz), isCeilingBulb: false
+          });
+        } else if (['purifier', 'humidifier', 'dehumidifier'].includes(it.type)) {
+          const h3d = it.type === 'purifier' ? 0.66 : 0.52;
+          const node = new T.Group();
+          node.position.set(wx, h3d / 2, wz);
+          node.rotation.y = -((it.angle || 0) * Math.PI) / 180;
+          const bodyColor = it.type === 'dehumidifier' ? '#e5edf4' : '#f1f5f9';
+          const tower = new T.Mesh(new T.BoxGeometry(0.29, h3d, 0.29), mat(bodyColor, 0.42, 0.06));
+          tower.castShadow = true; tower.receiveShadow = true;
+          tower.userData.deviceId = it.id;
+          const grille = new T.Mesh(new T.BoxGeometry(0.22, 0.018, 0.22), mat('#1e293b', 0.65));
+          grille.position.y = h3d / 2 + 0.005;
+          const frontSlit = new T.Mesh(new T.BoxGeometry(0.18, h3d * 0.52, 0.014), mat('#334155', 0.72));
+          frontSlit.position.set(0, -h3d * 0.06, 0.146);
+          const led = new T.Mesh(new T.CylinderGeometry(0.014, 0.014, 0.014, 12), new T.MeshBasicMaterial({ color: it.power ? '#10b981' : '#64748b' }));
+          led.rotation.x = Math.PI / 2;
+          led.position.set(0, h3d * 0.34, 0.148);
+          node.add(tower, grille, frontSlit, led);
+          const marker = new T.Sprite(new T.SpriteMaterial({
+            map: getBadgeTexture(it), transparent: true, depthTest: false, depthWrite: false, toneMapped: false
+          }));
+          marker.position.y = h3d / 2 + 0.16;
+          marker.renderOrder = 6;
+          marker.userData.deviceId = it.id;
+          node.add(marker);
+          deviceNodesGroup.add(node);
+          deviceVisuals.set(it.id, {
+            node, marker, hit: tower, worldPos: new T.Vector3(wx, h3d / 2, wz), isCeilingBulb: false
+          });
+        } else if (it.type === 'speaker') {
+          const node = new T.Group();
+          node.position.set(wx, 0.13, wz);
+          node.rotation.y = -((it.angle || 0) * Math.PI) / 180;
+          const body = new T.Mesh(new T.CylinderGeometry(0.105, 0.115, 0.26, 24), mat('#2b303a', 0.68, 0.12));
+          body.castShadow = true; body.receiveShadow = true;
+          body.userData.deviceId = it.id;
+          const topCap = new T.Mesh(new T.CylinderGeometry(0.092, 0.096, 0.016, 24), mat('#475569', 0.35, 0.35));
+          topCap.position.y = 0.132;
+          const led = new T.Mesh(new T.SphereGeometry(0.012, 10, 10), new T.MeshBasicMaterial({ color: it.power ? '#8b5cf6' : '#64748b' }));
+          led.position.set(0, 0.08, 0.106);
+          node.add(body, topCap, led);
+          const marker = new T.Sprite(new T.SpriteMaterial({
+            map: getBadgeTexture(it), transparent: true, depthTest: false, depthWrite: false, toneMapped: false
+          }));
+          marker.position.y = 0.26;
+          marker.renderOrder = 6;
+          marker.userData.deviceId = it.id;
+          node.add(marker);
+          deviceNodesGroup.add(node);
+          deviceVisuals.set(it.id, {
+            node, marker, hit: body, worldPos: new T.Vector3(wx, 0.16, wz), isCeilingBulb: false
+          });
         } else {
           const tspec = types[it.type] || {};
           const hasCaps = Object.keys(tspec.caps || {}).length > 0;
           const iw = Math.max(0.22, (it.w || tspec.w || 45) / 100);
           const idp = Math.max(0.22, (it.h || tspec.h || 40) / 100);
-          const h3d = it.type === 'ac' ? 0.26 : it.type === 'curtain' ? 2.05 : Math.max(0.18, (tspec.height3d || 62) / 100);
-          const posY = it.type === 'ac' ? 2.05 : it.type === 'curtain' ? 1.12 : h3d / 2;
+          const h3d = it.type === 'curtain' ? 2.05 : Math.max(0.18, (tspec.height3d || 62) / 100);
+          const posY = it.type === 'curtain' ? 1.12 : h3d / 2;
 
           let bodyHex = tspec.color || '#cbd5e1';
-          if (it.type === 'ac') bodyHex = it.power ? (it.mode === '制热' ? '#f6cfa7' : '#b8dfee') : '#dce3e6';
           if (it.type === 'curtain') bodyHex = '#9bbab7';
 
           const widthFactor = it.type === 'curtain' ? Math.max(0.18, 1 - (Number(it.position ?? 50) / 100) * 0.8) : 1;
           const node = new T.Group();
           node.position.set(wx, posY, wz);
           node.rotation.y = -((it.angle || 0) * Math.PI) / 180;
+
+          if (it.type === 'curtain') {
+            const rail = new T.Mesh(new T.BoxGeometry(iw + 0.12, 0.04, 0.055), mat('#64748b', 0.35, 0.55));
+            rail.position.y = h3d / 2 + 0.02;
+            rail.castShadow = true;
+            node.add(rail);
+          }
 
           const boxMesh = new T.Mesh(sharedUnitBoxGeo, mat(bodyHex, 0.72));
           boxMesh.scale.set(iw * widthFactor, h3d, idp);
@@ -1766,7 +1931,6 @@ import { SHORT_ROOM, categories, ICONS } from './frontend/spatial/icons.js';
       }
       rebuildBubbles();
       lastTopologySig = planTopologySig(localPlan);
-      updateSelectionRing(true);
       markShadowDirty();
       repaint();
     }
@@ -1774,6 +1938,7 @@ import { SHORT_ROOM, categories, ICONS } from './frontend/spatial/icons.js';
     function sync3DStatesFromPlan() {
       if (!localPlan) return;
       syncBubbles();
+      let anyChanged = false;
       for (const it of (localPlan.items || [])) {
         const vis = deviceVisuals.get(it.id);
         if (!vis) continue;
@@ -1783,9 +1948,18 @@ import { SHORT_ROOM, categories, ICONS } from './frontend/spatial/icons.js';
           const lvl = on ? (Number(it.level ?? 65) / 100) : 0;
           const hex = LAMP_TINT_MAP[it.color_temp] || '#ffd19b';
           const todBoost = currentAtmosphere.lampBoost;
-          vis.tgtIntensity = lvl * (vis.maxIntensity || 7.8) * todBoost;
-          vis.tgtEmissive = lvl * (todBoost > 1.8 ? 1.85 : 1.35);
-          vis.tgtColor.set(hex);
+          const nextInt = lvl * (vis.maxIntensity || 7.8) * todBoost;
+          const nextEm = lvl * (todBoost > 1.8 ? 1.85 : 1.35);
+          const nextCol = new T.Color(hex);
+          if (
+            vis.tgtIntensity === undefined ||
+            Math.abs(nextInt - vis.tgtIntensity) > 0.02 ||
+            Math.abs(nextEm - vis.tgtEmissive) > 0.004 ||
+            Math.abs(nextCol.r - vis.tgtColor.r) + Math.abs(nextCol.g - vis.tgtColor.g) + Math.abs(nextCol.b - vis.tgtColor.b) > 0.004
+          ) anyChanged = true;
+          vis.tgtIntensity = nextInt;
+          vis.tgtEmissive = nextEm;
+          vis.tgtColor.copy(nextCol);
           if (reduced.matches) {
             vis.light.intensity = vis.tgtIntensity;
             vis.diffuser.emissiveIntensity = vis.tgtEmissive;
@@ -1794,40 +1968,46 @@ import { SHORT_ROOM, categories, ICONS } from './frontend/spatial/icons.js';
           }
         } else if (vis.isCamera && vis.headGroup) {
           const masked = !it.power || it.mode === '隐私遮蔽';
-          vis.headGroup.rotation.y = -(Number(it.pan ?? 0) * Math.PI) / 180;
-          vis.headGroup.rotation.x = masked ? -0.78 : 0.24;
+          const ry = -(Number(it.pan ?? 0) * Math.PI) / 180;
+          const rx = masked ? -0.78 : 0.24;
+          if (Math.abs(vis.headGroup.rotation.y - ry) > 0.002 || Math.abs(vis.headGroup.rotation.x - rx) > 0.002) anyChanged = true;
+          vis.headGroup.rotation.y = ry;
+          vis.headGroup.rotation.x = rx;
           if (vis.coneMesh) {
             vis.coneMesh.visible = !masked;
             vis.coneMesh.material.opacity = (it.id === selection.active) ? 0.22 : 0.11;
           }
           if (vis.lensLed) vis.lensLed.material.color.set(!it.power ? '#64748b' : masked ? '#f59e0b' : '#22c55e');
         } else if (vis.acLouver) {
-          vis.tgtAcLouver = it.power ? 0.82 : 0;
+          const nextLouver = it.power ? 0.82 : 0;
+          if (vis.tgtAcLouver === undefined || Math.abs(nextLouver - vis.tgtAcLouver) > 0.005) anyChanged = true;
+          vis.tgtAcLouver = nextLouver;
           if (vis.acLed) vis.acLed.material.color.set(acLedColorHex(it));
           if (reduced.matches) vis.acLouver.rotation.x = vis.tgtAcLouver;
         } else if (vis.boxMesh) {
           const tspec = types[it.type] || {};
           let bodyHex = tspec.color || '#cbd5e1';
-          if (it.type === 'ac') bodyHex = it.power ? (it.mode === '制热' ? '#f6cfa7' : '#b8dfee') : '#dce3e6';
           if (it.type === 'curtain') bodyHex = '#9bbab7';
           const wf = it.type === 'curtain' ? Math.max(0.18, 1 - (Number(it.position ?? 50) / 100) * 0.8) : 1;
-          vis.tgtScaleX = (vis.baseW || 0.45) * wf;
-          vis.tgtBodyColor.set(bodyHex);
+          const nextScale = (vis.baseW || 0.45) * wf;
+          const nextCol = new T.Color(bodyHex);
+          if (
+            vis.tgtScaleX === undefined ||
+            Math.abs(nextScale - vis.tgtScaleX) > 0.004 ||
+            Math.abs(nextCol.r - vis.tgtBodyColor.r) + Math.abs(nextCol.g - vis.tgtBodyColor.g) + Math.abs(nextCol.b - vis.tgtBodyColor.b) > 0.004
+          ) anyChanged = true;
+          vis.tgtScaleX = nextScale;
+          vis.tgtBodyColor.copy(nextCol);
           if (reduced.matches) {
             vis.boxMesh.scale.x = vis.tgtScaleX;
             vis.boxMesh.material.color.copy(vis.tgtBodyColor);
           }
         }
       }
+      if (!anyChanged) return;
       markShadowDirty();
-      updateSelectionRing();
       if (reduced.matches) repaint();
       else startFxLoop();
-    }
-
-    function updateSelectionRing() {
-      // Keep selection ring hidden so clicking rooms/devices never leaves a dark circle+dot behind bubbles.
-      selRing.visible = false;
     }
 
     function preview3DDeviceValue(item, capKey, numVal) {
@@ -1867,60 +2047,192 @@ import { SHORT_ROOM, categories, ICONS } from './frontend/spatial/icons.js';
     // ==========================================================================
     // Avatar Walking (`walk.js`)
     // ==========================================================================
+    const SLEEP_MOON_SVG = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3a7 7 0 0 0 9.79 9.79Z"/></svg>';
     const avatarMarkup = mb => mb.avatar_url
         ? `<img class="user-hero-img" src="${esc(mb.avatar_url)}" alt="${esc(mb.name)}" decoding="async">`
         : `<span class="tv-av is-hero tv-av-${esc(mb.avatar_color || 'blue')}"><span>${esc(memberInitial(mb))}</span></span>`;
+    const trailsSvg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    trailsSvg.setAttribute('class', 'map-trails');
+    trailsSvg.setAttribute('aria-hidden', 'true');
+    trailsSvg.style.display = 'none';
+    viewport.append(trailsSvg);
+
     const portraits = document.createElement('div');
     portraits.className = 'map-portraits';
     viewport.append(portraits);
 
+    const activeWalks = new Map();
+    const fadingTrails = [];
+    let wasdTrail = [];
+    let dragPreviewPath = null;
+    let walkAnimFrame = 0, walkAnimLast = null;
+    let trailFadeFrame = 0;
+    let activeMemberCard = null;
+
+    function startTrailFade() {
+      if (reduced.matches || trailFadeFrame) return;
+      const tickFade = () => {
+        if (!fadingTrails.length) { trailFadeFrame = 0; return; }
+        repaint();
+        trailFadeFrame = requestAnimationFrame(tickFade);
+      };
+      trailFadeFrame = requestAnimationFrame(tickFade);
+    }
+
+    function updateTrails(width, height) {
+      if (focusPoint || placingDevice) {
+        if (trailsSvg.style.display !== 'none') trailsSvg.style.display = 'none';
+        return;
+      }
+      const now = performance.now();
+      for (let i = fadingTrails.length - 1; i >= 0; i--) {
+        if (now - fadingTrails[i].born >= fadingTrails[i].duration) fadingTrails.splice(i, 1);
+      }
+      const hasContent = Boolean(dragPreviewPath?.points?.length) || activeWalks.size > 0 || wasdTrail.length > 1 || fadingTrails.length > 0;
+      if (!hasContent) {
+        if (trailsSvg.style.display !== 'none') {
+          trailsSvg.innerHTML = '';
+          trailsSvg.style.display = 'none';
+        }
+        return;
+      }
+      trailsSvg.style.display = 'block';
+      const pTmp = new T.Vector3();
+      const proj = v => {
+        pTmp.set(v.x, 0.04, v.z).project(camera);
+        return [(1 + pTmp.x) * width / 2, (1 - pTmp.y) * height / 2];
+      };
+      const toD = pts => {
+        if (!pts || pts.length < 2) return '';
+        let d = '';
+        for (let i = 0; i < pts.length; i++) {
+          const [sx, sy] = proj(pts[i]);
+          d += (i === 0 ? 'M' : 'L') + sx.toFixed(1) + ' ' + sy.toFixed(1) + ' ';
+        }
+        return d.trim();
+      };
+      let markup = '';
+      // Fading completed trails
+      for (const ft of fadingTrails) {
+        const d = toD(ft.points);
+        if (!d) continue;
+        const alpha = Math.max(0, 1 - (now - ft.born) / ft.duration) * 0.72;
+        markup += `<path class="trail-done" d="${d}" style="opacity:${alpha.toFixed(2)}"/>`;
+      }
+      // Active WASD trail
+      if (wasdTrail.length > 1) {
+        const d = toD(wasdTrail);
+        if (d) markup += `<path class="trail-done" d="${d}"/>`;
+      }
+      // Active auto-walk trajectories (walked tail + remaining dashed guide + destination ring)
+      for (const [id, walk] of activeWalks) {
+        const entry = residentActors.get(id);
+        if (!entry) continue;
+        const walkedPts = walk.walked.length ? [...walk.walked, entry.position] : [entry.position];
+        const doneD = toD(walkedPts);
+        if (doneD) markup += `<path class="trail-done" d="${doneD}"/>`;
+        const aheadPts = [entry.position, ...walk.path.slice(walk.seg)];
+        const aheadD = toD(aheadPts);
+        if (aheadD) markup += `<path class="trail-ahead" d="${aheadD}"/>`;
+        const goalPt = walk.path[walk.path.length - 1];
+        if (goalPt) {
+          const [gx, gy] = proj(goalPt);
+          markup += `<circle class="trail-goal" cx="${gx.toFixed(1)}" cy="${gy.toFixed(1)}" r="5.5"/>`;
+        }
+      }
+      // Drag preview trajectory (emerald dashed line + target ring)
+      if (dragPreviewPath?.points?.length >= 2) {
+        const prevD = toD(dragPreviewPath.points);
+        if (prevD) markup += `<path class="trail-preview" d="${prevD}"/>`;
+        const tgt = dragPreviewPath.targetPoint || dragPreviewPath.points[dragPreviewPath.points.length - 1];
+        if (tgt) {
+          const [gx, gy] = proj(tgt);
+          markup += `<circle class="trail-goal-preview" cx="${gx.toFixed(1)}" cy="${gy.toFixed(1)}" r="6"/>`;
+        }
+      }
+      trailsSvg.innerHTML = markup;
+    }
+
+    function syncRoomHighlights() {
+      const show = isScanMode() && state.detail < 0.65;
+      for (const [rid, mesh] of roomOverlays) {
+        if (!show) { mesh.visible = false; continue; }
+        if (rid === dragTargetRoomId) {
+          mesh.material.color.set('#10b981');
+          mesh.material.opacity = 0.24;
+          mesh.visible = true;
+        } else if (rid === hoveredRoomId) {
+          mesh.material.color.set('#38bdf8');
+          mesh.material.opacity = 0.13;
+          mesh.visible = true;
+        } else if (rid === selectedRoom) {
+          mesh.material.color.set('#38bdf8');
+          mesh.material.opacity = 0.09;
+          mesh.visible = true;
+        } else {
+          mesh.visible = false;
+        }
+      }
+    }
+
+    function roomIdAtWorld(hitFloor) {
+      if (!hitFloor || !localPlan?.rooms) return null;
+      const [px, py] = worldToPlan(hitFloor.x, hitFloor.z);
+      const rm = roomOfPlanItem({ x: px, y: py });
+      return rm && !rm.restricted ? rm.id : null;
+    }
+
+    function labelForRoomId(rid) {
+      const rm = (localPlan?.rooms || []).find(r => r.id === rid);
+      return rm ? shortRoomLabel(rm) : (SHORT_ROOM[rid] || rid);
+    }
+
     function positionPortraits(width, height) {
       const occupied = [];
       const point = new T.Vector3();
+      const in2DBubbles = plan2D && state.polar < 0.22 && !focusPoint && !placingDevice;
+      // Only hide entire layer on close-up or placement; keep walking pins visible even in 2D!
       portraits.hidden = !!focusPoint || !!placingDevice;
       if (portraits.hidden) return occupied;
-      const small = width < 680;
-      const w = small ? 40 : 52, h = small ? 52 : 64;
-      const minDist = small ? 36 : 46;
-      const placed = [];
-      let idx = 0;
+      const activeId = String(snapshot?.active_member_id ?? '');
+      const activeResident = getActiveResident();
+      const items = [];
       for (const entry of residentActors.values()) {
-        const { node, position, visible } = entry;
-        point.copy(position).project(camera);
-        node.hidden = !visible || Math.abs(point.x) > 1.15 || Math.abs(point.y) > 1.15;
-        if (node.hidden) continue;
+        const isMoving = activeWalks.has(entry.id) || (Boolean(wasdFrame) && entry === activeResident);
+        entry.node.classList.toggle('is-walking', isMoving);
+        if (!entry.visible || (in2DBubbles && !isMoving)) {
+          entry.node.hidden = true;
+          continue;
+        }
+        point.copy(entry.position).project(camera);
+        entry.node.hidden = Math.abs(point.x) > 1.15 || Math.abs(point.y) > 1.15;
+        if (entry.node.hidden) continue;
         const x = (1 + point.x) * width / 2;
-        const y = (1 - point.y) * height / 2 - 14;
-        placed.push({ node, x, y, i: idx++ });
+        const y = (1 - point.y) * height / 2 - 18;
+        items.push({ entry, x, y, isMoving });
       }
-      // Smooth continuous repulsion so zooming never teleports/flickers overlapping avatars.
-      for (let iter = 0; iter < 3; iter++) {
-        for (let a = 0; a < placed.length; a++) {
-          for (let b = a + 1; b < placed.length; b++) {
-            const p = placed[a], q = placed[b];
-            let dx = q.x - p.x;
-            let dy = q.y - p.y;
-            let dist = Math.hypot(dx, dy);
-            if (dist < minDist) {
-              if (dist < 0.5) {
-                const ang = ((p.i * 1.9 + q.i * 0.7) % (Math.PI * 2));
-                dx = Math.cos(ang);
-                dy = Math.sin(ang);
-                dist = 1;
-              }
-              const push = (minDist - dist) * 0.5;
-              const nx = dx / dist, ny = dy / dist;
-              p.x -= nx * push;
-              p.y -= ny * push;
-              q.x += nx * push;
-              q.y += ny * push;
-            }
+      // Deterministic, continuous separation only for very close stationary pins (zero hover loop, zero pop).
+      const minDist = 26;
+      for (let i = 0; i < items.length; i++) {
+        for (let j = i + 1; j < items.length; j++) {
+          const a = items[i], b = items[j];
+          if (a.isMoving || b.isMoving) continue;
+          const dx = b.x - a.x;
+          const dy = b.y - a.y;
+          const dist = Math.hypot(dx, dy);
+          if (dist < minDist) {
+            const ang = (a.entry.id < b.entry.id ? 0 : Math.PI) + 0.15;
+            const nx = dist < 0.5 ? Math.cos(ang) : dx / dist;
+            const ny = dist < 0.5 ? Math.sin(ang) : dy / dist;
+            const push = (minDist - dist) * 0.5;
+            a.x -= nx * push; a.y -= ny * push;
+            b.x += nx * push; b.y += ny * push;
           }
         }
       }
-      for (const p of placed) {
-        p.node.style.transform = `translate3d(${p.x.toFixed(2)}px,${p.y.toFixed(2)}px,0) translate(-50%,-50%)`;
-        occupied.push({ x: p.x, y: p.y, w, h });
+      for (const { entry, x, y, isMoving } of items) {
+        entry.node.style.zIndex = String(isMoving ? 18 : (entry.id === activeId ? 10 : 3));
+        entry.node.style.transform = `translate3d(${(x - 17).toFixed(2)}px,${(y - 17).toFixed(2)}px,0)`;
       }
       return occupied;
     }
@@ -1946,19 +2258,146 @@ import { SHORT_ROOM, categories, ICONS } from './frontend/spatial/icons.js';
 
     function clearWasdWalk() {
       if (wasdFrame) { cancelAnimationFrame(wasdFrame); wasdFrame = 0; }
+      if (walkAnimFrame) { cancelAnimationFrame(walkAnimFrame); walkAnimFrame = 0; }
+      if (wasdTrail.length > 1) {
+        fadingTrails.push({ points: wasdTrail, born: performance.now(), duration: 1800 });
+        startTrailFade();
+      }
+      wasdTrail = [];
+      walkAnimLast = null;
+      activeWalks.clear();
+      dragPreviewPath = null;
       wasdLast = null;
       wasdBlend = 0;
       keysDown.clear();
     }
 
+    function syncRoomOccupancyChange(entry, prevRoom, nextRoom) {
+      if (!nextRoom || nextRoom === prevRoom) return;
+      entry.roomId = nextRoom;
+      entry.node.dataset.room = nextRoom;
+      syncBubbleMembers();
+      const stillInPrev = [...residentActors.values()].some(
+        e => e !== entry && e.visible && e.roomId === prevRoom
+      );
+      api.environment(currentKey, { room: nextRoom, occupied: true })
+        .then(s => applySnapshot(s, false)).catch(() => {});
+      if (prevRoom && !stillInPrev) {
+        api.environment(currentKey, { room: prevRoom, occupied: false })
+          .then(s => applySnapshot(s, false)).catch(() => {});
+      }
+    }
+
+    function stepAutoWalks(now) {
+      const dt = walkAnimLast === null ? 1 / 60 : Math.min(0.05, Math.max(0.004, (now - walkAnimLast) / 1000));
+      walkAnimLast = now;
+      const w = ensureWalker();
+      let remaining = 0;
+      for (const [id, walk] of [...activeWalks]) {
+        const entry = residentActors.get(id);
+        if (!entry || !entry.visible || !w) { activeWalks.delete(id); continue; }
+        let distLeft = 2.35 * dt;
+        while (distLeft > 0 && walk.seg < walk.path.length) {
+          const tgt = walk.path[walk.seg];
+          const dx = tgt.x - entry.position.x;
+          const dz = tgt.z - entry.position.z;
+          const d = Math.hypot(dx, dz);
+          if (d <= distLeft) {
+            entry.position.x = tgt.x;
+            entry.position.z = tgt.z;
+            distLeft -= d;
+            walk.seg++;
+          } else {
+            entry.position.x += (dx / d) * distLeft;
+            entry.position.z += (dz / d) * distLeft;
+            distLeft = 0;
+          }
+        }
+        const prevWalked = walk.walked[walk.walked.length - 1];
+        if (!prevWalked || Math.hypot(entry.position.x - prevWalked.x, entry.position.z - prevWalked.z) >= 0.14) {
+          walk.walked.push(entry.position.clone());
+        }
+        const nextRoom = w.room(entry.position, entry.roomId);
+        if (nextRoom && nextRoom !== entry.roomId) {
+          if (walk.silentOcc) {
+            entry.roomId = nextRoom;
+            entry.node.dataset.room = nextRoom;
+            syncBubbleMembers();
+          } else {
+            syncRoomOccupancyChange(entry, entry.roomId, nextRoom);
+          }
+        }
+        if (walk.seg >= walk.path.length) {
+          if (walk.targetRoomId && entry.roomId !== walk.targetRoomId) {
+            if (walk.silentOcc) {
+              entry.roomId = walk.targetRoomId;
+              entry.node.dataset.room = walk.targetRoomId;
+            } else {
+              syncRoomOccupancyChange(entry, entry.roomId, walk.targetRoomId);
+            }
+          }
+          walk.walked.push(entry.position.clone());
+          if (walk.walked.length > 1) {
+            fadingTrails.push({ points: walk.walked, born: performance.now(), duration: 1800 });
+            startTrailFade();
+          }
+          activeWalks.delete(id);
+          syncBubbleMembers();
+        } else {
+          remaining++;
+        }
+      }
+      repaint();
+      if (remaining > 0) walkAnimFrame = requestAnimationFrame(stepAutoWalks);
+      else { walkAnimFrame = 0; walkAnimLast = null; }
+    }
+
+    function walkMemberToTarget(memberId, targetRoomId, hitPoint = null, opts = {}) {
+      const id = String(memberId);
+      const entry = residentActors.get(id);
+      const w = ensureWalker();
+      if (!entry || !w || !targetRoomId) return;
+      const slotIdx = [...residentActors.values()].filter(e => e !== entry && e.visible && e.roomId === targetRoomId).length;
+      const spot = (hitPoint && w.isWalkable(hitPoint.x, hitPoint.z)) ? hitPoint : w.roomSpot(targetRoomId, slotIdx);
+      const rawPath = (spot && w.pointPath(entry.position, spot)) || w.roomPath(entry.position, targetRoomId);
+      if (reduced.matches || !rawPath || rawPath.length < 2) {
+        entry.position.x = spot.x;
+        entry.position.z = spot.z;
+        const prev = entry.roomId;
+        if (opts.silentOcc) {
+          entry.roomId = targetRoomId;
+          entry.node.dataset.room = targetRoomId;
+          syncBubbleMembers();
+        } else {
+          syncRoomOccupancyChange(entry, prev, targetRoomId);
+        }
+        repaint();
+        return;
+      }
+      activeWalks.set(id, {
+        path: rawPath,
+        seg: 1,
+        targetRoomId,
+        silentOcc: Boolean(opts.silentOcc),
+        walked: [entry.position.clone()],
+      });
+      syncBubbleMembers();
+      repaint();
+      if (!walkAnimFrame) {
+        walkAnimLast = null;
+        walkAnimFrame = requestAnimationFrame(stepAutoWalks);
+      }
+    }
+
     function pickInitialMemberRoom(mb, idx, usedCounts) {
-      if (mb.presence === 'sleeping' && mb.bedroom) return mb.bedroom;
-      const candidates = [
-        ...(Array.isArray(mb.preferred_rooms) ? mb.preferred_rooms : []),
-        mb.bedroom,
-        ['living', 'study', 'second_bed', 'dining', 'kitchen', 'entry'][idx % 6]
-      ].filter(Boolean);
+      // Read real member schema fields: sleeping + bedroom_id (legacy bedroom/presence==='sleeping' fixed).
+      if (mb.sleeping && mb.bedroom_id) return mb.bedroom_id;
       const validIds = new Set((localPlan?.rooms || []).filter(r => !r.restricted).map(r => r.id));
+      const candidates = [
+        ['living', 'dining', 'study', 'entry'][idx % 4],
+        mb.bedroom_id,
+        'living', 'dining', 'study', 'entry'
+      ].filter(Boolean);
       for (const rid of candidates) {
         if (validIds.has(rid) && !usedCounts.get(rid)) return rid;
       }
@@ -2005,16 +2444,26 @@ import { SHORT_ROOM, categories, ICONS } from './frontend/spatial/icons.js';
           roomSlotCounts.set(rid, slotIdx + 1);
           const node = document.createElement('button');
           node.type = 'button';
+          node.className = 'map-pin';
           node.dataset.pickMember = id;
+          node.dataset.room = rid;
           portraits.append(node);
-          entry = { id, node, position: w.roomSpot(rid, slotIdx), roomId: rid };
+          entry = { id, node, position: w.roomSpot(rid, slotIdx), roomId: rid, sleeping: Boolean(mb.sleeping) };
           residentActors.set(id, entry);
         }
-        const signature = [mb.name, mb.avatar_url, mb.avatar_color].join('|');
+        const sleeping = Boolean(mb.sleeping);
+        const signature = [mb.name, mb.avatar_url, mb.avatar_color, sleeping].join('|');
         if (entry.signature !== signature) {
-          entry.node.innerHTML = `<span class="user-hero-ring">${avatarMarkup(mb)}</span><span class="user-av-tag">${esc(mb.name)}</span>`;
+          entry.node.innerHTML = `<span class="map-pin-body"><span class="map-pin-ring">${avatarMarkup(mb)}</span>${sleeping ? `<span class="pin-sleep-badge" aria-hidden="true">${SLEEP_MOON_SVG}</span>` : ''}</span><span class="pin-tip">${esc(mb.name)}</span>`;
           entry.signature = signature;
         }
+        // Walk member back to bedroom when entering sleep mode
+        if (entry.sleeping === false && sleeping === true && mb.bedroom_id && entry.roomId !== mb.bedroom_id) {
+          walkMemberToTarget(id, mb.bedroom_id, null, { silentOcc: true });
+        }
+        entry.sleeping = sleeping;
+        entry.node.dataset.sleeping = String(sleeping);
+        entry.node.dataset.room = entry.roomId || '';
         // Restore the entrance only on arrival, never on a routine snapshot refresh.
         if (mb.presence === 'home' && (entry.presence === 'away' || entry.presence === 'arriving')) {
           entry.position.copy(w.spawn);
@@ -2028,6 +2477,7 @@ import { SHORT_ROOM, categories, ICONS } from './frontend/spatial/icons.js';
         entry.visible = mb.presence !== 'away';
         entry.node.setAttribute('aria-pressed', String(id === activeId));
       });
+      syncBubbleMembers();
     }
 
     function stepWasdWalk(now) {
@@ -2063,6 +2513,11 @@ import { SHORT_ROOM, categories, ICONS } from './frontend/spatial/icons.js';
         const stepLen = 2.05 * wasdBlend * dt;
         const pos = activeEntry.position;
         if (w) w.moveWithSlide(pos, vx * stepLen, vz * stepLen);
+        const lastWt = wasdTrail[wasdTrail.length - 1];
+        if (!lastWt || Math.hypot(pos.x - lastWt.x, pos.z - lastWt.z) >= 0.12) {
+          wasdTrail.push(pos.clone());
+          if (wasdTrail.length > 36) wasdTrail.shift();
+        }
         if (w) {
           const prevRoom = activeEntry.roomId;
           const nextRoom = w.room(pos, prevRoom);
@@ -2090,8 +2545,14 @@ import { SHORT_ROOM, categories, ICONS } from './frontend/spatial/icons.js';
       if (wasdBlend > 0.01) {
         wasdFrame = requestAnimationFrame(stepWasdWalk);
       } else {
+        if (wasdTrail.length > 1) {
+          fadingTrails.push({ points: wasdTrail, born: performance.now(), duration: 1800 });
+          wasdTrail = [];
+          startTrailFade();
+        }
         wasdFrame = 0;
         wasdLast = null;
+        syncBubbleMembers();
         repaint();
       }
     }
@@ -2112,7 +2573,6 @@ import { SHORT_ROOM, categories, ICONS } from './frontend/spatial/icons.js';
     function unfocusBulb() {
       if (!focusPoint && !closeupBulbId) return;
       focusPoint = null; closeupBulbId = null;
-      updateSelectionRing();
       renderDevices();
       snapDetail();
     }
@@ -2135,7 +2595,7 @@ import { SHORT_ROOM, categories, ICONS } from './frontend/spatial/icons.js';
         });
         if (rmDev) selection.active = rmDev.id;
       }
-      updateSelectionRing();
+      syncRoomHighlights();
       syncUI();
       updateURL();
       if (!id) move({ speed: 10.4 });
@@ -2152,8 +2612,9 @@ import { SHORT_ROOM, categories, ICONS } from './frontend/spatial/icons.js';
     }
 
     function shortRoomLabel(r) {
-      if (SHORT_ROOM[r.id]) return SHORT_ROOM[r.id];
-      return r.name.length > 3 ? r.name.slice(0, 2) : r.name;
+      const name = String(r?.name || '').trim();
+      if (name) return name;
+      return SHORT_ROOM[r?.id] || r?.id || '';
     }
 
     function shortStateText(it) {
@@ -2167,11 +2628,11 @@ import { SHORT_ROOM, categories, ICONS } from './frontend/spatial/icons.js';
       } else if (it.type === 'camera') {
         base = !it.power ? '已休眠' : (it.mode || '实时看护');
       } else if (it.type === 'lock' || ('locked' in it && !('power' in it))) {
-        base = it.locked ? '已上锁' : (it.last_unlock_method && it.last_unlock_method !== '无' ? `已开锁 · ${it.last_unlock_method}` : '已开锁');
+        base = it.locked ? '已上锁' : (it.last_unlock_method && it.last_unlock_method !== '无' ? `已开锁 ${it.last_unlock_method}` : '已开锁');
       } else if (it.type === 'phone_tracker') {
         const d = Math.round(Number(it.distance_m ?? 20));
         const z = d <= 80 ? '在家' : d <= 300 ? '近家' : (d <= 2000 && it.moving_toward_home) ? '归途' : '外出';
-        base = `${z} · ${d}m`;
+        base = `${z} ${d}m`;
       } else if (it.type === 'contact_sensor') {
         base = it.open ? '已打开' : '已闭合';
       } else if (it.type === 'bed_sensor') {
@@ -2183,7 +2644,7 @@ import { SHORT_ROOM, categories, ICONS } from './frontend/spatial/icons.js';
       } else if (it.type === 'smoke_gas') {
         base = it.smoke_alarm ? '烟雾告警' : `燃气 ${Math.round(Number(it.gas_ppm ?? 0))} ppm`;
       } else if (it.type === 'air_sensor') {
-        base = `CO₂ ${Math.round(Number(it.co2_ppm ?? 520))} · ${it.voc || '优'}`;
+        base = `CO₂ ${Math.round(Number(it.co2_ppm ?? 520))} ${it.voc || '优'}`;
       } else if (it.type === 'sensor') {
         base = '环境监测中';
       } else if ('power' in it) {
@@ -2197,7 +2658,7 @@ import { SHORT_ROOM, categories, ICONS } from './frontend/spatial/icons.js';
         else base = '开启';
       }
 
-      if (dOv) return `${base} · 手动`;
+      if (dOv) return `${base} 手动`;
       return base;
     }
 
@@ -2325,55 +2786,63 @@ import { SHORT_ROOM, categories, ICONS } from './frontend/spatial/icons.js';
             });
           }
 
-          gBanner.innerHTML = `
-            <div class="guest-banner-top">
-              <div class="guest-banner-id">
-                <span class="guest-banner-title">${esc(passTitle)}</span>
-                <span class="guest-banner-exp">${esc(expTxt)}</span>
-              </div>
-              <button type="button" class="guest-req-btn ${guestReqPickerOpen ? 'is-on' : ''}" id="guestQuickReqBtn">${guestReqPickerOpen ? '收起' : '临时申请'}</button>
-            </div>
-            ${metaChips.length ? `<div class="guest-meta-row">${metaChips.join('')}</div>` : ''}
-            ${latestReq ? `<div class="guest-req-status is-${esc(latestReq.status)}"><i class="guest-req-dot"></i><span><strong>${esc(reqStatusLabel)}</strong> · ${esc(latestReq.summary)}</span></div>` : ''}
-            ${guestReqPickerOpen && reqOptions.length ? `
-              <div class="guest-req-drawer">
-                <span class="guest-req-drawer-lbl">选择要向主人发起的申请</span>
-                <div class="guest-req-opts">
-                  ${reqOptions.map((opt, idx) => `<button type="button" class="guest-req-opt" data-guest-req-idx="${idx}">${esc(opt.label)}</button>`).join('')}
+          const nextGuestSig = JSON.stringify([passTitle, expTxt, metaChips, latestReq?.status, latestReq?.summary, guestReqPickerOpen, reqOptions.map(o => o.label)]);
+          if (nextGuestSig !== lastGuestBannerSig) {
+            const drawerEntering = guestReqPickerOpen && !prevGuestReqOpen;
+            lastGuestBannerSig = nextGuestSig;
+            prevGuestReqOpen = guestReqPickerOpen;
+            gBanner.innerHTML = `
+              <div class="guest-banner-top">
+                <div class="guest-banner-id">
+                  <span class="guest-banner-title">${esc(passTitle)}</span>
+                  <span class="guest-banner-exp">${esc(expTxt)}</span>
                 </div>
-              </div>` : ''}`;
-          gBanner.hidden = false;
+                <button type="button" class="guest-req-btn ${guestReqPickerOpen ? 'is-on' : ''}" id="guestQuickReqBtn">${guestReqPickerOpen ? '收起' : '临时申请'}</button>
+              </div>
+              ${metaChips.length ? `<div class="guest-meta-row">${metaChips.join('')}</div>` : ''}
+              ${latestReq ? `<div class="guest-req-status is-${esc(latestReq.status)}"><i class="guest-req-dot"></i><span><strong>${esc(reqStatusLabel)}</strong> ${esc(latestReq.summary)}</span></div>` : ''}
+              ${guestReqPickerOpen && reqOptions.length ? `
+                <div class="guest-req-drawer${drawerEntering ? ' is-entering' : ''}">
+                  <span class="guest-req-drawer-lbl">选择要向主人发起的申请</span>
+                  <div class="guest-req-opts">
+                    ${reqOptions.map((opt, idx) => `<button type="button" class="guest-req-opt" data-guest-req-idx="${idx}">${esc(opt.label)}</button>`).join('')}
+                  </div>
+                </div>` : ''}`;
+            gBanner.hidden = false;
 
-          const wifiBtn = gBanner.querySelector('[data-copy-wifi]');
-          if (wifiBtn) {
-            wifiBtn.onclick = async () => {
-              const txt = wifiBtn.dataset.copyWifi || '';
-              try {
-                if (navigator.clipboard?.writeText) await navigator.clipboard.writeText(txt);
-              } catch {}
-              showToast(`已复制 Wi-Fi：${txt}`);
-            };
+            const wifiBtn = gBanner.querySelector('[data-copy-wifi]');
+            if (wifiBtn) {
+              wifiBtn.onclick = async () => {
+                const txt = wifiBtn.dataset.copyWifi || '';
+                try {
+                  if (navigator.clipboard?.writeText) await navigator.clipboard.writeText(txt);
+                } catch {}
+                showToast(`已复制 Wi-Fi：${txt}`);
+              };
+            }
+            const rqBtn = el('guestQuickReqBtn');
+            if (rqBtn) {
+              rqBtn.onclick = () => {
+                guestReqPickerOpen = !guestReqPickerOpen;
+                syncUI();
+              };
+            }
+            gBanner.querySelectorAll('[data-guest-req-idx]').forEach(btn => {
+              btn.onclick = async () => {
+                const opt = reqOptions[Number(btn.dataset.guestReqIdx)];
+                if (!opt) return;
+                try {
+                  const res = await api.requestGuestAction(currentKey, opt.body);
+                  guestReqPickerOpen = false;
+                  applySnapshot(res.snapshot, false);
+                  showToast('已发送申请，等待主人确认');
+                } catch (err) { showToast(err.message, true); }
+              };
+            });
           }
-          const rqBtn = el('guestQuickReqBtn');
-          if (rqBtn) {
-            rqBtn.onclick = () => {
-              guestReqPickerOpen = !guestReqPickerOpen;
-              syncUI();
-            };
-          }
-          gBanner.querySelectorAll('[data-guest-req-idx]').forEach(btn => {
-            btn.onclick = async () => {
-              const opt = reqOptions[Number(btn.dataset.guestReqIdx)];
-              if (!opt) return;
-              try {
-                const res = await api.requestGuestAction(currentKey, opt.body);
-                guestReqPickerOpen = false;
-                applySnapshot(res.snapshot, false);
-                showToast('已发送申请，等待主人确认');
-              } catch (err) { showToast(err.message, true); }
-            };
-          });
         } else {
+          lastGuestBannerSig = '';
+          prevGuestReqOpen = false;
           gBanner.hidden = true;
         }
       }
@@ -2488,7 +2957,7 @@ import { SHORT_ROOM, categories, ICONS } from './frontend/spatial/icons.js';
           el('roomLinks').innerHTML = [...neighbors].map(([nid]) => {
             const rObj = localPlan.rooms.find(x => x.id === nid);
             if (rObj?.restricted) return '';
-            return `<button type="button" data-portal-to="${esc(nid)}">${esc(SHORT_ROOM[nid] || nid)}</button>`;
+            return `<button type="button" data-portal-to="${esc(nid)}">${esc(rObj ? shortRoomLabel(rObj) : (SHORT_ROOM[nid] || nid))}</button>`;
           }).join('');
         }
       }
@@ -2504,7 +2973,7 @@ import { SHORT_ROOM, categories, ICONS } from './frontend/spatial/icons.js';
     }
 
     const { renderTakeoverBar, renderOsNotif } = createNotifications({
-      el, esc, selection, roomOfPlanItem, activeResidentRoom, shortRoomLabel,
+      el, esc,
       getState: () => ({ snapshot, localPlan, selectedRoom })
     });
 
@@ -2531,7 +3000,6 @@ import { SHORT_ROOM, categories, ICONS } from './frontend/spatial/icons.js';
         if (rm && !rm.restricted) lookAtRoom(rm.id);
         selection.active = did;
         selection.device = did;
-        updateSelectionRing();
         renderDevices();
         repaint();
       },
@@ -2559,7 +3027,7 @@ import { SHORT_ROOM, categories, ICONS } from './frontend/spatial/icons.js';
       if (!resetView && snapshot?.role === next.role && next.seq < snapshot.seq) return;
       const previous = new Map(resetView ? [] : snapshot?.plan?.items.map(it => [it.id, it]));
       const notices=(next.automationNotices??[]).filter(x=>Date.now()-x.at<30000&&!(snapshot?.automationNotices??[]).some(y=>x.at===y.at&&x.message===y.message));
-      if(notices.length)showToast(notices.map(x=>x.message).join(' · '))
+      if(notices.length)showToast(notices.map(x=>x.message).join('  '))
       snapshot = next;
       localPlan = clone(next.plan);
       syncTimeOfDayAtmosphere(false);
@@ -2633,6 +3101,7 @@ import { SHORT_ROOM, categories, ICONS } from './frontend/spatial/icons.js';
     async function switchHomePlan(nextKey) {
       if (nextKey === currentKey) return;
       clearWasdWalk();
+      closeMemberCard();
       unfocusBulb();
       const rb = el('replyBubble');
       if (rb) { rb.hidden = true; rb.innerHTML = ''; }
@@ -2687,9 +3156,379 @@ import { SHORT_ROOM, categories, ICONS } from './frontend/spatial/icons.js';
       repaint();
     }
 
+    // ==========================================================================
+    // Spatial Edit Mode (Apple RoomPlan Refinement · F3)
+    // ==========================================================================
+    let spatialEditMode = false;
+    let editTool = 'select'; // 'select' | 'wall' | 'place'
+    let editSelectedId = null;
+    let selectedWallIdx = -1;
+    let editWallStart = null;
+    let editWallCur = null;
+    let editSnapInfo = null;
+    let editDragDev = null;
+    const editOverlayEl = el('editOverlay');
+    const homePanelEl = el('homeControlPanel');
+    const editPanelEl = el('spatialEditPanel');
+    const editToolsEl = el('spatialEditTools');
+    const editLibEl = el('spatialLibPop');
+    const editSelEmptyEl = el('editSelEmpty');
+    const editSelCardEl = el('editSelCard');
+    const editSelNameEl = el('editSelName');
+    const editSelMetaEl = el('editSelMeta');
+    const editSelActionsEl = el('spatialSelActions');
+    const editSelectBodyEl = el('editSelectBody');
+    const editWallBodyEl = el('editWallBody');
+    const editPlaceBodyEl = el('editPlaceBody');
+    const editWallListEl = el('editWallList');
+    const editDeleteWallBtn = el('editDeleteWall');
+    const SVG_NS = 'http://www.w3.org/2000/svg';
+    function svgEl(tag, attrs = {}, text = '') {
+      const node = document.createElementNS(SVG_NS, tag);
+      for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, String(v));
+      if (text) node.textContent = text;
+      return node;
+    }
+
+    function worldToScreenPx(wx, wz, y = 0.05) {
+      const v = new T.Vector3(wx, y, wz).project(camera);
+      const vpW = viewport.clientWidth || 1, vpH = viewport.clientHeight || 1;
+      return [(v.x * 0.5 + 0.5) * vpW, (-v.y * 0.5 + 0.5) * vpH];
+    }
+
+    function snapPlanPoint(px, py) {
+      let best = null, bestDist = 22;
+      if (localPlan) {
+        for (const w of (localPlan.walls || [])) {
+          for (const pt of [w.a, w.b]) {
+            if (!pt) continue;
+            const d = Math.hypot(pt[0] - px, pt[1] - py);
+            if (d < bestDist) {
+              bestDist = d;
+              best = { x: pt[0], y: pt[1], snapped: 'endpoint' };
+            }
+          }
+        }
+        for (const r of (localPlan.rooms || [])) {
+          for (const pt of (r.p || [])) {
+            const d = Math.hypot(pt[0] - px, pt[1] - py);
+            if (d < bestDist) {
+              bestDist = d;
+              best = { x: pt[0], y: pt[1], snapped: 'endpoint' };
+            }
+          }
+        }
+      }
+      if (best) return best;
+      const g = 25; // 0.25m grid snap
+      return { x: Math.round(px / g) * g, y: Math.round(py / g) * g, snapped: 'grid' };
+    }
+
+    function pickCustomWallIndex(px, py) {
+      if (!localPlan?.walls?.length) return -1;
+      let hitIdx = -1, bestD = 18;
+      localPlan.walls.forEach((w, idx) => {
+        if (!w.custom || !w.a || !w.b) return;
+        const [x1, y1] = w.a, [x2, y2] = w.b;
+        const dx = x2 - x1, dy = y2 - y1;
+        const lenSq = dx * dx + dy * dy;
+        const t = lenSq > 0 ? Math.max(0, Math.min(1, ((px - x1) * dx + (py - y1) * dy) / lenSq)) : 0;
+        const d = Math.hypot(px - (x1 + t * dx), py - (y1 + t * dy));
+        if (d < bestD) { bestD = d; hitIdx = idx; }
+      });
+      return hitIdx;
+    }
+
+    function renderEditWallList() {
+      if (!editWallListEl || !localPlan) return;
+      const customWalls = (localPlan.walls || [])
+        .map((w, idx) => ({ w, idx }))
+        .filter(({ w }) => w.custom && w.a && w.b);
+      if (!customWalls.length) {
+        editWallListEl.innerHTML = '<div class="edit-empty-hint">暂无新增墙体</div>';
+        return;
+      }
+      editWallListEl.innerHTML = customWalls.map(({ w, idx }, n) => {
+        const len = (Math.hypot(w.b[0] - w.a[0], w.b[1] - w.a[1]) / 100).toFixed(2);
+        return `<div class="edit-wall-row${idx === selectedWallIdx ? ' is-selected' : ''}" data-wall-idx="${idx}">` +
+          `<span>隔断墙 ${n + 1} <small>${len} m</small></span>` +
+          `<button type="button" class="edit-wall-del" data-wall-del="${idx}" aria-label="删除">×</button>` +
+          `</div>`;
+      }).join('');
+      editWallListEl.querySelectorAll('[data-wall-idx]').forEach(row => {
+        row.onclick = () => {
+          selectedWallIdx = Number(row.dataset.wallIdx);
+          syncEditToolbar();
+          renderEditOverlay();
+        };
+      });
+      editWallListEl.querySelectorAll('[data-wall-del]').forEach(btn => {
+        btn.onclick = async (e) => {
+          e.stopPropagation();
+          const delIdx = Number(btn.dataset.wallDel);
+          const nextWalls = (localPlan.walls || []).filter((_, i) => i !== delIdx);
+          try {
+            const res = await api.saveWalls(currentKey, nextWalls);
+            if (selectedWallIdx === delIdx) selectedWallIdx = -1;
+            applySnapshot(res.snapshot, false);
+            syncEditToolbar();
+            renderEditOverlay();
+            showToast('已删除墙体');
+          } catch (err) { showToast(err.message, true); }
+        };
+      });
+    }
+
+    function syncEditToolbar() {
+      if (homePanelEl) homePanelEl.hidden = spatialEditMode;
+      if (editPanelEl) editPanelEl.hidden = !spatialEditMode;
+      if (editOverlayEl) editOverlayEl.toggleAttribute('hidden', !spatialEditMode);
+      viewport.classList.toggle('is-edit-wall', spatialEditMode && editTool === 'wall');
+      viewport.classList.toggle('is-edit-select', spatialEditMode && editTool === 'select');
+      if (editToolsEl) {
+        editToolsEl.querySelectorAll('[data-edit-tool]').forEach(btn => {
+          btn.setAttribute('aria-pressed', String(btn.dataset.editTool === editTool));
+        });
+      }
+      if (editSelectBodyEl) editSelectBodyEl.hidden = editTool !== 'select';
+      if (editWallBodyEl) editWallBodyEl.hidden = editTool !== 'wall';
+      if (editPlaceBodyEl) editPlaceBodyEl.hidden = editTool !== 'place';
+
+      const selItem = spatialEditMode && editSelectedId ? localPlan?.items?.find(i => i.id === editSelectedId) : null;
+      if (editSelEmptyEl) editSelEmptyEl.hidden = Boolean(selItem);
+      if (editSelCardEl) editSelCardEl.hidden = !selItem;
+      if (selItem) {
+        if (editSelNameEl) editSelNameEl.textContent = selItem.name || selItem.id;
+        const rm = roomOfPlanItem(selItem);
+        const ang = Math.round(Number(selItem.angle || 0));
+        if (editSelMetaEl) editSelMetaEl.textContent = `${rm?.name ? rm.name + ' ' : ''}${ang}°`;
+      }
+      if (editTool === 'wall') renderEditWallList();
+      if (editDeleteWallBtn) editDeleteWallBtn.hidden = !(spatialEditMode && selectedWallIdx >= 0 && localPlan?.walls?.[selectedWallIdx]?.custom);
+    }
+
+    function renderEditLibrary() {
+      if (!editLibEl || !types) return;
+      const entries = Object.entries(types).filter(([, spec]) => !spec.hide_in_main && spec.type !== 'scanned');
+      editLibEl.innerHTML = entries.map(([tKey, spec]) =>
+        `<button type="button" class="edit-lib-item${placingDevice?.type === tKey ? ' is-active' : ''}" data-lib-type="${esc(tKey)}">${esc(spec.name || tKey)}</button>`
+      ).join('');
+      editLibEl.querySelectorAll('[data-lib-type]').forEach(btn => {
+        btn.onclick = () => {
+          const tKey = btn.dataset.libType;
+          const spec = types[tKey];
+          if (!spec) return;
+          placingDevice = {
+            type: tKey,
+            name: spec.name || tKey,
+            w: spec.default_size?.[0] ?? 48,
+            h: spec.default_size?.[1] ?? 48,
+          };
+          renderEditLibrary();
+          showToast(`点击平面图摆放「${placingDevice.name}」`);
+        };
+      });
+    }
+
+    function renderEditOverlay() {
+      if (!editOverlayEl || !spatialEditMode || !localPlan) return;
+      const vpW = viewport.clientWidth || 1, vpH = viewport.clientHeight || 1;
+      editOverlayEl.setAttribute('viewBox', `0 0 ${vpW} ${vpH}`);
+      const frag = document.createDocumentFragment();
+      // Draw custom walls overlay for crisp selection/deletion
+      (localPlan.walls || []).forEach((w, idx) => {
+        if (!w.custom || !w.a || !w.b) return;
+        const [wx1, wz1] = planToWorld(w.a[0], w.a[1]);
+        const [wx2, wz2] = planToWorld(w.b[0], w.b[1]);
+        const [sx1, sy1] = worldToScreenPx(wx1, wz1, 1.0);
+        const [sx2, sy2] = worldToScreenPx(wx2, wz2, 1.0);
+        frag.append(svgEl('line', {
+          class: `edit-wall-line${idx === selectedWallIdx ? ' is-selected' : ''}`,
+          x1: sx1.toFixed(1), y1: sy1.toFixed(1), x2: sx2.toFixed(1), y2: sy2.toFixed(1),
+        }));
+      });
+      // Active wall preview + thick translucent wall band + length label (Safari-safe createElementNS)
+      if (editWallStart && editWallCur) {
+        const [wx1, wz1] = planToWorld(editWallStart.x, editWallStart.y);
+        const [wx2, wz2] = planToWorld(editWallCur.x, editWallCur.y);
+        const [sx1, sy1] = worldToScreenPx(wx1, wz1, 1.0);
+        const [sx2, sy2] = worldToScreenPx(wx2, wz2, 1.0);
+        const meters = (Math.hypot(editWallCur.x - editWallStart.x, editWallCur.y - editWallStart.y) / 100).toFixed(2);
+        frag.append(svgEl('line', {
+          class: 'edit-wall-preview-band',
+          x1: sx1.toFixed(1), y1: sy1.toFixed(1), x2: sx2.toFixed(1), y2: sy2.toFixed(1),
+        }));
+        frag.append(svgEl('line', {
+          class: 'edit-wall-preview',
+          x1: sx1.toFixed(1), y1: sy1.toFixed(1), x2: sx2.toFixed(1), y2: sy2.toFixed(1),
+        }));
+        frag.append(svgEl('circle', {
+          class: `edit-snap-dot${editWallStart.snapped === 'endpoint' ? ' is-endpoint' : ''}`,
+          cx: sx1.toFixed(1), cy: sy1.toFixed(1), r: 5,
+        }));
+        frag.append(svgEl('text', {
+          class: 'edit-dim-label',
+          x: ((sx1 + sx2) / 2).toFixed(1),
+          y: (((sy1 + sy2) / 2) - 12).toFixed(1),
+        }, `${meters} m`));
+      }
+      // Active cursor snap dot
+      if (editTool === 'wall' && editSnapInfo) {
+        const [wx, wz] = planToWorld(editSnapInfo.x, editSnapInfo.y);
+        const [sx, sy] = worldToScreenPx(wx, wz, 1.0);
+        frag.append(svgEl('circle', {
+          class: `edit-snap-dot${editSnapInfo.snapped === 'endpoint' ? ' is-endpoint' : ''}`,
+          cx: sx.toFixed(1), cy: sy.toFixed(1), r: 5.5,
+        }));
+      }
+      // Selected device ring + facing arrow
+      if (editSelectedId) {
+        const it = (localPlan.items || []).find(i => i.id === editSelectedId);
+        if (it) {
+          const [wx, wz] = planToWorld(editDragDev?.id === it.id ? editDragDev.x : it.x, editDragDev?.id === it.id ? editDragDev.y : it.y);
+          const [sx, sy] = worldToScreenPx(wx, wz, 0.4);
+          const rad = -((Number(it.angle || 0)) * Math.PI) / 180;
+          const ax = sx + Math.cos(rad) * 26, ay = sy + Math.sin(rad) * 26;
+          frag.append(svgEl('circle', { class: 'edit-sel-ring', cx: sx.toFixed(1), cy: sy.toFixed(1), r: 19 }));
+          frag.append(svgEl('line', { class: 'edit-facing-arrow', x1: sx.toFixed(1), y1: sy.toFixed(1), x2: ax.toFixed(1), y2: ay.toFixed(1) }));
+          frag.append(svgEl('circle', { class: 'edit-snap-dot', cx: ax.toFixed(1), cy: ay.toFixed(1), r: 3.5 }));
+        }
+      }
+      editOverlayEl.replaceChildren(frag);
+    }
+
+    function setEditTool(tool) {
+      editTool = tool;
+      editWallStart = null;
+      editWallCur = null;
+      editDragDev = null;
+      if (tool !== 'place') cancelDevicePlacement();
+      else renderEditLibrary();
+      if (tool !== 'select') editSelectedId = null;
+      if (tool !== 'wall') selectedWallIdx = -1;
+      syncEditToolbar();
+      renderEditOverlay();
+    }
+
+    function enterSpatialEdit() {
+      if (!snapshot?.permissions?.canEditLayout) { showToast('仅家庭成员可编辑户型', true); return; }
+      spatialEditMode = true;
+      editSelectedId = null;
+      selectedWallIdx = -1;
+      editWallStart = null;
+      editWallCur = null;
+      setView2D(true);
+      setEditTool('select');
+    }
+
+    function exitSpatialEdit() {
+      if (!spatialEditMode) return;
+      spatialEditMode = false;
+      editWallStart = null;
+      editWallCur = null;
+      editDragDev = null;
+      editSelectedId = null;
+      selectedWallIdx = -1;
+      cancelDevicePlacement();
+      syncEditToolbar();
+      if (editOverlayEl) editOverlayEl.replaceChildren();
+      repaint();
+    }
+
+    if (editToolsEl) {
+      editToolsEl.querySelectorAll('[data-edit-tool]').forEach(btn => {
+        btn.onclick = () => setEditTool(btn.dataset.editTool);
+      });
+    }
+    if (el('editDoneBtn')) el('editDoneBtn').onclick = exitSpatialEdit;
+    const rotateSelectedDevice = async (delta) => {
+      if (!editSelectedId) return;
+      const it = localPlan?.items?.find(i => i.id === editSelectedId);
+      if (!it) return;
+      const nextAngle = (((Number(it.angle || 0) + delta) % 360) + 360) % 360;
+      it.angle = nextAngle;
+      const vis = deviceVisuals.get(it.id);
+      if (vis) vis.node.rotation.y = -(nextAngle * Math.PI) / 180;
+      syncEditToolbar();
+      renderEditOverlay();
+      repaint();
+      try {
+        const res = await api.updateDevice(currentKey, it.id, { angle: nextAngle });
+        applySnapshot(res.snapshot, false);
+        syncEditToolbar();
+        renderEditOverlay();
+      } catch (err) { showToast(err.message, true); }
+    };
+    if (el('editRotLeft')) el('editRotLeft').onclick = () => rotateSelectedDevice(-45);
+    if (el('editRotRight')) el('editRotRight').onclick = () => rotateSelectedDevice(45);
+    if (el('editDeleteItem')) el('editDeleteItem').onclick = async () => {
+      if (!editSelectedId) return;
+      const targetId = editSelectedId;
+      try {
+        const res = await api.remove(currentKey, targetId);
+        editSelectedId = null;
+        applySnapshot(res.snapshot || res, false);
+        syncEditToolbar();
+        renderEditOverlay();
+        showToast('已移除设备');
+      } catch (err) { showToast(err.message, true); }
+    };
+    if (editDeleteWallBtn) editDeleteWallBtn.onclick = async () => {
+      if (selectedWallIdx < 0 || !localPlan?.walls?.[selectedWallIdx]?.custom) return;
+      const nextWalls = localPlan.walls.filter((_, idx) => idx !== selectedWallIdx);
+      try {
+        const res = await api.saveWalls(currentKey, nextWalls);
+        selectedWallIdx = -1;
+        applySnapshot(res.snapshot, false);
+        syncEditToolbar();
+        renderEditOverlay();
+        showToast('已删除自定义墙体');
+      } catch (err) { showToast(err.message, true); }
+    };
+
     canvas.addEventListener('pointerdown', e => {
       if (e.button !== 0 || !e.isPrimary) return;
       canvasRect = canvas.getBoundingClientRect();
+      if (spatialEditMode) {
+        const hitFloor = raycastFloor(e);
+        if (editTool === 'wall' && hitFloor) {
+          const [px, py] = worldToPlan(hitFloor.x, hitFloor.z);
+          const wIdx = pickCustomWallIndex(px, py);
+          if (wIdx >= 0 && !editWallStart) {
+            selectedWallIdx = wIdx;
+            syncEditToolbar();
+            renderEditOverlay();
+            return;
+          }
+          selectedWallIdx = -1;
+          const sp = snapPlanPoint(px, py);
+          editWallStart = sp;
+          editWallCur = sp;
+          editSnapInfo = sp;
+          canvas.setPointerCapture(e.pointerId);
+          syncEditToolbar();
+          renderEditOverlay();
+          return;
+        }
+        if (editTool === 'select' && hitFloor) {
+          const picked = pickInteractive();
+          if (picked?.object?.userData?.deviceId) {
+            const devId = picked.object.userData.deviceId;
+            editSelectedId = devId;
+            const it = localPlan?.items?.find(i => i.id === devId);
+            if (it) {
+              editDragDev = { id: devId, x: it.x, y: it.y, startX: e.clientX, startY: e.clientY, moved: false };
+              canvas.setPointerCapture(e.pointerId);
+            }
+            syncEditToolbar();
+            renderEditOverlay();
+            return;
+          }
+          editSelectedId = null;
+          syncEditToolbar();
+          renderEditOverlay();
+        }
+      }
       pointer = {
         x: e.clientX, y: e.clientY, startX: e.clientX, startY: e.clientY,
         t: performance.now(), id: e.pointerId, dragged: false,
@@ -2795,23 +3634,64 @@ import { SHORT_ROOM, categories, ICONS } from './frontend/spatial/icons.js';
       cancelAnimationFrame(hoverFrame);
       hoverFrame = 0;
       canvas.classList.remove('is-interactive');
+      if (hoveredRoomId) { hoveredRoomId = null; syncRoomHighlights(); repaint(); }
       previewDevice();
     }
     canvas.addEventListener('pointerleave', clearHover);
     canvas.addEventListener('pointerdown', clearHover);
     canvas.addEventListener('pointermove', e => {
+      if (spatialEditMode && (editTool === 'wall' || editDragDev)) {
+        const hitFloor = raycastFloor(e);
+        if (hitFloor) {
+          const [px, py] = worldToPlan(hitFloor.x, hitFloor.z);
+          if (editTool === 'wall') {
+            const sp = snapPlanPoint(px, py);
+            editSnapInfo = sp;
+            if (editWallStart) editWallCur = sp;
+            renderEditOverlay();
+            return;
+          }
+          if (editDragDev) {
+            if (Math.hypot(e.clientX - editDragDev.startX, e.clientY - editDragDev.startY) > 3) {
+              editDragDev.moved = true;
+            }
+            if (editDragDev.moved) {
+              const g = 25;
+              editDragDev.x = Math.round(px / g) * g;
+              editDragDev.y = Math.round(py / g) * g;
+              const vis = deviceVisuals.get(editDragDev.id);
+              if (vis) {
+                const [wx, wz] = planToWorld(editDragDev.x, editDragDev.y);
+                vis.node.position.x = wx;
+                vis.node.position.z = wz;
+                vis.worldPos.x = wx;
+                vis.worldPos.z = wz;
+              }
+              renderEditOverlay();
+              repaint();
+              return;
+            }
+          }
+        }
+      }
+
       if (!placingDevice && !pointer) {
         if (!bubbleLayer.hidden) return;
         if (e.pointerType !== 'touch' && !hoverFrame) hoverFrame = requestAnimationFrame(() => {
           hoverFrame = 0;
-          raycastFloor(e);
+          const hitFloor = raycastFloor(e);
           const picked = pickInteractive();
+          const nextHoverRm = (!picked && isScanMode()) ? roomIdAtWorld(hitFloor) : null;
+          if (nextHoverRm !== hoveredRoomId) {
+            hoveredRoomId = nextHoverRm;
+            syncRoomHighlights();
+            repaint();
+          }
           canvas.classList.toggle('is-interactive', !!picked);
           previewDevice(picked?.object.userData.deviceId);
         });
         return;
       }
-
       if (placingDevice && (!pointer || !pointer.dragged)) {
         const hitFloor = raycastFloor(e);
         if (hitFloor) {
@@ -2834,6 +3714,36 @@ import { SHORT_ROOM, categories, ICONS } from './frontend/spatial/icons.js';
     });
 
     canvas.addEventListener('pointerup', async e => {
+      if (spatialEditMode && editTool === 'wall' && editWallStart && editWallCur) {
+        const a = [editWallStart.x, editWallStart.y];
+        const b = [editWallCur.x, editWallCur.y];
+        editWallStart = null;
+        editWallCur = null;
+        if (Math.hypot(b[0] - a[0], b[1] - a[1]) >= 20) {
+          const nextWalls = [...(localPlan?.walls || []), { a, b, custom: true }];
+          try {
+            const res = await api.saveWalls(currentKey, nextWalls);
+            applySnapshot(res.snapshot, false);
+            syncEditToolbar();
+            showToast('已添加墙体');
+          } catch (err) { showToast(err.message, true); }
+        }
+        renderEditOverlay();
+        return;
+      }
+      if (spatialEditMode && editDragDev) {
+        const drag = editDragDev;
+        editDragDev = null;
+        if (drag.moved) {
+          try {
+            const res = await api.updateDevice(currentKey, drag.id, { x: drag.x, y: drag.y });
+            applySnapshot(res.snapshot, false);
+            showToast('已更新设备位置');
+          } catch (err) { showToast(err.message, true); }
+        }
+        renderEditOverlay();
+        return;
+      }
       if (pointer?.id !== e.pointerId) return;
       const pEnd = pointer;
       pointer = null;
@@ -2911,7 +3821,13 @@ import { SHORT_ROOM, categories, ICONS } from './frontend/spatial/icons.js';
     document.addEventListener('keydown', e => {
       if (e.key === 'Escape') {
         if (e.defaultPrevented || document.querySelector('dialog[open]') || !el('slashMenu')?.hidden) return;
+        if (spatialEditMode) {
+          if (editWallStart) { editWallStart = null; editWallCur = null; renderEditOverlay(); return; }
+          exitSpatialEdit();
+          return;
+        }
         closeMenu();
+        closeMemberCard();
         closeAllHudPops();
         setMemberDockOpen(false);
         cancelDevicePlacement();
@@ -2924,6 +3840,18 @@ import { SHORT_ROOM, categories, ICONS } from './frontend/spatial/icons.js';
         syncUI();
         move({ speed: 11 });
         return;
+      }
+      if (spatialEditMode && (e.key === 'Delete' || e.key === 'Backspace') && !isTypingTarget(document.activeElement)) {
+        if (selectedWallIdx >= 0 && editDeleteWallBtn && !editDeleteWallBtn.hidden) {
+          e.preventDefault();
+          editDeleteWallBtn.click();
+          return;
+        }
+        if (editSelectedId && el('editDeleteItem') && !editSelActionsEl?.hidden) {
+          e.preventDefault();
+          el('editDeleteItem').click();
+          return;
+        }
       }
       if (!WALK_KEYS.has(e.code)) return;
       if (e.metaKey || e.ctrlKey || e.altKey || !isScanMode()) return;
@@ -2965,7 +3893,7 @@ import { SHORT_ROOM, categories, ICONS } from './frontend/spatial/icons.js';
         const r = track.getBoundingClientRect();
         const ratio = Math.max(0, Math.min(1, (cx - r.left) / Math.max(1, r.width)));
         const val = Math.round(min + ratio * (max - min));
-        track.style.setProperty('--pct', `${Math.round(ratio * 100)}%`);
+        track.style.setProperty('--ratio', `${ratio}`);
         const vEl = el('val-' + cap);
         if (vEl) vEl.textContent = `${val}${unit}`;
         preview3DDeviceValue(item, cap, val);
@@ -2985,7 +3913,7 @@ import { SHORT_ROOM, categories, ICONS } from './frontend/spatial/icons.js';
       const ratio = Math.max(0, Math.min(1, (e.clientX - r.left) / Math.max(1, r.width)));
       const val = Math.round(min + ratio * (max - min));
       sliderDrag.value = val;
-      track.style.setProperty('--pct', `${Math.round(ratio * 100)}%`);
+      track.style.setProperty('--ratio', `${ratio}`);
       const vEl = el('val-' + cap);
       if (vEl) vEl.textContent = `${val}${unit}`;
       preview3DDeviceValue(item, cap, val);
@@ -3137,6 +4065,10 @@ import { SHORT_ROOM, categories, ICONS } from './frontend/spatial/icons.js';
       if (snapshot?.permissions?.canEditLayout) {
         if (items.length) items.push({ sep: true });
         items.push({
+          label: spatialEditMode ? '退出编辑户型' : '编辑户型',
+          onPick: () => { if (spatialEditMode) exitSpatialEdit(); else enterSpatialEdit(); }
+        });
+        items.push({
           label: '巡检全屋状态',
           onPick: async () => {
             try {
@@ -3202,8 +4134,176 @@ import { SHORT_ROOM, categories, ICONS } from './frontend/spatial/icons.js';
       };
     }
 
+    function closeMemberCard() {
+      if (activeMemberCard) {
+        const stale = activeMemberCard;
+        activeMemberCard = null;
+        stale.classList.add('is-leaving');
+        stale.style.pointerEvents = 'none';
+        setTimeout(() => stale.remove(), 140);
+      }
+    }
+
+    function openMemberCard(memberId, anchorEl) {
+      closeMenu();
+      const mb = (snapshot?.members || []).find(m => String(m.id) === String(memberId));
+      if (!mb) return;
+      const alreadyOpen = activeMemberCard?.dataset.memberId === String(memberId);
+      closeMemberCard();
+      if (alreadyOpen) return;
+      const entry = residentActors.get(String(memberId));
+      const roomLbl = entry?.roomId ? labelForRoomId(entry.roomId) : '未定位';
+      const isActive = String(snapshot?.active_member_id ?? '') === String(memberId);
+      const card = document.createElement('div');
+      card.className = 'glass-popover-menu member-map-card';
+      card.dataset.memberId = String(memberId);
+      card.innerHTML = `
+        <div class="mmc-head">
+          <div class="mmc-av">${avatarMarkup(mb)}</div>
+          <div class="mmc-meta">
+            <strong>${esc(mb.name)}</strong>
+            <span>${esc(roomLbl)} ${esc(memberStatusText(mb))}</span>
+          </div>
+        </div>
+        <div class="popover-sep"></div>
+        ${isActive ? '' : `<button type="button" class="popover-item" data-mmc-act="switch"><span>切换为当前视角</span></button>`}
+        <button type="button" class="popover-item" data-mmc-act="${mb.sleeping ? 'wake' : 'sleep'}"><span>${mb.sleeping ? '设为起床清醒' : '回卧室睡眠'}</span></button>
+        <button type="button" class="popover-item" data-mmc-act="${mb.presence === 'away' ? 'arrive' : 'leave'}"><span>${mb.presence === 'away' ? '模拟回到家' : '模拟外出离家'}</span></button>
+        <p class="mmc-hint">按住头像可拖到任意房间</p>`;
+      document.body.append(card);
+      activeMemberCard = card;
+
+      const r = anchorEl.getBoundingClientRect();
+      const m = card.getBoundingClientRect();
+      const left = Math.max(12, Math.min(r.right + 10 + m.width <= window.innerWidth - 12 ? r.right + 10 : r.left - m.width - 10, window.innerWidth - m.width - 12));
+      const top = Math.max(12, Math.min(r.top - 8, window.innerHeight - m.height - 12));
+      card.style.left = `${Math.round(left)}px`;
+      card.style.top = `${Math.round(top)}px`;
+
+      card.onclick = async e => {
+        const actBtn = e.target.closest('[data-mmc-act]');
+        if (!actBtn) return;
+        const act = actBtn.dataset.mmcAct;
+        closeMemberCard();
+        try {
+          if (act === 'switch') {
+            const res = await api.setActiveMember(currentKey, memberId);
+            const rb = el('replyBubble');
+            if (rb) { rb.hidden = true; rb.innerHTML = ''; }
+            applySnapshot(res.snapshot, false);
+          } else {
+            const res = await api.memberEvent(currentKey, memberId, act);
+            applySnapshot(res.snapshot, false);
+            if (res.explanation) showToast(res.explanation);
+          }
+          repaint();
+        } catch (err) { showToast(err.message || '操作失败', true); }
+      };
+    }
+
+    document.addEventListener('pointerdown', e => {
+      if (activeMemberCard && !activeMemberCard.contains(e.target) && !e.target.closest('[data-pick-member], [data-map-member]')) {
+        closeMemberCard();
+      }
+    });
+
+    function setupMemberDragAndClick(container, selector, idAttr) {
+      container.addEventListener('pointerdown', e => {
+        if (e.button !== 0 || !e.isPrimary || snapshot?.role === 'guest') return;
+        const targetEl = e.target.closest(selector);
+        if (!targetEl) return;
+        const memberId = targetEl.dataset[idAttr];
+        const mb = (snapshot?.members || []).find(m => String(m.id) === String(memberId));
+        if (!mb) return;
+        e.preventDefault();
+        e.stopPropagation();
+        const startX = e.clientX, startY = e.clientY;
+        let dragging = false, ghost = null, lastTargetRid = null, lastHit = null;
+
+        const onMove = mv => {
+          if (!dragging && Math.hypot(mv.clientX - startX, mv.clientY - startY) < 6) return;
+          if (!dragging) {
+            dragging = true;
+            closeMemberCard();
+            document.body.classList.add('is-member-dragging');
+            targetEl.classList.add('is-dragging');
+            ghost = document.createElement('div');
+            ghost.className = 'map-drag-ghost';
+            ghost.innerHTML = `<span class="ghost-av">${avatarMarkup(mb)}</span><span class="ghost-lbl">拖到目标房间</span>`;
+            document.body.append(ghost);
+          }
+          ghost.style.left = `${mv.clientX}px`;
+          ghost.style.top = `${mv.clientY}px`;
+          let targetRid = null;
+          lastHit = null;
+          if (!bubbleLayer.hidden) {
+            const under = document.elementFromPoint(mv.clientX, mv.clientY)?.closest?.('.plan-bubble');
+            if (under?.dataset.roomBubble) targetRid = under.dataset.roomBubble;
+          }
+          if (!targetRid) {
+            lastHit = raycastFloor(mv);
+            targetRid = roomIdAtWorld(lastHit);
+          }
+          if (targetRid !== lastTargetRid) {
+            lastTargetRid = targetRid;
+            dragTargetRoomId = targetRid;
+            bubbleLayer.querySelectorAll('.plan-bubble.is-drop-target').forEach(b => b.classList.remove('is-drop-target'));
+            const w = ensureWalker();
+            const srcEntry = residentActors.get(String(memberId));
+            if (targetRid) {
+              bubbleLayer.querySelector(`.plan-bubble[data-room-bubble="${CSS.escape(targetRid)}"]`)?.classList.add('is-drop-target');
+              ghost.classList.add('is-valid');
+              ghost.querySelector('.ghost-lbl').textContent = `移动到「${labelForRoomId(targetRid)}」`;
+              if (w && srcEntry) {
+                const slotIdx = [...residentActors.values()].filter(e => e !== srcEntry && e.visible && e.roomId === targetRid).length;
+                const spot = (lastHit && w.isWalkable(lastHit.x, lastHit.z)) ? lastHit : w.roomSpot(targetRid, slotIdx);
+                const pts = (spot && w.pointPath(srcEntry.position, spot)) || w.roomPath(srcEntry.position, targetRid);
+                dragPreviewPath = pts && pts.length >= 2 ? { points: pts, targetPoint: pts[pts.length - 1] } : null;
+              }
+            } else {
+              ghost.classList.remove('is-valid');
+              ghost.querySelector('.ghost-lbl').textContent = '拖到目标房间';
+              dragPreviewPath = null;
+            }
+            syncRoomHighlights();
+            repaint();
+          }
+        };
+
+        const finish = up => {
+          window.removeEventListener('pointermove', onMove);
+          window.removeEventListener('pointerup', finish);
+          window.removeEventListener('pointercancel', finish);
+          if (!dragging) {
+            openMemberCard(memberId, targetEl);
+            return;
+          }
+          document.body.classList.remove('is-member-dragging');
+          targetEl.classList.remove('is-dragging');
+          ghost?.remove();
+          bubbleLayer.querySelectorAll('.plan-bubble.is-drop-target').forEach(b => b.classList.remove('is-drop-target'));
+          const destRid = lastTargetRid;
+          dragTargetRoomId = null;
+          dragPreviewPath = null;
+          syncRoomHighlights();
+          repaint();
+          if (up.type === 'pointerup' && destRid) {
+            walkMemberToTarget(memberId, destRid, lastHit);
+            showToast(`${mb.name} → ${labelForRoomId(destRid)}`);
+          }
+        };
+
+        window.addEventListener('pointermove', onMove);
+        window.addEventListener('pointerup', finish);
+        window.addEventListener('pointercancel', finish);
+      });
+    }
+
+    setupMemberDragAndClick(portraits, '.map-pin[data-pick-member]', 'pickMember');
+    setupMemberDragAndClick(bubbleLayer, '.bubble-member-btn[data-map-member]', 'mapMember');
+
     if (el('userHeroPeers')) {
-      portraits.onclick = el('userHeroPeers').onclick = async e => {
+      el('userHeroPeers').onclick = async e => {
         const pick = e.target.closest('[data-pick-member]');
         if (!pick) return;
         const nextId = pick.dataset.pickMember;
@@ -3222,6 +4322,16 @@ import { SHORT_ROOM, categories, ICONS } from './frontend/spatial/icons.js';
         } catch (err) { showToast(err.message || '切换失败', true); }
       };
     }
+
+    el('roomList').addEventListener('pointerover', e => {
+      const b = e.target.closest('[data-room]');
+      const rid = b?.dataset.room;
+      const next = (rid && rid !== '__all__') ? rid : null;
+      if (next !== hoveredRoomId) { hoveredRoomId = next; syncRoomHighlights(); repaint(); }
+    });
+    el('roomList').addEventListener('pointerleave', () => {
+      if (hoveredRoomId) { hoveredRoomId = null; syncRoomHighlights(); repaint(); }
+    });
 
     el('roomList').onclick = e => {
       const b = e.target.closest('[data-room]');
@@ -3311,6 +4421,29 @@ import { SHORT_ROOM, categories, ICONS } from './frontend/spatial/icons.js';
       e.preventDefault();
       tile.click();
     });
+    function toggleSingleDevice(it) {
+      if (!it) return;
+      const caps = types[it.type]?.caps || {};
+      if ('power' in caps) sendCmd(it.id, 'power', !it.power);
+      else if ('locked' in caps) sendCmd(it.id, 'locked', !it.locked);
+      else if ('position' in caps) sendCmd(it.id, 'position', Number(it.position ?? 0) > 5 ? 0 : 100);
+    }
+
+    function setCategoryPower(key, turnOn) {
+      const smarts = (localPlan?.items || []).filter(it => Object.keys(types[it.type]?.caps || {}).length > 0);
+      const cat = groupDevicesByCategory(smarts).find(c => c.key === key);
+      if (!cat) return;
+      for (const it of cat.items) {
+        const caps = types[it.type]?.caps || {};
+        if ('power' in caps && Boolean(it.power) !== turnOn) sendCmd(it.id, 'power', turnOn);
+        else if ('locked' in caps && Boolean(it.locked) === turnOn) sendCmd(it.id, 'locked', !turnOn);
+        else if ('position' in caps) {
+          const curOpen = Number(it.position ?? 0) > 5;
+          if (curOpen !== turnOn) sendCmd(it.id, 'position', turnOn ? 100 : 0);
+        }
+      }
+    }
+
     el('deviceChips').onclick = e => {
       if (e.target.closest('#deviceControls')) return;
       const toggleBtn = e.target.closest('[data-tile-toggle]');
@@ -3318,13 +4451,7 @@ import { SHORT_ROOM, categories, ICONS } from './frontend/spatial/icons.js';
         e.stopPropagation();
         const did = toggleBtn.dataset.tileToggle;
         selection.active = did;
-        updateSelectionRing();
-        const it = localPlan?.items.find(x => x.id === did);
-        if (it) {
-          if ('power' in (types[it.type]?.caps || {})) sendCmd(did, 'power', !it.power);
-          else if ('locked' in (types[it.type]?.caps || {})) sendCmd(did, 'locked', !it.locked);
-          else if ('position' in (types[it.type]?.caps || {})) sendCmd(did, 'position', Number(it.position ?? 0) > 5 ? 0 : 100);
-        }
+        toggleSingleDevice(localPlan?.items.find(x => x.id === did));
         return;
       }
       const catToggleBtn = e.target.closest('[data-cat-toggle]');
@@ -3333,18 +4460,7 @@ import { SHORT_ROOM, categories, ICONS } from './frontend/spatial/icons.js';
         const key = catToggleBtn.dataset.catToggle;
         const smarts = (localPlan?.items || []).filter(it => Object.keys(types[it.type]?.caps || {}).length > 0);
         const cat = groupDevicesByCategory(smarts).find(c => c.key === key);
-        if (cat) {
-          const turnOn = cat.onCount === 0;
-          for (const it of cat.items) {
-            const caps = types[it.type]?.caps || {};
-            if ('power' in caps && Boolean(it.power) !== turnOn) sendCmd(it.id, 'power', turnOn);
-            else if ('locked' in caps && Boolean(it.locked) === turnOn) sendCmd(it.id, 'locked', !turnOn);
-            else if ('position' in caps) {
-              const curOpen = Number(it.position ?? 0) > 5;
-              if (curOpen !== turnOn) sendCmd(it.id, 'position', turnOn ? 100 : 0);
-            }
-          }
-        }
+        if (cat) setCategoryPower(key, cat.onCount === 0);
         return;
       }
       const catTile = e.target.closest('[data-cat]');
@@ -3362,7 +4478,6 @@ import { SHORT_ROOM, categories, ICONS } from './frontend/spatial/icons.js';
       selection.device = (selection.device === did) ? null : did;
       selection.active = selection.device || did;
       unfocusBulb();
-      updateSelectionRing(true);
       renderDevices(true);
       clearTimeout(expandRepaintTimer);
       expandRepaintTimer = setTimeout(repaint, reduced.matches ? 0 : 270);
@@ -3372,34 +4487,14 @@ import { SHORT_ROOM, categories, ICONS } from './frontend/spatial/icons.js';
       const catBatchBtn = e.target.closest('[data-cat-batch]');
       if (catBatchBtn) {
         const [key, dir] = catBatchBtn.dataset.catBatch.split(':');
-        const smarts = (localPlan?.items || []).filter(it => Object.keys(types[it.type]?.caps || {}).length > 0);
-        const cat = groupDevicesByCategory(smarts).find(c => c.key === key);
-        if (cat) {
-          const turnOn = dir === 'on';
-          for (const it of cat.items) {
-            const caps = types[it.type]?.caps || {};
-            if ('power' in caps && Boolean(it.power) !== turnOn) sendCmd(it.id, 'power', turnOn);
-            else if ('locked' in caps && Boolean(it.locked) === turnOn) sendCmd(it.id, 'locked', !turnOn);
-            else if ('position' in caps) {
-              const curOpen = Number(it.position ?? 0) > 5;
-              if (curOpen !== turnOn) sendCmd(it.id, 'position', turnOn ? 100 : 0);
-            }
-          }
-        }
+        setCategoryPower(key, dir === 'on');
         return;
       }
 
       const catDevToggle = e.target.closest('[data-cat-dev-toggle]');
       if (catDevToggle) {
         e.stopPropagation();
-        const did = catDevToggle.dataset.catDevToggle;
-        const it = localPlan?.items.find(x => x.id === did);
-        if (it) {
-          const caps = types[it.type]?.caps || {};
-          if ('power' in caps) sendCmd(did, 'power', !it.power);
-          else if ('locked' in caps) sendCmd(did, 'locked', !it.locked);
-          else if ('position' in caps) sendCmd(did, 'position', Number(it.position ?? 0) > 5 ? 0 : 100);
-        }
+        toggleSingleDevice(localPlan?.items.find(x => x.id === catDevToggle.dataset.catDevToggle));
         return;
       }
 
@@ -3411,7 +4506,6 @@ import { SHORT_ROOM, categories, ICONS } from './frontend/spatial/icons.js';
           selection.device = (selection.device === did) ? null : did;
           selection.active = did;
           unfocusBulb();
-          updateSelectionRing(true);
           renderDevices(false);
           repaint();
           const inlineEl = ctrlHost.querySelector('.cat-inline-ctrl');
@@ -3491,7 +4585,6 @@ import { SHORT_ROOM, categories, ICONS } from './frontend/spatial/icons.js';
         if (!vis) return;
         closeupBulbId = item.id;
         focusPoint = vis.worldPos.clone().add(new T.Vector3(0, -0.053, 0));
-        updateSelectionRing();
         renderDevices();
         snapDetail();
       }
@@ -3642,7 +4735,6 @@ import { SHORT_ROOM, categories, ICONS } from './frontend/spatial/icons.js';
       const prevScanVis = scanHome.visible;
       const prevCustVis = customHome.visible;
       const prevBaseVis = base.visible;
-      const prevSelVis = selRing.visible;
       const prevCurVis = cursorGroup.visible;
       const prevPassVis = passage.visible;
       const prevLabelsVis = roomLabelsGroup.visible;
@@ -3666,7 +4758,6 @@ import { SHORT_ROOM, categories, ICONS } from './frontend/spatial/icons.js';
         scanHome.visible = isScanMode();
         customHome.visible = !isScanMode();
         base.visible = true;
-        selRing.visible = false;
         cursorGroup.visible = false;
         passage.visible = false;
         roomLabelsGroup.visible = false;
@@ -3710,7 +4801,6 @@ import { SHORT_ROOM, categories, ICONS } from './frontend/spatial/icons.js';
         scanHome.visible = prevScanVis;
         customHome.visible = prevCustVis;
         base.visible = prevBaseVis;
-        selRing.visible = prevSelVis;
         cursorGroup.visible = prevCurVis;
         passage.visible = prevPassVis;
         roomLabelsGroup.visible = prevLabelsVis;
@@ -3759,8 +4849,10 @@ import { SHORT_ROOM, categories, ICONS } from './frontend/spatial/icons.js';
     }
 
     const { renderSiriThinking, renderSiriCard } = createAssistantCards({
-      el, esc, selection, roomOfPlanItem, updateSelectionRing, renderDevices, repaint, itemOrb,
-      api, applySnapshot, showToast, submitUtterance, getState: () => ({ localPlan, snapshot, currentKey })
+      el, esc, selection, roomOfPlanItem, renderDevices, repaint, itemOrb,
+      api, applySnapshot, showToast, submitUtterance,
+      openManage: (tab, id = null) => manageStudio?.openStudio?.(tab, id),
+      getState: () => ({ localPlan, snapshot, currentKey })
     });
 
     const SLASH_COMMANDS = [
@@ -3783,10 +4875,10 @@ import { SHORT_ROOM, categories, ICONS } from './frontend/spatial/icons.js';
     let activeRouterMode = null; // null | 'force_llm' | 'force_offline'
     const CHIP_CLOSE_SVG = '<svg width="10" height="10" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M3 3l6 6M9 3l-6 6"/></svg>';
 
-    function defaultAskPlaceholder() {
+    function defaultAskPlaceholder(activeMember = null) {
       const isGuest = snapshot?.role === 'guest';
       if (isGuest) return '你好，可以帮你控制公共区设备';
-      const member = (snapshot?.members || []).find(mb => mb.id === snapshot?.active_member_id) || null;
+      const member = activeMember || (snapshot?.members || []).find(mb => mb.id === snapshot?.active_member_id) || snapshot?.members?.[0] || null;
       const h = getEffectiveHour();
       const greet = (h >= 5 && h < 11) ? '早上好'
         : (h >= 11 && h < 14) ? '中午好'
@@ -3966,14 +5058,15 @@ import { SHORT_ROOM, categories, ICONS } from './frontend/spatial/icons.js';
             cards: [],
             ui_widgets: [
               {
-                kind: 'metrics',
-                title: '全屋用电',
-                items: [
-                  { label: '实时功率', value: `${Math.round(t.watts || 0)} W`, sub: `上限 ${cfg.threshold || 2500} W` },
-                  { label: '今日电量', value: `${(t.kwh || 0).toFixed(2)} kWh`, sub: `预算 ${cfg.daily_budget || 15} kWh` },
-                  { label: '预算占用', value: `${t.budget_pct ?? 0}%` },
-                  { label: '状态', value: (t.over_threshold || t.over_budget) ? '超限' : '正常' },
-                ],
+                kind: 'energy_card',
+                watts: Math.round(t.watts || 0),
+                threshold: Math.round(cfg.threshold || 2500),
+                kwh: Number((t.kwh || 0).toFixed(2)),
+                daily_budget: Number(cfg.daily_budget || 15),
+                over_threshold: Boolean(t.over_threshold),
+                over_budget: Boolean(t.over_budget),
+                alerts: alerts.slice(0, 3),
+                top_devices: [],
               },
               {
                 kind: 'actions',

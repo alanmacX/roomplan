@@ -132,29 +132,31 @@ onBeforeUnmount(() => close());
     />
   </button>
   <Teleport :to="teleportTarget">
-    <div v-if="opened" ref="menu" :id="id" class="glass-popover-menu studio-options" role="listbox">
-      <button
-        v-for="([label, value], i) in allOptions"
-        :key="value"
-        :id="id + '-' + i"
-        type="button"
-        tabindex="-1"
-        role="option"
-        class="popover-item"
-        :class="{
-          'is-active': selected === i,
-          'is-current': cursor === i,
-          'group-start': separators?.includes(i) || i === footerStart,
-          'is-footer': footerStart >= 0 && i >= footerStart,
-        }"
-        :aria-selected="selected === i"
-        @pointermove="cursor = i"
-        @mousedown.prevent
-        @click.stop="pick(value)"
-      >
-        <span class="popover-check"><Check :size="14" /></span><span>{{ label }}</span>
-      </button>
-    </div>
+    <Transition name="pop">
+      <div v-if="opened" ref="menu" :id="id" class="glass-popover-menu studio-options" role="listbox">
+        <button
+          v-for="([label, value], i) in allOptions"
+          :key="value"
+          :id="id + '-' + i"
+          type="button"
+          tabindex="-1"
+          role="option"
+          class="popover-item"
+          :class="{
+            'is-active': selected === i,
+            'is-current': cursor === i,
+            'group-start': separators?.includes(i) || i === footerStart,
+            'is-footer': footerStart >= 0 && i >= footerStart,
+          }"
+          :aria-selected="selected === i"
+          @pointermove="cursor = i"
+          @mousedown.prevent
+          @click.stop="pick(value)"
+        >
+          <span class="popover-check"><Check :size="14" /></span><span>{{ label }}</span>
+        </button>
+      </div>
+    </Transition>
   </Teleport>
 </template>
 <style>

@@ -12,6 +12,8 @@ export type Workspace = {
   cooldown?: number;
   policy?: 'parallel' | 'restart' | 'single';
   manual_policy?: 'yield' | 'takeover';
+  on_exit?: 'keep' | 'restore';
+  restore_delay?: number;
   blocks?: { languageVersion?: number; blocks: NodeBlock[] };
   variables?: { id: string; name: string }[];
 };
@@ -22,6 +24,7 @@ export const palette = {
     'read_device',
     'set_device',
     'set_group',
+    'toggle_group',
     'toggle_device',
     'step_device',
     'ramp_device',
@@ -30,6 +33,9 @@ export const palette = {
     'set_security',
     'set_room_policy',
     'room_state',
+    'room_env',
+    'count_devices',
+    'member_in_room',
     'member_pref',
     'family_state',
     'member_event',
@@ -63,6 +69,7 @@ export const palette = {
     'controls_whileUntil',
     'wait',
     'wait_until',
+    'cooldown',
     'guard',
     'notify',
     'parallel',
@@ -143,8 +150,10 @@ export function validateProgram(w: Workspace) {
   const seconds = (s: number, min: number) => Number.isFinite(s) && s >= min && s <= 604800;
   if (
     !seconds(w.cooldown ?? 0, 0) ||
+    !seconds(w.restore_delay ?? 0, 0) ||
     !['parallel', 'single', 'restart'].includes(w.policy ?? 'parallel') ||
-    !['yield', 'takeover'].includes(w.manual_policy ?? 'yield')
+    !['yield', 'takeover'].includes(w.manual_policy ?? 'yield') ||
+    !['keep', 'restore'].includes(w.on_exit ?? 'keep')
   )
     throw Error('无效数值或找不到数据');
   const definitions = new Map(
@@ -159,7 +168,7 @@ export function validateProgram(w: Workspace) {
     const fail = (message: string) => {
       throw Error(JSON.stringify({ id: n.id, message, trace: [] }));
     };
-    if (['held', 'interval', 'wait_until'].includes(n.type) && !seconds(f.SECONDS, 1))
+    if (['held', 'interval', 'wait_until', 'cooldown'].includes(n.type) && !seconds(f.SECONDS, 1))
       fail('等待时间超出范围');
     if (n.type === 'window' && ![f.FROM, f.TO].every((t) => /^(?:[01][0-9]|2[0-3]):[0-5][0-9]$/.test(t)))
       fail('定时触发时间无效。');

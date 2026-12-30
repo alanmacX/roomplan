@@ -178,13 +178,14 @@ const optionSummaryCount = computed(() => {
   const p = model.value?.doc.value?.policy ?? 'parallel';
   const c = model.value?.doc.value?.cooldown ?? 0;
   const mp = model.value?.doc.value?.manual_policy ?? 'yield';
-  return (p !== 'parallel' ? 1 : 0) + (c > 0 ? 1 : 0) + (mp !== 'yield' ? 1 : 0);
+  const oe = model.value?.doc.value?.on_exit ?? 'keep';
+  return (p !== 'parallel' ? 1 : 0) + (c > 0 ? 1 : 0) + (mp !== 'yield' ? 1 : 0) + (oe === 'restore' ? 1 : 0);
 });
 
 function policy(key: string, event: Event | string) {
   const value = typeof event === 'string' ? event : (event.target as HTMLInputElement).value;
   ed.commit(() => {
-    ed.doc.value[key] = key === 'cooldown' ? Number(value) : value;
+    ed.doc.value[key] = key === 'cooldown' || key === 'restore_delay' ? Number(value) : value;
   });
 }
 
@@ -204,7 +205,7 @@ function focus(stepId: string) {
   ed.active.value = stepId;
   document.querySelector('[data-step="' + CSS.escape(stepId) + '"]')?.scrollIntoView({
     block: 'center',
-    behavior: 'smooth',
+    behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth',
   });
 }
 
@@ -372,7 +373,7 @@ function onKeydown(e: KeyboardEvent) {
 
 function closeOptionsOnOutside(e: PointerEvent) {
   const el = e.target as HTMLElement;
-  if (!el.closest('.opt-wrap')) optionsOpen.value = false;
+  if (!el.closest('.opt-wrap, .glass-popover-menu')) optionsOpen.value = false;
 }
 
 let disposed = false;
@@ -492,50 +493,76 @@ onBeforeUnmount(() => {
               <span>选项</span>
               <em v-if="optionSummaryCount" class="opt-count">{{ optionSummaryCount }}</em>
             </button>
-            <div v-if="optionsOpen" class="opt-popover" @click.stop>
-              <template v-if="!scene">
-                <div class="opt-row">
-                  <span>再次触发时</span>
-                  <GlassSelect
-                    :model-value="model.doc.value.policy ?? 'parallel'"
-                    :options="[
-                      ['并行运行', 'parallel'],
-                      ['运行时忽略', 'single'],
-                      ['重新开始', 'restart'],
-                    ]"
-                    @change="policy('policy', $event)"
-                  />
-                </div>
-                <div class="opt-row">
-                  <span>遇到手动设定时</span>
-                  <GlassSelect
-                    :model-value="model.doc.value.manual_policy ?? 'yield'"
-                    :options="[
-                      ['礼让手动（默认）', 'yield'],
-                      ['触发瞬间接管', 'takeover'],
-                    ]"
-                    @change="policy('manual_policy', $event)"
-                  />
-                </div>
-                <div class="opt-row">
-                  <span>触发冷却</span>
-                  <div class="opt-num">
-                    <input
-                      type="number"
-                      min="0"
-                      max="604800"
-                      :value="model.doc.value.cooldown ?? 0"
-                      @change="policy('cooldown', $event)"
+            <Transition name="pop">
+              <div v-if="optionsOpen" class="opt-popover" @click.stop>
+                <template v-if="!scene">
+                  <div class="opt-row">
+                    <span>再次触发时</span>
+                    <GlassSelect
+                      :model-value="model.doc.value.policy ?? 'parallel'"
+                      :options="[
+                        ['并行运行', 'parallel'],
+                        ['运行时忽略', 'single'],
+                        ['重新开始', 'restart'],
+                      ]"
+                      @change="policy('policy', $event)"
                     />
-                    <small>秒</small>
                   </div>
-                </div>
-              </template>
-              <template v-else>
-                <label class="opt-check"><span>退出后恢复原状</span><input type="checkbox" class="ui-switch" v-model="restore" /></label>
-                <label class="opt-check"><span>置顶到主面板</span><input type="checkbox" class="ui-switch" v-model="pinned" /></label>
-              </template>
-            </div>
+                  <div class="opt-row">
+                    <span>遇到手动设定时</span>
+                    <GlassSelect
+                      :model-value="model.doc.value.manual_policy ?? 'yield'"
+                      :options="[
+                        ['礼让手动（默认）', 'yield'],
+                        ['触发瞬间接管', 'takeover'],
+                      ]"
+                      @change="policy('manual_policy', $event)"
+                    />
+                  </div>
+                  <div class="opt-row">
+                    <span>条件不再满足时</span>
+                    <GlassSelect
+                      :model-value="model.doc.value.on_exit ?? 'keep'"
+                      :options="[
+                        ['保持现状（默认）', 'keep'],
+                        ['恢复触发前状态', 'restore'],
+                      ]"
+                      @change="policy('on_exit', $event)"
+                    />
+                  </div>
+                  <div v-if="model.doc.value.on_exit === 'restore'" class="opt-row">
+                    <span>延迟恢复</span>
+                    <div class="opt-num">
+                      <input
+                        type="number"
+                        min="0"
+                        max="3600"
+                        :value="model.doc.value.restore_delay ?? 0"
+                        @change="policy('restore_delay', $event)"
+                      />
+                      <small>秒</small>
+                    </div>
+                  </div>
+                  <div class="opt-row">
+                    <span>触发冷却</span>
+                    <div class="opt-num">
+                      <input
+                        type="number"
+                        min="0"
+                        max="604800"
+                        :value="model.doc.value.cooldown ?? 0"
+                        @change="policy('cooldown', $event)"
+                      />
+                      <small>秒</small>
+                    </div>
+                  </div>
+                </template>
+                <template v-else>
+                  <label class="opt-check"><span>退出后恢复原状</span><input type="checkbox" class="ui-switch" v-model="restore" /></label>
+                  <label class="opt-check"><span>置顶到主面板</span><input type="checkbox" class="ui-switch" v-model="pinned" /></label>
+                </template>
+              </div>
+            </Transition>
           </div>
 
           <button
@@ -640,7 +667,8 @@ onBeforeUnmount(() => {
       </div>
 
       <!-- Collapsible Simulation & Visual Debug Strip -->
-      <div v-if="debugOpen" class="sim-bar">
+      <Transition name="slide-fade">
+        <div v-if="debugOpen" class="sim-bar">
         <div class="sim-row">
           <span class="sim-lbl">模拟环境与传感</span>
           <label class="sim-field"><span>时间</span><input type="time" v-model="simHour" /></label>
@@ -690,7 +718,8 @@ onBeforeUnmount(() => {
             <em>{{ simOccupied[rId] ? '有人' : '无人' }}</em>
           </button>
         </div>
-        <div v-if="sandboxResult" class="sim-result">
+        <Transition name="slide-fade">
+          <div v-if="sandboxResult" class="sim-result">
           <div class="sim-result-head">
             <span
               class="sim-status-pill"
@@ -723,29 +752,43 @@ onBeforeUnmount(() => {
             class="sim-chips"
           >
             <span v-for="(d, idx) in sandboxResult.diffs" :key="'d' + idx" class="sim-diff-chip">
-              <b>{{ d.name }}</b> · {{ d.capLabel }}: {{ d.beforeText }} → <em>{{ d.afterText }}</em>
+              <b>{{ d.name }}</b> {{ d.capLabel }}: {{ d.beforeText }} → <em>{{ d.afterText }}</em>
             </span>
             <span v-if="sandboxResult.securityChange" class="sim-diff-chip">
               <b>安防</b>: {{ sandboxResult.securityChange.before }} → <em>{{ sandboxResult.securityChange.after }}</em>
             </span>
             <span v-for="(rc, idx) in sandboxResult.roomChanges" :key="'r' + idx" class="sim-diff-chip">
-              <b>{{ rc.roomName }}</b> · {{ rc.field === 'sleep' ? '免打扰' : '隐私' }}:
+              <b>{{ rc.roomName }}</b> {{ rc.field === 'sleep' ? '免打扰' : '隐私' }}:
               {{ rc.before ? '开启' : '关闭' }} → <em>{{ rc.after ? '开启' : '关闭' }}</em>
             </span>
             <span v-for="(b, idx) in sandboxResult.blocked" :key="'b' + idx" class="sim-block-chip">
               已跳过 {{ b.name }}：{{ b.detail }}
             </span>
           </div>
-        </div>
+          </div>
+        </Transition>
       </div>
+      </Transition>
 
       <Flow v-if="model" :model="model" />
 
+      <div
+        v-if="!scene && model?.doc.value?.on_exit === 'restore'"
+        class="on-exit-hint"
+      >
+        条件不再满足后{{
+          Number(model.doc.value.restore_delay ?? 0) > 0
+            ? `延迟 ${Number(model.doc.value.restore_delay)} 秒`
+            : '立即'
+        }}自动恢复本次改动的设备（跳过已被手动修改的设备）
+      </div>
+
       <!-- Collapsible Compiler Diagnostics Drawer (No AI Repair UI) -->
-      <footer v-if="diagOpen && compileReport?.diagnostics?.length" class="diag-drawer">
+      <Transition name="slide-fade">
+        <footer v-if="diagOpen && compileReport?.diagnostics?.length" class="diag-drawer">
         <div class="diag-head">
           <span>
-            编译诊断 · {{ compileReport.errorCount }} 错误 / {{ compileReport.warningCount }} 警告
+            编译诊断 <small class="sim-meta">{{ compileReport.errorCount }} 错误 / {{ compileReport.warningCount }} 警告</small>
           </span>
           <button type="button" class="diag-close" @click="diagOpen = false"><X :size="13" /></button>
         </div>
@@ -765,16 +808,18 @@ onBeforeUnmount(() => {
             </span>
           </button>
         </div>
-      </footer>
+        </footer>
+      </Transition>
 
       <!-- Collapsible Vertical Execution Timeline -->
       <footer v-if="trace.length" class="trace-drawer" :class="{ open: traceOpen }">
         <button type="button" class="trace-head" @click="traceOpen = !traceOpen">
-          <span>执行轨迹 · {{ trace.length }} 条</span>
+          <span>执行轨迹 <small class="sim-meta">{{ trace.length }} 条</small></span>
           <ChevronDown v-if="traceOpen" :size="13" />
           <ChevronUp v-else :size="13" />
         </button>
-        <div v-if="traceOpen" class="trace-list">
+        <Transition name="slide-fade">
+          <div v-if="traceOpen" class="trace-list">
           <button
             v-for="(row, i) in trace.slice().reverse()"
             :key="i"
@@ -785,7 +830,8 @@ onBeforeUnmount(() => {
             <time>{{ new Date(row.time).toLocaleTimeString() }}</time>
             <span>{{ row.message }}</span>
           </button>
-        </div>
+          </div>
+        </Transition>
       </footer>
     </section>
   </div>
@@ -798,6 +844,16 @@ onBeforeUnmount(() => {
   min-height: 0;
   color: var(--glass-ink);
   font-size: 0.84rem;
+}
+.on-exit-hint {
+  flex: none;
+  margin-top: 6px;
+  padding: 5px 12px;
+  border-radius: 10px;
+  background: var(--glass-surface);
+  color: var(--glass-sub);
+  font-size: 0.72rem;
+  font-weight: 500;
 }
 .studio-root:not(.is-inline) {
   height: 100dvh;
@@ -897,7 +953,7 @@ onBeforeUnmount(() => {
   font-size: 0.78rem;
   font-weight: 600;
   white-space: nowrap;
-  transition: background-color 0.14s ease, filter 0.14s ease, transform 0.12s ease;
+  transition: background-color 0.14s ease, opacity 0.14s ease, transform 0.12s ease;
 }
 .studio-btn:hover:not(:disabled) {
   background: var(--glass-pill-hover);
@@ -956,7 +1012,7 @@ onBeforeUnmount(() => {
   top: calc(100% + 7px);
   left: 0;
   z-index: 60;
-  min-width: 230px;
+  min-width: 292px;
   padding: 12px 14px;
   border-radius: var(--r-pop);
   background: var(--glass-tag-bg);
@@ -974,6 +1030,9 @@ onBeforeUnmount(() => {
   gap: 12px;
   font-size: 0.78rem;
   color: var(--glass-sub);
+}
+.opt-row > span {
+  white-space: nowrap;
 }
 .opt-row .glass-choice {
   padding: 5px 11px;
@@ -1353,5 +1412,23 @@ onBeforeUnmount(() => {
 .diag-sug {
   font-size: 0.7rem;
   color: var(--glass-sub);
+}
+.pop-enter-active,
+.pop-leave-active {
+  transition: opacity 0.15s ease, transform 0.18s var(--ease-spring);
+}
+.pop-enter-from,
+.pop-leave-to {
+  opacity: 0;
+  transform: translate3d(0, -5px, 0) scale(0.97);
+}
+.slide-fade-enter-active,
+.slide-fade-leave-active {
+  transition: opacity 0.18s ease, transform 0.2s var(--ease-spring);
+}
+.slide-fade-enter-from,
+.slide-fade-leave-to {
+  opacity: 0;
+  transform: translate3d(0, -6px, 0);
 }
 </style>

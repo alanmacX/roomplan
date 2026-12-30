@@ -43,8 +43,6 @@ export function segment_distance_to_box(a: number[], b: number[], cx: number, cy
   const t = len ? Math.max(0, Math.min(1, ((cx - a[0]) * dx + (cy - a[1]) * dy) / len)) : 0;
   return Math.hypot(cx - a[0] - dx * t, cy - a[1] - dy * t);
 }
-export const distance_to_edges = (x: number, y: number, p: number[][]) =>
-  Math.min(...p.map((a, i) => segment_distance_to_box(a, p[(i + 1) % p.length], x, y)));
 export function room_for_item(plan: Row, item: Row): Row | null {
   return plan.rooms.find((r: Row) => point_in_poly(item.x, item.y, r.p)) ?? null;
 }
@@ -75,7 +73,6 @@ export function sequence(obj: any): any[] {
 }
 export const entries = (obj: Row): [string, any][] => Object.entries(obj);
 export const enumerate = (arr: any[], start = 0): [number, any][] => arr.map((a, i) => [i + start, a]);
-export const zip = (a: number[], b: number[]) => a.map((n, i) => [n, b[i]]);
 export function sortBy(items: any[], key: (x: any) => any) {
   return [...items].sort((a, b) => Number(key(a)) - Number(key(b)));
 }

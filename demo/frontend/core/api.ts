@@ -1,13 +1,72 @@
 import type { RuleDraft, SceneGroup } from '../../shared/contracts.ts';
+import { showProfileGate, type ProfilesPayload } from './profileGate.ts';
 ('use strict');
-export const api = (() => {
-  let dialog: Promise<unknown> | null = null;
 
-  const request = async (path: string, method = 'GET', data?: unknown) => {
+const TAB_TOKEN_KEY = 'home_tab_token';
+const SYNC_CHANNEL = 'smart-home-sync';
+
+export const api = (() => {
+  const channel: BroadcastChannel | null =
+    typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel(SYNC_CHANNEL) : null;
+  const syncListeners = new Set<() => void>();
+  if (channel) {
+    channel.addEventListener('message', (ev) => {
+      if (ev.data?.type === 'sync') {
+        syncListeners.forEach((fn) => {
+          try {
+            fn();
+          } catch {}
+        });
+      }
+    });
+  }
+
+  const broadcastSync = () => {
+    try {
+      channel?.postMessage({ type: 'sync', ts: Date.now() });
+    } catch {}
+  };
+
+  const getTabToken = () => {
+    try {
+      return sessionStorage.getItem(TAB_TOKEN_KEY) || '';
+    } catch {
+      return '';
+    }
+  };
+
+  const setTabToken = (tok: string) => {
+    try {
+      if (tok) sessionStorage.setItem(TAB_TOKEN_KEY, tok);
+      else sessionStorage.removeItem(TAB_TOKEN_KEY);
+    } catch {}
+  };
+
+  const currentPlanKey = () => {
+    try {
+      const m = new URLSearchParams(location.search).get('plan');
+      if (m && ['apartment', 'house', 'apple', 'custom'].includes(m)) return m;
+    } catch {}
+    return 'house';
+  };
+
+  const request = async (
+    path: string,
+    method = 'GET',
+    data?: unknown,
+    opts?: { tokenOverride?: string; skipBroadcast?: boolean },
+  ) => {
+    const tok = opts?.tokenOverride !== undefined ? opts.tokenOverride : getTabToken();
+    const headers: Record<string, string> = {};
+    if (data !== undefined) headers['Content-Type'] = 'application/json';
+    if (tok) headers['X-Session-Token'] = tok;
+    else if (path.startsWith('/status')) headers['X-Session-Token'] = 'none';
+
     const r = await fetch('/api' + path, {
       method,
       cache: 'no-store',
-      ...(data ? { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) } : {}),
+      headers,
+      ...(data !== undefined ? { body: JSON.stringify(data) } : {}),
     });
     const payload = await r.json();
     if (!r.ok) {
@@ -15,183 +74,245 @@ export const api = (() => {
       Object.assign(e, { status: r.status });
       throw e;
     }
+    if (
+      method !== 'GET' &&
+      !opts?.skipBroadcast &&
+      !path.startsWith('/login') &&
+      !path.startsWith('/logout')
+    ) {
+      broadcastSync();
+    }
     return payload;
   };
 
-  const enterFamily = () => request('/login', 'POST', { role: 'admin' });
-
-  function signIn(allowClose = true) {
-    if (dialog) return dialog;
-    dialog = new Promise((resolve) => {
-      const d = document.createElement('dialog');
-      d.className = 'demo-login glass modal-sheet';
-      d.innerHTML = `
-        <form class="modal-body">
-          <div class="modal-head">
-            <h2>切换为访客模式</h2>
-            ${allowClose ? '<button type="button" class="close-circle" data-cancel aria-label="关闭"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M18 6L6 18M6 6l12 12"/></svg></button>' : ''}
-          </div>
-          <div class="seg-bar" id="pinRoleBar">
-            <button type="button" data-mode="guest" aria-pressed="true">访客模式</button>
-            <button type="button" data-mode="admin" aria-pressed="false">家庭成员</button>
-          </div>
-          <label class="field-box" id="guestPinBox">
-            <span>访客临时口令</span>
-            <input name="pin" type="text" inputmode="numeric" maxlength="8" autocomplete="off" placeholder="输入 4 位访客口令（默认 0000）">
-          </label>
-          <p class="err-text" role="status"></p>
-          <div class="modal-foot">
-            <button type="submit" class="btn-primary" style="width:100%">进入</button>
-          </div>
-        </form>`;
-      document.body.append(d);
-      const onClose = () => {
-        d.remove();
-        dialog = null;
-        resolve(false);
-      };
-      if (!allowClose) d.addEventListener('cancel', (e) => e.preventDefault());
-      else d.addEventListener('close', onClose);
-
-      const form = d.querySelector('form')!;
-      const pinBox = d.querySelector<HTMLElement>('#guestPinBox')!;
-      const pinInput = form.querySelector<HTMLInputElement>('[name=pin]')!;
-      let chosenMode = 'guest';
-      d.querySelectorAll<HTMLButtonElement>('[data-mode]').forEach((btn) => {
-        btn.onclick = () => {
-          chosenMode = btn.dataset.mode!;
-          pinBox.hidden = chosenMode !== 'guest';
-          d.querySelector('.err-text')!.textContent = '';
-          d.querySelectorAll<HTMLButtonElement>('[data-mode]').forEach((x) =>
-            x.setAttribute('aria-pressed', String(x === btn)),
-          );
-          if (chosenMode === 'guest') pinInput.focus();
-        };
-      });
-      const cancelBtn = d.querySelector<HTMLButtonElement>('[data-cancel]');
-      if (cancelBtn)
-        cancelBtn.onclick = () => {
-          d.close();
-        };
-
-      form.onsubmit = async (e) => {
-        e.preventDefault();
-        const submitBtn = form.querySelector<HTMLButtonElement>('[type=submit]')!;
-        submitBtn.disabled = true;
-        try {
-          const payload =
-            chosenMode === 'guest' ? { pin: pinInput.value.trim() || '0000' } : { role: 'admin' };
-          const res = await request('/login', 'POST', payload);
-          d.removeEventListener('close', onClose);
-          d.close();
-          d.remove();
-          dialog = null;
-          resolve(res);
-        } catch (err) {
-          d.querySelector('.err-text')!.textContent = err.message;
-          submitBtn.disabled = false;
-          pinInput.select();
-        }
-      };
-      d.showModal();
-      pinInput.focus();
+  const fetchProfiles = (plan?: string): Promise<ProfilesPayload> =>
+    request(`/profiles?plan=${encodeURIComponent(plan || currentPlanKey())}`, 'GET', undefined, {
+      tokenOverride: 'none',
     });
-    return dialog;
-  }
+
+  const bindSession = (res: any) => {
+    if (res?.session_token) setTabToken(res.session_token);
+    return res;
+  };
+
+  const loginMember = async (memberId: string, plan?: string) => {
+    const res = await request(
+      '/login',
+      'POST',
+      {
+        role: 'admin',
+        member_id: memberId || undefined,
+        plan: plan || currentPlanKey(),
+        tab_only: true,
+      },
+      { tokenOverride: 'none' },
+    );
+    return bindSession(res);
+  };
+
+  const enterFamily = async () => loginMember('');
+
+  const loginGuestPin = async (pin: string) => {
+    const res = await request(
+      '/login',
+      'POST',
+      { pin, tab_only: true },
+      { tokenOverride: 'none' },
+    );
+    return bindSession(res);
+  };
+
+  const openProfileGate = (notice?: string, startGuest = false) =>
+    showProfileGate({
+      fetchProfiles,
+      loginMember: (mid) => loginMember(mid),
+      loginGuestPin: (pin) => loginGuestPin(pin),
+      notice,
+      startGuest,
+    });
+
+  const logoutTab = async (notice?: string, startGuest = false) => {
+    const tok = getTabToken();
+    if (tok) {
+      try {
+        await request('/logout', 'POST', { tab_only: true }, { tokenOverride: tok });
+      } catch {}
+    }
+    setTabToken('');
+    return openProfileGate(notice, startGuest);
+  };
+
+  const stripQueryParam = (name: string) => {
+    try {
+      const url = new URL(location.href);
+      if (url.searchParams.has(name)) {
+        url.searchParams.delete(name);
+        history.replaceState({}, '', url.pathname + url.search + url.hash);
+      }
+    } catch {}
+  };
 
   const ready =
     location.protocol === 'file:'
       ? Promise.resolve(false)
       : (async () => {
-          let status;
+          const qs = new URLSearchParams(location.search);
+          const guestParam = qs.get('guest')?.trim();
+          const asParam = qs.get('as')?.trim();
+          const planParam = currentPlanKey();
+
+          // Quick-open URL bindings for multi-tab demos (?guest=PIN or ?as=MEMBER_ID)
+          if (guestParam) {
+            stripQueryParam('guest');
+            try {
+              return await loginGuestPin(guestParam);
+            } catch (err: any) {
+              return openProfileGate(err?.message || '访客口令不正确或已过期', true);
+            }
+          }
+          if (asParam) {
+            stripQueryParam('as');
+            try {
+              return await loginMember(asParam, planParam);
+            } catch {
+              return openProfileGate();
+            }
+          }
+
+          // Existing tab-bound session survives reloads permanently until revoked/expired/logged out
+          const existingTok = getTabToken();
+          if (existingTok) {
+            let status: any;
+            try {
+              status = await request(
+                `/status?plan=${encodeURIComponent(planParam)}`,
+                'GET',
+                undefined,
+                { tokenOverride: existingTok },
+              );
+            } catch {
+              return false;
+            }
+            if (status.service !== 'smart-home-demo') return false;
+            if (status.signedIn) return status;
+            setTabToken('');
+            return openProfileGate(
+              status.reason === 'guest_expired' ? '访客通行证已结束，请重新选择身份' : '会话已过期，请重新选择身份',
+            );
+          }
+
+          // Fresh tab: show Apple TV / PS5 style profile picker
           try {
-            status = await request('/status');
+            const st = await request('/status?tab=1', 'GET', undefined, { tokenOverride: 'none' });
+            if (st.service !== 'smart-home-demo') return false;
           } catch {
             return false;
           }
-          if (status.service !== 'smart-home-demo') return false;
-          return status.signedIn ? status : enterFamily();
+          return openProfileGate();
         })();
 
   // Never replay a failed command under a different household role.
-  const api = request;
-
-  const resource = (key, suffix = '') => '/plans/' + key + suffix;
+  const apiReq = request;
+  const resource = (key: string, suffix = '') => '/plans/' + key + suffix;
 
   return {
     ready,
     enterFamily,
-    loginGuestPin: (pin) => request('/login', 'POST', { pin }),
-    switchRole: () => signIn(true),
-    reauthenticate: () => signIn(false),
-    types: () => api('/types'),
-    registerType: (body) => api('/types', 'POST', body),
-    deleteType: (code) => api('/types/' + encodeURIComponent(code), 'DELETE'),
+    loginMember,
+    loginGuestPin,
+    logoutTab,
+    openProfileGate,
+    onSyncBroadcast: (fn: () => void) => {
+      syncListeners.add(fn);
+      return () => syncListeners.delete(fn);
+    },
+    switchRole: () => openProfileGate(undefined, true),
+    reauthenticate: (notice?: string) => {
+      setTabToken('');
+      return openProfileGate(notice || '访客通行证已结束，请重新选择身份');
+    },
+    types: () => apiReq('/types'),
+    registerType: (body: any) => apiReq('/types', 'POST', body),
+    deleteType: (code: string) => apiReq('/types/' + encodeURIComponent(code), 'DELETE'),
     getLlmConfig: () => request('/llm/config'),
-    saveLlmConfig: (body) => request('/llm/config', 'PUT', body),
+    saveLlmConfig: (body: any) => request('/llm/config', 'PUT', body),
     listLlmModels: (body = {}) => request('/llm/models', 'POST', body),
     testLlmConfig: () => request('/llm/test', 'POST', {}),
-    getEnergyConfig: (key) => request(resource(key, '/energy/config')),
-    get: (key, since) => api(resource(key, since ? '?since=' + encodeURIComponent(since) : '')),
-    importPreview: (key, format, content, mode = 'merge') =>
-      api(resource(key, '/import/preview'), 'POST', { format, content, mode }),
-    importBatch: (key, format, content, mode = 'merge') =>
-      api(resource(key, '/import'), 'POST', { format, content, mode }),
-    exportCsvUrl: (key) => `/api/plans/${encodeURIComponent(key)}/export?format=csv`,
-    exportJsonUrl: (key) => `/api/plans/${encodeURIComponent(key)}/export?format=json&download=1`,
-    addDevice: (key, body) => api(resource(key, '/devices'), 'POST', body),
-    updateDevice: (key, id, body) => api(resource(key, '/devices/' + encodeURIComponent(id)), 'PUT', body),
-    saveWalls: (key, walls) => api(resource(key, '/walls'), 'PUT', { walls }),
-    scene: (key, mode, opts: Record<string, any> = {}) =>
-      api(resource(key, '/scene'), 'POST', { mode, ...opts }),
-    exitScene: (key, id) => api(resource(key, '/scenes/' + encodeURIComponent(id) + '/exit'), 'POST', {}),
+    getEnergyConfig: (key: string) => request(resource(key, '/energy/config')),
+    get: (key: string, since?: string | null) =>
+      apiReq(resource(key, since ? '?since=' + encodeURIComponent(since) : '')),
+    importPreview: (key: string, format: string, content: string, mode = 'merge') =>
+      apiReq(resource(key, '/import/preview'), 'POST', { format, content, mode }),
+    importBatch: (key: string, format: string, content: string, mode = 'merge') =>
+      apiReq(resource(key, '/import'), 'POST', { format, content, mode }),
+    exportCsvUrl: (key: string) => `/api/plans/${encodeURIComponent(key)}/export?format=csv`,
+    exportJsonUrl: (key: string) => `/api/plans/${encodeURIComponent(key)}/export?format=json&download=1`,
+    addDevice: (key: string, body: any) => apiReq(resource(key, '/devices'), 'POST', body),
+    updateDevice: (key: string, id: string, body: any) =>
+      apiReq(resource(key, '/devices/' + encodeURIComponent(id)), 'PUT', body),
+    saveWalls: (key: string, walls: any) => apiReq(resource(key, '/walls'), 'PUT', { walls }),
+    scene: (key: string, mode: string, opts: Record<string, any> = {}) =>
+      apiReq(resource(key, '/scene'), 'POST', { mode, ...opts }),
+    exitScene: (key: string, id: string) =>
+      apiReq(resource(key, '/scenes/' + encodeURIComponent(id) + '/exit'), 'POST', {}),
     saveScene: (key: string, body: { id: string; name: string; group_actions?: SceneGroup[] }) =>
-      api(resource(key, '/scenes'), 'POST', body),
-    deleteScene: (key, id) => api(resource(key, '/scenes/' + encodeURIComponent(id)), 'DELETE'),
+      apiReq(resource(key, '/scenes'), 'POST', body),
+    deleteScene: (key: string, id: string) =>
+      apiReq(resource(key, '/scenes/' + encodeURIComponent(id)), 'DELETE'),
     upsertAutomation: (key: string, payload: RuleDraft) =>
-      api(resource(key, '/automations'), 'POST', payload),
-    deleteAutomation: (key, id) => api(resource(key, '/automations/' + encodeURIComponent(id)), 'DELETE'),
-    resetAutomations: (key) => api(resource(key, '/automations/reset'), 'POST', {}),
-    environment: (key, data) => api(resource(key, '/environment'), 'POST', data),
-    syncWeather: (key, city = '上海') => api(resource(key, '/weather/sync'), 'POST', { city }),
-    command: (key, id, capability, value, outcome = 'ok', actorId = null) =>
-      api(resource(key, '/devices/' + encodeURIComponent(id) + '/command'), 'POST', {
+      apiReq(resource(key, '/automations'), 'POST', payload),
+    deleteAutomation: (key: string, id: string) =>
+      apiReq(resource(key, '/automations/' + encodeURIComponent(id)), 'DELETE'),
+    resetAutomations: (key: string) => apiReq(resource(key, '/automations/reset'), 'POST', {}),
+    environment: (key: string, data: any) => apiReq(resource(key, '/environment'), 'POST', data),
+    syncWeather: (key: string, city = '上海') =>
+      apiReq(resource(key, '/weather/sync'), 'POST', { city }),
+    command: (key: string, id: string, capability: string, value: any, outcome = 'ok', actorId = null) =>
+      apiReq(resource(key, '/devices/' + encodeURIComponent(id) + '/command'), 'POST', {
         capability,
         value,
         outcome,
         ...(actorId ? { actor_id: actorId } : {}),
       }),
-    resolveConflict: (key, accept) => api(resource(key, '/conflict/resolve'), 'POST', { accept }),
-    history: (key, id) => api(resource(key, '/devices/' + encodeURIComponent(id) + '/history')),
-    logs: (key, opts: Record<string, any> = {}) => {
+    resolveConflict: (key: string, accept: boolean) =>
+      apiReq(resource(key, '/conflict/resolve'), 'POST', { accept }),
+    history: (key: string, id: string) =>
+      apiReq(resource(key, '/devices/' + encodeURIComponent(id) + '/history')),
+    logs: (key: string, opts: Record<string, any> = {}) => {
       const q = new URLSearchParams();
       if (opts.limit) q.set('limit', String(opts.limit));
       if (opts.device_id) q.set('device_id', String(opts.device_id));
       if (opts.source) q.set('source', String(opts.source));
       const qs = q.toString();
-      return api(resource(key, '/logs' + (qs ? '?' + qs : '')));
+      return apiReq(resource(key, '/logs' + (qs ? '?' + qs : '')));
     },
-    remove: (key, id, force = false) =>
-      api(resource(key, '/devices/' + encodeURIComponent(id) + (force ? '?force=1' : '')), 'DELETE'),
-    butlerChat: (key, body) => api(resource(key, '/butler/chat'), 'POST', body),
-    butlerConfirm: (key, confirm_token) => api(resource(key, '/butler/confirm'), 'POST', { confirm_token }),
-    setActiveMember: (key, memberId) =>
-      api(resource(key, '/members/active'), 'POST', { member_id: memberId }),
-    saveMember: (key, body) => api(resource(key, '/members'), 'POST', body),
-    deleteMember: (key, id) => api(resource(key, '/members/' + encodeURIComponent(id)), 'DELETE'),
-    memberEvent: (key, id, event) =>
-      api(resource(key, '/members/' + encodeURIComponent(id) + '/event'), 'POST', { event }),
-    createGuestPass: (key, body) => api(resource(key, '/guest/pass'), 'POST', body),
-    revokeGuestPass: (key) => api(resource(key, '/guest/pass'), 'DELETE'),
-    requestGuestAction: (key, body) => api(resource(key, '/guest/requests'), 'POST', body),
-    reviewGuestRequest: (key, reqId, approve) =>
-      api(resource(key, '/guest/requests/' + encodeURIComponent(reqId) + '/review'), 'POST', { approve }),
-    undoChange: (key, undoId) => api(resource(key, '/undo/' + encodeURIComponent(undoId)), 'POST', {}),
-    runInspection: (key) => api(resource(key, '/inspect'), 'POST', {}),
-    applyInspection: (key) => api(resource(key, '/inspect/apply'), 'POST', {}),
-    dismissInspection: (key) => api(resource(key, '/inspect/dismiss'), 'POST', {}),
-    lookupPairing: (code, latest = false) =>
+    remove: (key: string, id: string, force = false) =>
+      apiReq(resource(key, '/devices/' + encodeURIComponent(id) + (force ? '?force=1' : '')), 'DELETE'),
+    butlerChat: (key: string, body: any) => apiReq(resource(key, '/butler/chat'), 'POST', body),
+    butlerConfirm: (key: string, confirm_token: string) =>
+      apiReq(resource(key, '/butler/confirm'), 'POST', { confirm_token }),
+    setActiveMember: (key: string, memberId: string) =>
+      apiReq(resource(key, '/members/active'), 'POST', { member_id: memberId }),
+    saveMember: (key: string, body: any) => apiReq(resource(key, '/members'), 'POST', body),
+    deleteMember: (key: string, id: string) =>
+      apiReq(resource(key, '/members/' + encodeURIComponent(id)), 'DELETE'),
+    memberEvent: (key: string, id: string, event: string) =>
+      apiReq(resource(key, '/members/' + encodeURIComponent(id) + '/event'), 'POST', { event }),
+    createGuestPass: (key: string, body: any) => apiReq(resource(key, '/guest/pass'), 'POST', body),
+    revokeGuestPass: (key: string) => apiReq(resource(key, '/guest/pass'), 'DELETE'),
+    requestGuestAction: (key: string, body: any) =>
+      apiReq(resource(key, '/guest/requests'), 'POST', body),
+    reviewGuestRequest: (key: string, reqId: string, approve: boolean) =>
+      apiReq(resource(key, '/guest/requests/' + encodeURIComponent(reqId) + '/review'), 'POST', {
+        approve,
+      }),
+    undoChange: (key: string, undoId: string) =>
+      apiReq(resource(key, '/undo/' + encodeURIComponent(undoId)), 'POST', {}),
+    runInspection: (key: string) => apiReq(resource(key, '/inspect'), 'POST', {}),
+    applyInspection: (key: string) => apiReq(resource(key, '/inspect/apply'), 'POST', {}),
+    dismissInspection: (key: string) => apiReq(resource(key, '/inspect/dismiss'), 'POST', {}),
+    lookupPairing: (code: string, latest = false) =>
       request('/pairing/lookup?' + (latest ? 'latest=1' : 'code=' + encodeURIComponent(code))),
-    issuePairingDevice: (body) => request('/pairing/devices', 'POST', body),
+    issuePairingDevice: (body: any) => request('/pairing/devices', 'POST', body),
   };
 })();

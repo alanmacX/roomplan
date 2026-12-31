@@ -14,11 +14,11 @@ import {
   numeric,
   integer,
 } from '../domain.ts';
-import { _current_hour } from './climate.ts';
+import { _current_hour, compute_comfort_hvac } from './climate.ts';
 import { _item_matches_scope, trigger_scene } from './scenes.ts';
 import { member_event } from './household.ts';
 import { apply_state_internal } from '../control/service.ts';
-import { get_types, supports_actions, valid_cap_value } from '../device/registry.ts';
+import { get_types, supports_actions, valid_cap_value } from '../control/catalog.ts';
 
 interface Intent {
   device: Row;
@@ -226,10 +226,23 @@ export function _dispatch_rules(
     notes.push(`触发「${rule.name}」→ ${result.explanation ?? ''}`);
   }
   const applied: Row = Object.create(null);
+  const comfortNotes: string[] = [];
   let name: any;
   for (let intent of sortBy(Object.values<any>(winners), (x) => x.capability !== 'mode')) {
     let [item, cap, value] = [intent.device, intent.capability, intent.value];
     name = intent.rule.name;
+    let reason = `规则:${name}`;
+    if (
+      ['auto_hot_cool', 'auto_cold_heat'].includes(intent.rule.id) &&
+      !intent.rule.program &&
+      item.type === 'ac' &&
+      cap === 'target'
+    ) {
+      const dec = compute_comfort_hvac(m.climate ?? {}, { current_power: hasValue(item.power) });
+      value = dec.target;
+      reason = `规则:${name}·${dec.reason}`;
+      if (!comfortNotes.includes(dec.reason)) comfortNotes.push(dec.reason);
+    }
     if (
       intent.rule.manual_policy === 'takeover' &&
       m.device_overrides?.[item.id] &&
@@ -237,12 +250,13 @@ export function _dispatch_rules(
     ) {
       delete m.device_overrides[item.id];
     }
-    if (hasValue(apply_state_internal(home, key, m, item, cap, value, `规则:${name}`, 'strategy'))) {
+    if (hasValue(apply_state_internal(home, key, m, item, cap, value, reason, 'strategy'))) {
       (applied[name] ??= {})[item.id] = item.name;
     }
   }
   notes.push(
     ...entries(applied).map(([name, items]) => `「${name}」已联动 ${Object.values<any>(items).join('、')}`),
+    ...comfortNotes,
   );
   return notes;
 }

@@ -18,11 +18,11 @@ import {
   integer,
 } from '../domain.ts';
 import { evaluate_ambient_and_occupancy } from './occupancy.ts';
-import { _current_hour } from './climate.ts';
+import { _current_hour, compute_comfort_hvac, type ComfortHvacDecision } from './climate.ts';
 import { member_event } from './household.ts';
 import { check_edit_permission } from '../control/projection.ts';
 import { apply_state_internal } from '../control/service.ts';
-import { get_types, supports_actions } from '../device/registry.ts';
+import { get_types, supports_actions } from '../control/catalog.ts';
 import { build_default_builtin_scene } from '../data/presets.ts';
 import RULE_SCHEMA from '../../shared/rules.json' with { type: 'json' };
 import defaults from '../data/defaults.json' with { type: 'json' };
@@ -274,7 +274,11 @@ export function _expand_group_actions(
 ): Array<Row> {
   // Expand dynamic Matter group_actions across live items while letting per-device explicit actions take precedence.
   const expanded: Row = {};
+  const useDynamicHvac = !hasValue(scene_cfg.customized) && !hasValue(scene_cfg.program);
   for (let ga of scene_cfg.group_actions || []) {
+    if (useDynamicHvac && /^ga_(arr|home|sleep)_(cold_heat|hot_cool)$/.test(String(ga.id ?? ''))) {
+      continue;
+    }
     let g_caps: any;
     if (hasValue(_group_when_matches(home, m, ga.when))) {
       g_caps = ga.caps || {};
@@ -430,6 +434,82 @@ export function _apply_scene_actions(
     }
   }
   return cnt;
+}
+
+function _apply_dynamic_comfort_hvac(
+  home: Home,
+  key: string,
+  m: Row,
+  opts: {
+    scope: string;
+    sleep: boolean;
+    scene_name: string;
+    scene_id: string;
+    actor_id: string | null;
+    kept_dev_ovs: Row;
+    skipped_rooms: Array<string>;
+    ignore_sleep: boolean;
+    preview: boolean;
+    now: number;
+  },
+): ComfortHvacDecision {
+  const {
+    scope,
+    sleep,
+    scene_name,
+    scene_id,
+    actor_id,
+    kept_dev_ovs,
+    skipped_rooms,
+    ignore_sleep,
+    preview,
+    now,
+  } = opts;
+  const acItems = (m.plan.items ?? []).filter(
+    (it: Row) => it.type === 'ac' && hasValue(_item_matches_scope(m.plan, it, scope)),
+  );
+  let lastDecision: ComfortHvacDecision = compute_comfort_hvac(m.climate ?? {}, { sleep, now });
+  for (const ac of acItems) {
+    const rm = room_for_item(m.plan, ac);
+    if ((kept_dev_ovs[ac.id] ?? {}).kind === 'pinned') {
+      if (rm && !contains(skipped_rooms, rm.name)) skipped_rooms.push(rm.name);
+      continue;
+    }
+    if (
+      !ignore_sleep &&
+      rm &&
+      ((hasValue(rm.sleep) && rm.zone === 'rest') || ((m.overrides ?? {})[rm.id] ?? 0) > now + 7200)
+    ) {
+      if (!contains(skipped_rooms, rm.name)) skipped_rooms.push(rm.name);
+      continue;
+    }
+    const decision = compute_comfort_hvac(m.climate ?? {}, {
+      sleep,
+      current_power: hasValue(ac.power),
+      now,
+    });
+    lastDecision = decision;
+    const reasonTag = `场景:${scene_name}·${decision.reason}`;
+    let touched = false;
+    if (decision.should_power) {
+      touched = apply_state_internal(home, key, m, ac, 'power', true, reasonTag, 'scene') || touched;
+      touched = apply_state_internal(home, key, m, ac, 'mode', decision.mode, reasonTag, 'scene') || touched;
+      if (decision.mode !== '送风') {
+        touched = apply_state_internal(home, key, m, ac, 'target', decision.target, reasonTag, 'scene') || touched;
+      }
+      if (sleep && contains(ac, 'fan_speed')) {
+        touched = apply_state_internal(home, key, m, ac, 'fan_speed', '静音', reasonTag, 'scene') || touched;
+      }
+    } else if (!decision.hysteresis_hold && hasValue(ac.power)) {
+      touched = apply_state_internal(home, key, m, ac, 'power', false, reasonTag, 'scene') || touched;
+    }
+    if (touched && !preview) {
+      (m.device_scene_owner ??= {})[ac.id] = { scene_id, ts: now, actor_id };
+      const curOvs = m.device_overrides ?? {};
+      if ((curOvs[ac.id] ?? {}).kind !== 'pinned') take(curOvs, ac.id);
+    }
+  }
+  return lastDecision;
 }
 
 export function _resolve_operator_room(home: Home, m: Row, active_room: string | null): any {
@@ -684,6 +764,8 @@ export function trigger_scene(
       }
     }
   }
+  let climate_advice: ComfortHvacDecision | null = null;
+  const useDynamicHvac = !hasValue(scene_cfg.customized) && !hasValue(scene_cfg.program);
   if (mode === 'arriving') {
     if (!hasValue(scene_cfg.global_actions) && !hasValue(preview)) {
       m.security = 'disarmed';
@@ -706,8 +788,23 @@ export function trigger_scene(
       mode,
       actor_id,
     );
+    if (useDynamicHvac) {
+      climate_advice = _apply_dynamic_comfort_hvac(home, key, m, {
+        scope: 'public',
+        sleep: false,
+        scene_name: scene_cfg.name ?? '快到家',
+        scene_id: mode,
+        actor_id,
+        kept_dev_ovs,
+        skipped_rooms,
+        ignore_sleep: false,
+        preview,
+        now,
+      });
+    }
     const skip_note = hasValue(skipped_rooms) ? `（已跳过：${skipped_rooms.join('、')}）` : '';
-    expl = `已${hasValue(preview) ? '预览' : '开启'}「${scene_cfg.name ?? '快到家'}」${skip_note}。`.trim();
+    const advice_note = climate_advice ? ` ${climate_advice.reason}。` : '';
+    expl = `已${hasValue(preview) ? '预览' : '开启'}「${scene_cfg.name ?? '快到家'}」${skip_note}。${advice_note}`.trim();
   } else if (mode === 'away') {
     if (!hasValue(scene_cfg.global_actions) && !hasValue(preview)) {
       m.security = 'armed';
@@ -757,8 +854,23 @@ export function trigger_scene(
       mode,
       actor_id,
     );
+    if (useDynamicHvac) {
+      climate_advice = _apply_dynamic_comfort_hvac(home, key, m, {
+        scope: 'public',
+        sleep: false,
+        scene_name: scene_cfg.name ?? '回家',
+        scene_id: mode,
+        actor_id,
+        kept_dev_ovs,
+        skipped_rooms,
+        ignore_sleep: false,
+        preview,
+        now,
+      });
+    }
     const skip_note = hasValue(skipped_rooms) ? `（已跳过：${skipped_rooms.join('、')}）` : '';
-    expl = `已${hasValue(preview) ? '预览' : '开启'}「${scene_cfg.name ?? '回家'}」${skip_note}。`.trim();
+    const advice_note = climate_advice ? ` ${climate_advice.reason}。` : '';
+    expl = `已${hasValue(preview) ? '预览' : '开启'}「${scene_cfg.name ?? '回家'}」${skip_note}。${advice_note}`.trim();
   } else if (mode === 'sleep') {
     if (!hasValue(scene_cfg.global_actions) && !hasValue(preview)) {
       m.security = 'night';
@@ -776,10 +888,25 @@ export function trigger_scene(
       mode,
       actor_id,
     );
+    if (useDynamicHvac) {
+      climate_advice = _apply_dynamic_comfort_hvac(home, key, m, {
+        scope: 'whole_home',
+        sleep: true,
+        scene_name: scene_cfg.name ?? '睡眠',
+        scene_id: mode,
+        actor_id,
+        kept_dev_ovs,
+        skipped_rooms,
+        ignore_sleep: true,
+        preview,
+        now,
+      });
+    }
     if (!hasValue(preview)) {
       evaluate_ambient_and_occupancy(home, key, m);
     }
-    expl = `已${hasValue(preview) ? '预览' : '开启'}「${scene_cfg.name ?? '睡眠'}」，夜间警戒已开。`.trim();
+    const advice_note = climate_advice ? ` ${climate_advice.reason}。` : '';
+    expl = `已${hasValue(preview) ? '预览' : '开启'}「${scene_cfg.name ?? '睡眠'}」，夜间警戒已开。${advice_note}`.trim();
   } else {
     const scope = scene_cfg.scope ?? 'rooms';
     let resolved_room: any = null;
@@ -906,9 +1033,20 @@ export function trigger_scene(
     m.last_explanation = expl;
     home.repo.record_event(key, null, 'ok', expl, undefined, 'scene');
     home.repo.write_model(key, m);
-    return { mode: m.mode ?? mode, explanation: expl, skipped: skipped_rooms };
+    return {
+      mode: m.mode ?? mode,
+      explanation: expl,
+      skipped: skipped_rooms,
+      ...(climate_advice ? { climate_advice } : {}),
+    };
   }
   m.last_explanation = expl;
   take(m, '_preview');
-  return { mode: m.mode ?? mode, explanation: expl, skipped: skipped_rooms, sim_model: m };
+  return {
+    mode: m.mode ?? mode,
+    explanation: expl,
+    skipped: skipped_rooms,
+    ...(climate_advice ? { climate_advice } : {}),
+    sim_model: m,
+  };
 }

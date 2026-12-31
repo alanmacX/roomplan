@@ -1,5 +1,5 @@
 import { type Home, type Row, token } from '../domain.ts';
-import { formatCapValue, getDeviceContract } from '../device/contract.ts';
+import { formatCapValue, getDeviceContract } from '../control/catalog.ts';
 import { advance } from './runtime.ts';
 
 export interface SandboxScenario {

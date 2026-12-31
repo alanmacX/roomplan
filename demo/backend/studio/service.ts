@@ -1,6 +1,6 @@
 import { type Home, type Row, Problem } from '../domain.ts';
 import { indexWorkspace } from '../../shared/program.ts';
-import { listStudioDevices } from '../device/contract.ts';
+import { listStudioDevices } from '../control/catalog.ts';
 import { measure, history, energyConfigView, applyEnergyConfigPatch } from './energy.ts';
 import { binding, runBindings } from './binding.ts';
 import { advance } from './runtime.ts';

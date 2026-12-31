@@ -15,6 +15,7 @@ import { validateEnergyFormula } from '../shared/energy_formula.ts';
 import { project_snapshot, check_edit_permission } from './control/projection.ts';
 import { export_items_csv } from './control/assets.ts';
 import { tick_plan } from './strategy/scheduler.ts';
+import { member_event } from './strategy/household.ts';
 import { fetchWeather } from './strategy/weather.ts';
 import { planAction } from './api/plans.ts';
 import { Inference } from './api/inference.ts';
@@ -67,6 +68,8 @@ export async function createApp(path: string, timers = false) {
     _catalog: null,
     pending_confirms: Object.create(null),
     mount_origin: repo.mount_origin,
+    on_member_event: (h, k, m, memberId, event, role) =>
+      member_event(h, k, m, memberId, event, role, false),
   };
   const app = Fastify({ bodyLimit: 16 * 1024 * 1024 });
   const ai = new Inference();
@@ -80,9 +83,26 @@ export async function createApp(path: string, timers = false) {
     }).catch(() => {});
   }
   const sessions = new Map<string, Row>();
+  const now = () => Date.now() / 1000;
+  try {
+    const savedSessions = repo.read_setting('sessions_v1');
+    if (savedSessions && typeof savedSessions === 'object') {
+      for (const [sid, s] of Object.entries(savedSessions as Record<string, Row>)) {
+        if (s && Number(s.exp) > now()) sessions.set(sid, s);
+      }
+    }
+  } catch {}
+  const persistSessions = () => {
+    for (const [key, s] of sessions) if (!s || Number(s.exp) <= now()) sessions.delete(key);
+    try {
+      const persisted = Object.fromEntries(
+        [...sessions.entries()].filter(([, s]) => Boolean(s?.tab_only)),
+      );
+      repo.write_setting('sessions_v1', persisted);
+    } catch {}
+  };
   const pairs: Row = structuredClone(pairing);
   let latest = '';
-  const now = () => Date.now() / 1000;
   await app.register(cookie);
   app.setErrorHandler((e: any, req, res) => {
     if (!e.status && !e.statusCode) console.error(e);
@@ -107,9 +127,47 @@ export async function createApp(path: string, timers = false) {
       post = method === 'POST';
     const query = req.query as Row,
       body = (req.body ?? {}) as Row;
-    const id = req.cookies.home_demo ?? '';
-    const session = sessions.get(id);
-    const signed = session && session.exp > now();
+    const headerTok = String(req.headers['x-session-token'] ?? '').trim();
+    const isExplicitUnsignedTab = headerTok === 'none' || (!headerTok && query.tab === '1');
+    const id = isExplicitUnsignedTab ? '' : headerTok || (req.cookies.home_demo ?? '');
+    const session = id ? sessions.get(id) : undefined;
+    let signed = !!(session && session.exp > now());
+    let statusReason: string | null = null;
+    if (signed && session && session.role === 'guest' && session.pass) {
+      try {
+        const gp = repo.read_model(String(session.plan || 'house')).guest_pass;
+        if (!gp?.active || gp.expires_at <= now() || gp.pass_id !== session.pass) {
+          sessions.delete(id);
+          persistSessions();
+          signed = false;
+          statusReason = 'guest_expired';
+        }
+      } catch {
+        signed = false;
+      }
+    }
+    if (path === 'profiles' && method === 'GET') {
+      const keys = repo.list_plan_keys();
+      const reqPlan = String(query.plan ?? '').trim();
+      const planKey = keys.includes(reqPlan) ? reqPlan : keys.includes('house') ? 'house' : keys[0];
+      const m = planKey ? repo.read_model(planKey) : { members: [], guest_pass: null };
+      const gp = m.guest_pass;
+      const guestActive = Boolean(gp?.active && gp.expires_at > now());
+      return {
+        plan: planKey || 'house',
+        title: '我的家',
+        members: Array.isArray(m.members)
+          ? m.members.map((mb: Row) => ({
+              id: mb.id,
+              name: mb.name,
+              avatar_url: mb.avatar_url || null,
+              avatar_color: mb.avatar_color || 'blue',
+            }))
+          : [],
+        guest_available: guestActive,
+        guest_label: guestActive ? gp.label : null,
+      };
+    }
     if (path === 'status') {
       const status = await ai
         .run({ status: true })
@@ -118,12 +176,17 @@ export async function createApp(path: string, timers = false) {
         service: 'smart-home-demo',
         architecture: '5-layer',
         signedIn: !!signed,
-        role: signed ? session.role : null,
+        role: signed && session ? session.role : null,
+        member_id:
+          signed && session && session.role !== 'guest'
+            ? (session.actors?.[String(query.plan || 'house')] ?? null)
+            : null,
+        ...(statusReason ? { reason: statusReason } : {}),
         router_status: status,
       };
     }
     if (path === 'pairing/devices' && post) {
-      if (!signed || session.role === 'guest') throw new Problem('请先以家庭成员身份登录。', 403);
+      if (!signed || !session || session.role === 'guest') throw new Problem('请先以家庭成员身份登录。', 403);
       const name = String(body.name ?? '').trim();
       if (!name) throw new Problem('请填写设备名称。');
       const pairKeys = Object.keys(pairs);
@@ -204,18 +267,44 @@ export async function createApp(path: string, timers = false) {
         }
       if (!role) throw new Problem('访客口令不正确或已过期（默认演示口令: 0000）。', 401);
       const sid = token(24);
-      for (const [key, s] of sessions) if (s.exp <= now()) sessions.delete(key);
-      sessions.set(sid, { role, exp: now() + 43200, actors: {}, version: token(6), ...grant });
-      res.setCookie('home_demo', sid, { path: '/', sameSite: 'strict', httpOnly: true, maxAge: 43200 });
-      return { signedIn: true, role };
+      const actors: Row = {};
+      let boundMemberId: string | null = null;
+      if (role !== 'guest' && body.member_id) {
+        const reqPlan = String(body.plan ?? '').trim();
+        const keys = repo.list_plan_keys();
+        const planKey = keys.includes(reqPlan) ? reqPlan : keys.includes('house') ? 'house' : keys[0];
+        if (planKey) {
+          try {
+            const pm = repo.read_model(planKey);
+            const hit = (pm.members || []).find((mb: Row) => String(mb.id) === String(body.member_id));
+            if (hit) {
+              actors[planKey] = hit.id;
+              boundMemberId = hit.id;
+            }
+          } catch {}
+        }
+      }
+      const isTabOnly = Boolean(headerTok || body.tab_only);
+      sessions.set(sid, { role, exp: now() + 43200, actors, version: token(6), tab_only: isTabOnly, ...grant });
+      persistSessions();
+      if (!isTabOnly) {
+        res.setCookie('home_demo', sid, { path: '/', sameSite: 'strict', httpOnly: true, maxAge: 43200 });
+      }
+      return { signedIn: true, role, session_token: sid, member_id: boundMemberId };
     }
     if (path === 'logout' && post) {
-      sessions.delete(id);
-      res.clearCookie('home_demo', { path: '/' });
+      if (id) {
+        sessions.delete(id);
+        persistSessions();
+      }
+      if (!headerTok && !body.tab_only) {
+        res.clearCookie('home_demo', { path: '/' });
+      }
       return { signedIn: false };
     }
-    if (!signed) throw new Problem('请先输入家庭角色口令登录系统。', 401);
-    const { role } = session;
+    if (!signed || !session) throw new Problem('请先输入家庭角色口令登录系统。', 401);
+    const activeSession = session;
+    const { role } = activeSession;
     if (path === 'types') {
       if (!post) return get_types(home);
       check_edit_permission(home, role);
@@ -277,14 +366,14 @@ export async function createApp(path: string, timers = false) {
     const [, key, action = ''] = /^plans\/(apartment|house|apple|custom)(?:\/(.*))?$/.exec(path) ?? [];
     if (!key) throw new Problem('请求的 API 路径不存在。', 404);
     const guest = role === 'guest';
-    const version = () => [session.version, key, repo.revisions[key], repo.catalog_revision].join(':');
+    const version = () => [activeSession.version, key, repo.revisions[key], repo.catalog_revision].join(':');
     const validate = () => {
-      if (!sessions.has(id) || session.exp <= now()) throw new Problem('请先输入家庭角色口令登录系统。', 401);
+      if (!sessions.has(id) || activeSession.exp <= now()) throw new Problem('请先输入家庭角色口令登录系统。', 401);
       if (!guest) return;
       const gp = repo.read_model(key).guest_pass;
       if (
-        session.pass &&
-        (session.plan !== key || session.pass !== gp?.pass_id || !gp?.active || gp.expires_at <= now())
+        activeSession.pass &&
+        (activeSession.plan !== key || activeSession.pass !== gp?.pass_id || !gp?.active || gp.expires_at <= now())
       )
         throw new Problem('访客口令不正确或已过期（默认演示口令: 0000）。', 403);
       if (
@@ -313,7 +402,7 @@ export async function createApp(path: string, timers = false) {
     if (action.endsWith('/command') && post) await delay(body.outcome === 'timeout' ? 650 : 60);
     validate();
     const model = repo.read_model(key);
-    let actor = guest ? null : (session.actors[key] ?? model.active_member_id);
+    let actor = guest ? null : (activeSession.actors[key] ?? model.active_member_id);
     if (!guest && !model.members.some((m) => m.id === actor)) actor = model.active_member_id;
     const explicitActor = !guest && (body.actor_id || body.active_member_id);
     if (explicitActor && model.members.some((m) => m.id === explicitActor)) {
@@ -343,8 +432,9 @@ export async function createApp(path: string, timers = false) {
           ? run()
           : repo.transaction(run);
     if (action === 'members/active' && post) {
-      actor = session.actors[key] = result.active_member_id;
-      session.version = token(6);
+      actor = activeSession.actors[key] = result.active_member_id;
+      activeSession.version = token(6);
+      persistSessions();
     }
     const snap = result.snapshot ?? result;
     if (snap.plan && snap.seq != null) {

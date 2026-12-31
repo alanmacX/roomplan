@@ -8,6 +8,14 @@ export interface Home {
   mount_origin: number[];
   _catalog: Row | null;
   pending_confirms: Row;
+  on_member_event?: (
+    home: Home,
+    key: string,
+    m: Row,
+    memberId: string,
+    event: string,
+    role: string,
+  ) => void;
 }
 export class Problem extends Error {
   status: number;

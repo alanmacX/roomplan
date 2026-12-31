@@ -1,8 +1,13 @@
 import { type NodeBlock as Block, child, indexWorkspace, validateProgram } from '../../shared/program.ts';
 import { fromRecord } from '../../shared/binding.ts';
 import { type Home, type Row, room_for_item } from '../domain.ts';
-import { get_types, valid_cap_value } from '../device/registry.ts';
-import { getDeviceContract, validateDeviceRead, validateDeviceWrite } from '../device/contract.ts';
+import {
+  get_types,
+  valid_cap_value,
+  getDeviceContract,
+  validateDeviceRead,
+  validateDeviceWrite,
+} from '../control/catalog.ts';
 import { _item_matches_scope } from '../strategy/scenes.ts';
 import { runSandboxMatrix } from './sandbox.ts';
 

@@ -3010,11 +3010,7 @@ import { SHORT_ROOM, categories, ICONS } from './frontend/spatial/icons.js';
       isScanMode,
       switchRole: async () => {
         const ok = await api.switchRole();
-        if (ok) {
-          const rb = el('replyBubble');
-          if (rb) { rb.hidden = true; rb.innerHTML = ''; }
-          applySnapshot(await api.get(currentKey), false);
-        }
+        if (ok) location.reload();
       },
       showToast
     });
@@ -4041,14 +4037,8 @@ import { SHORT_ROOM, categories, ICONS } from './frontend/spatial/icons.js';
     if (el('guestExitTopBtn')) {
       el('guestExitTopBtn').onclick = async () => {
         try {
-          const ok = await api.enterFamily();
-          if (ok) {
-            guestReqPickerOpen = false;
-            const rb = el('replyBubble');
-            if (rb) { rb.hidden = true; rb.innerHTML = ''; }
-            applySnapshot(await api.get(currentKey), false);
-            showToast('已切回家庭成员模式');
-          }
+          const ok = await api.logoutTab('已退出访客模式，请选择身份');
+          if (ok) location.reload();
         } catch (err) { showToast(err.message, true); }
       };
     }
@@ -4929,7 +4919,7 @@ import { SHORT_ROOM, categories, ICONS } from './frontend/spatial/icons.js';
     function renderSlashMenu(raw) {
       const menu = el('slashMenu');
       if (!menu) return;
-      if (!raw.startsWith('/') || raw.includes(' ')) {
+      if (snapshot?.role === 'guest' || !raw.startsWith('/') || raw.includes(' ')) {
         hideSlashMenu();
         return;
       }

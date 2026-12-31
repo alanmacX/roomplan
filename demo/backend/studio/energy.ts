@@ -1,5 +1,5 @@
 import { type Row, type Home, Problem, room_for_item, hasValue } from '../domain.ts';
-import { get_types } from '../device/registry.ts';
+import { get_types } from '../control/catalog.ts';
 import { computeEnergyWatts } from '../../shared/energy_formula.ts';
 
 // Rated W, standby W, battery Wh. These are simulation defaults, not meter readings.

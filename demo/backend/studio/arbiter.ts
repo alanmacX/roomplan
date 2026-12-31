@@ -1,5 +1,5 @@
 import { type Home, type Row, room_for_item } from '../domain.ts';
-import { get_types, valid_cap_value } from '../device/registry.ts';
+import { get_types, valid_cap_value } from '../control/catalog.ts';
 import { apply_state_internal } from '../control/service.ts';
 
 export interface ArbitrationIntent {

@@ -31,7 +31,6 @@ import { check_edit_permission } from './projection.ts';
 import { _find_item } from './service.ts';
 import { get_types, ensure_defaults, valid_cap_value } from '../device/registry.ts';
 import { deriveGeofenceZone } from '../device/contract.ts';
-import { member_event } from '../strategy/household.ts';
 import { normalize_member_profile } from '../data/profiles.ts';
 export function replace_plan(
   home: Home,
@@ -735,7 +734,26 @@ export function update_device(
     home.repo.write_model(key, m);
     for (const de of deferredMemberEvents) {
       try {
-        member_event(home, key, m, de.memberId, de.event, role, false);
+        if (home.on_member_event) {
+          home.on_member_event(home, key, m, de.memberId, de.event, role);
+        } else {
+          const mb = (m.members ?? []).find((x: Row) => x.id === de.memberId);
+          if (mb) {
+            if (de.event === 'sleep') {
+              mb.presence = 'home';
+              mb.sleeping = true;
+            } else if (de.event === 'wake') {
+              mb.presence = 'home';
+              mb.sleeping = false;
+            } else if (de.event === 'arrive') {
+              mb.presence = 'home';
+            } else if (de.event === 'leave') {
+              mb.presence = 'away';
+              mb.sleeping = false;
+            }
+            home.repo.write_model(key, m);
+          }
+        }
       } catch {
         // Ignore non-fatal member event bridge failure in simulation mode
       }

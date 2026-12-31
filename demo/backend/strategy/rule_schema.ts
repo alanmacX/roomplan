@@ -15,7 +15,7 @@ import {
   integer,
 } from '../domain.ts';
 import { check_edit_permission } from '../control/projection.ts';
-import { get_types, supports_actions } from '../device/registry.ts';
+import { get_types, supports_actions } from '../control/catalog.ts';
 import RULE_SCHEMA from '../../shared/rules.json' with { type: 'json' };
 export function operators(metric: any): any {
   return RULE_SCHEMA[metric === 'weather' ? 'weather_ops' : 'numeric_ops'];

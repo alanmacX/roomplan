@@ -37,6 +37,18 @@ export function create_guest_pass(home: Home, key: string, m: Row, body: Row, ro
     default_rooms = open_rooms.filter((r) => r.zone === 'public').map((r) => r.id);
     [default_hours, default_label, temp_bounds, allow_voice] = [4, '朋友聚会', [23, 27], true];
   }
+  if (Array.isArray(body.temp_bounds) && body.temp_bounds.length === 2) {
+    const rawLo = Number(body.temp_bounds[0]);
+    const rawHi = Number(body.temp_bounds[1]);
+    if (Number.isFinite(rawLo) && Number.isFinite(rawHi)) {
+      const lo = Math.max(16, Math.min(30, Math.round(rawLo)));
+      const hi = Math.max(16, Math.min(30, Math.round(rawHi)));
+      temp_bounds = [Math.min(lo, hi), Math.max(lo, hi)];
+    }
+  }
+  if (typeof body.allow_voice === 'boolean') {
+    allow_voice = body.allow_voice;
+  }
   let allowed_rooms: any = body.allowed_rooms;
   if (!Array.isArray(allowed_rooms) || !hasValue(allowed_rooms)) {
     allowed_rooms = default_rooms;

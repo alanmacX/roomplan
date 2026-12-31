@@ -429,7 +429,10 @@ export function createFamilyView({ ctx, state, esc, getRooms, getItems = () => [
                   </div>
                   <span class="mg-muted">${esc(roomName(mb.bedroom_id))}</span>
                 </div>
-                <button type="button" class="mg-icon-btn danger mg-peer-del" data-member-del="${esc(mb.id)}" aria-label="移除${esc(mb.name)}"><svg width="13" height="13" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M3.5 3.5l7 7M10.5 3.5l-7 7"/></svg></button>
+                <div class="mg-peer-acts">
+                  <button type="button" class="mg-icon-btn mg-peer-open" data-member-open-tab="${esc(mb.id)}" title="在新窗口以此身份打开" aria-label="在新窗口以${esc(mb.name)}身份打开"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 4h6v6"/><path d="M10 14L20 4"/><path d="M20 14v5a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h5"/></svg></button>
+                  <button type="button" class="mg-icon-btn danger mg-peer-del" data-member-del="${esc(mb.id)}" aria-label="移除${esc(mb.name)}"><svg width="13" height="13" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M3.5 3.5l7 7M10.5 3.5l-7 7"/></svg></button>
+                </div>
               </article>`;
           }).join('') : '<p class="mg-muted">暂无其他家庭成员</p>'}
         </div>
@@ -492,7 +495,8 @@ export function createFamilyView({ ctx, state, esc, getRooms, getItems = () => [
               <p class="mg-muted mg-guest-meta"><span>有效至 <strong>${esc(expStr)}</strong></span><span>Wi-Fi <strong>${esc(gp.wifi_note || '未填写')}</strong></span></p>
             </div>
             <div class="mg-asset-acts">
-              <button type="button" class="mg-act-btn" data-gp-try-pin="${esc(gp.pin)}">用此口令体验</button>
+              <button type="button" class="mg-act-btn primary" data-gp-open-tab="${esc(gp.pin)}">新窗口打开访客端</button>
+              <button type="button" class="mg-act-btn" data-gp-try-pin="${esc(gp.pin)}">当前窗口体验</button>
               <button type="button" class="mg-act-btn danger" data-gp-revoke>结束接待</button>
             </div>
           </div>
@@ -535,6 +539,24 @@ export function createFamilyView({ ctx, state, esc, getRooms, getItems = () => [
           <div class="grid-2">
             <label class="field-box"><span>有效时长（小时）</span><input id="mgGpHours" type="number" min="1" max="168" value="${esc(state.gpHours)}"></label>
             <label class="field-box"><span>Wi-Fi 提示</span><input id="mgGpWifi" value="${esc(state.gpWifi)}" placeholder="如 Home_5G"></label>
+          </div>
+          <div class="grid-2">
+            <div class="field-box">
+              <span>空调温度范围</span>
+              <div class="mg-spec-range-row">
+                <input id="mgGpTempMin" class="mg-input" type="number" min="16" max="30" value="${esc(state.gpTempMin ?? 23)}" aria-label="最低温度">
+                <span class="mg-spec-dash">–</span>
+                <input id="mgGpTempMax" class="mg-input" type="number" min="16" max="30" value="${esc(state.gpTempMax ?? 27)}" aria-label="最高温度">
+                <em class="mg-kv-unit">°C</em>
+              </div>
+            </div>
+            <div class="field-box">
+              <span>语音助手</span>
+              <label class="ct-toggle-row" style="height:36px">
+                <span>允许访客使用语音控制</span>
+                <input id="mgGpVoice" type="checkbox" class="mg-switch" ${state.gpAllowVoice !== false ? 'checked' : ''}>
+              </label>
+            </div>
           </div>
           <div class="modal-foot">
             <button type="button" class="btn-primary" data-gp-create>生成临时口令</button>

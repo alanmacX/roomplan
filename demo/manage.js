@@ -87,6 +87,9 @@ export function createHomeManageStudio(ctx) {
     gpRooms: [],
     gpHours: 4,
     gpWifi: 'Home_5G',
+    gpTempMin: 23,
+    gpTempMax: 27,
+    gpAllowVoice: true,
     // Global event log & 1h actor privacy view
     logsList: null,
     logsLoading: false,
@@ -573,6 +576,12 @@ export function createHomeManageStudio(ctx) {
       state.gpHours = Number(e.target.value) || 4;
     } else if (e.target.id === 'mgGpWifi') {
       state.gpWifi = e.target.value;
+    } else if (e.target.id === 'mgGpTempMin') {
+      state.gpTempMin = Math.max(16, Math.min(30, Number(e.target.value) || 23));
+    } else if (e.target.id === 'mgGpTempMax') {
+      state.gpTempMax = Math.max(16, Math.min(30, Number(e.target.value) || 27));
+    } else if (e.target.id === 'mgGpVoice') {
+      state.gpAllowVoice = Boolean(e.target.checked);
     } else if (e.target.id === 'llmModelFilterInp') {
       state.llmModelFilter = e.target.value;
       const pos = e.target.selectionStart;
@@ -602,6 +611,10 @@ export function createHomeManageStudio(ctx) {
   });
 
   stage.addEventListener('change', async e => {
+    if (e.target.id === 'mgGpVoice') {
+      state.gpAllowVoice = Boolean(e.target.checked);
+      return;
+    }
     if (state.ruleBusy) return;
     if (e.target.hasAttribute('data-ps-lpm-en') && state.presetSpec) {
       state.presetSpec.energy_profile.low_power_mode.enabled = e.target.checked;
@@ -1440,14 +1453,30 @@ export function createHomeManageStudio(ctx) {
     }
 
     // Guest Pass tab
+    const memOpenTab = t.closest('[data-member-open-tab]');
+    if (memOpenTab) {
+      const mid = memOpenTab.dataset.memberOpenTab;
+      window.open(`/?as=${encodeURIComponent(mid)}`, '_blank', 'noopener');
+      return;
+    }
     const gpPre = t.closest('[data-gp-preset]');
     if (gpPre) {
       const k = gpPre.dataset.gpPreset;
       state.gpPreset = k;
       const rms = getRooms();
-      if (k === 'stay') { state.gpHours = 48; state.gpRooms = rms.filter(r => r.zone === 'public' || r.zone === 'guest').map(r => r.id); }
-      else if (k === 'service') { state.gpHours = 2; state.gpRooms = rms.filter(r => r.zone === 'public').map(r => r.id); }
-      else { state.gpHours = 4; state.gpRooms = rms.filter(r => r.zone === 'public').map(r => r.id); }
+      if (k === 'stay') {
+        state.gpHours = 48;
+        state.gpRooms = rms.filter(r => r.zone === 'public' || r.zone === 'guest').map(r => r.id);
+        state.gpTempMin = 22; state.gpTempMax = 27; state.gpAllowVoice = true;
+      } else if (k === 'service') {
+        state.gpHours = 2;
+        state.gpRooms = rms.filter(r => r.zone === 'public').map(r => r.id);
+        state.gpTempMin = 24; state.gpTempMax = 27; state.gpAllowVoice = false;
+      } else {
+        state.gpHours = 4;
+        state.gpRooms = rms.filter(r => r.zone === 'public').map(r => r.id);
+        state.gpTempMin = 23; state.gpTempMax = 27; state.gpAllowVoice = true;
+      }
       render();
       return;
     }
@@ -1461,11 +1490,15 @@ export function createHomeManageStudio(ctx) {
     }
     if (t.closest('[data-gp-create]')) {
       try {
+        const lo = Math.max(16, Math.min(30, Number(state.gpTempMin ?? 23)));
+        const hi = Math.max(16, Math.min(30, Number(state.gpTempMax ?? 27)));
         const res = await ctx.api.createGuestPass(ctx.getKey(), {
           preset: state.gpPreset,
           allowed_rooms: state.gpRooms,
           hours: state.gpHours,
-          wifi_note: state.gpWifi
+          wifi_note: state.gpWifi,
+          temp_bounds: [Math.min(lo, hi), Math.max(lo, hi)],
+          allow_voice: Boolean(state.gpAllowVoice !== false),
         });
         ctx.applySnapshot(res.snapshot, false);
         ctx.showToast(`已生成口令 ${res.guest_pass.pin}`);
@@ -1490,15 +1523,19 @@ export function createHomeManageStudio(ctx) {
       ctx.showToast(`已复制口令 ${pin}`);
       return;
     }
+    const gpOpenTab = t.closest('[data-gp-open-tab]');
+    if (gpOpenTab) {
+      const pin = gpOpenTab.dataset.gpOpenTab;
+      window.open(`/?guest=${encodeURIComponent(pin)}`, '_blank', 'noopener');
+      return;
+    }
     const gpTry = t.closest('[data-gp-try-pin]');
     if (gpTry) {
       const pin = gpTry.dataset.gpTryPin;
       try {
         await ctx.api.loginGuestPin(pin);
         modal.close();
-        const snap = await ctx.api.get(ctx.getKey());
-        ctx.applySnapshot(snap, false);
-        ctx.showToast('已进入访客通行证视角');
+        location.reload();
       } catch (err) { ctx.showToast(err.message, true); }
       return;
     }

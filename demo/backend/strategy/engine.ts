@@ -22,7 +22,7 @@ import { _on_room_vacated, evaluate_ambient_and_occupancy } from './occupancy.ts
 import { _current_hour } from './climate.ts';
 import { compute_solar_lux, hour_to_tod } from './weather.ts';
 import { apply_state_internal } from '../control/service.ts';
-import { get_types } from '../device/registry.ts';
+import { get_types } from '../control/catalog.ts';
 const PINNED_UNTIL = 9_999_999_999;
 export function update_environment(home: Home, key: string, m: Row, body: Row): Row {
   const now = Date.now() / 1000;

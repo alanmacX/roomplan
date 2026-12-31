@@ -22,7 +22,7 @@ import { comfort_target, _is_ac_overridden, _current_hour } from './climate.ts';
 import { trigger_scene } from './scenes.ts';
 import { check_edit_permission } from '../control/projection.ts';
 import { apply_state_internal } from '../control/service.ts';
-import { get_types } from '../device/registry.ts';
+import { get_types } from '../control/catalog.ts';
 import { normalize_member_profile } from '../data/profiles.ts';
 export function resolve_conflict(
   home: Home,

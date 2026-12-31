@@ -1,8 +1,12 @@
 import { type NodeBlock as Block, child, indexWorkspace } from '../../shared/program.ts';
 import { type Row, type Home, Problem, room_for_item } from '../domain.ts';
 import { is_room_private } from '../control/projection.ts';
-import { get_types, valid_cap_value } from '../device/registry.ts';
-import { readDeviceCapability, readDeviceCapabilitySafe } from '../device/contract.ts';
+import {
+  get_types,
+  valid_cap_value,
+  readDeviceCapability,
+  readDeviceCapabilitySafe,
+} from '../control/catalog.ts';
 import { execute_action_batch } from '../control/service.ts';
 import { _conditions_match } from '../strategy/automation.ts';
 import { _current_hour } from '../strategy/climate.ts';

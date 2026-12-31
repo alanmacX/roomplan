@@ -1,7 +1,7 @@
 import { type Row, type Home, hasValue, contains, take, entries } from '../domain.ts';
 import { _conditions_match, _candidates, _dispatch_rules } from './automation.ts';
 import { _current_hour } from './climate.ts';
-import { get_types } from '../device/registry.ts';
+import { get_types } from '../control/catalog.ts';
 
 export function _on_room_vacated(m: Row, rid: string): void {
   // Zero-Fallback hook: leaving a room must NEVER silently clear MANUAL device ownership.

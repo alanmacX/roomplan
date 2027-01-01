@@ -1728,7 +1728,7 @@ class HomeHubButlerRouter:
 
         types_map = self.control.repo.read_types()
 
-        if router_mode == "inject_hallucination":
+        if router_mode == "inject_hallucination" and m["plan"].get("items"):
             ac = next((x for x in m["plan"]["items"] if x["type"] == "ac"), m["plan"]["items"][0])
             hallucinated = [{"deviceId": ac["id"], "capability": "target", "value": 45}]
             self.control.execute_action_batch(key, m, hallucinated, role, source="local_vlm", reason="幻觉注入测试")

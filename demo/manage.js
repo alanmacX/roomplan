@@ -1,5 +1,6 @@
 import { createApp } from 'vue';
 import Studio from './frontend/studio/Studio.vue';
+import { tabAuthHeaders } from './frontend/core/api.ts';
 import { createAssetsView } from './frontend/manage/assets.js';
 import { createFamilyView } from './frontend/manage/family.js';
 import { createHistoryView } from './frontend/manage/history.js';
@@ -164,6 +165,8 @@ export function createHomeManageStudio(ctx) {
         || (state.tab === 'members' && state.memberDraft)
         || stage.querySelector('input:focus, select:focus, textarea:focus')) return;
     syncPlanScope();
+    if (state.tab === 'logs') loadLogs();
+    if (state.tab === 'llm') loadLlmConfig();
     render();
   }
 
@@ -1452,11 +1455,36 @@ export function createHomeManageStudio(ctx) {
       return;
     }
 
+    const expBtn = t.closest('[data-export-fmt]');
+    if (expBtn) {
+      const fmt = expBtn.dataset.exportFmt === 'json' ? 'json' : 'csv';
+      const url = fmt === 'json' ? ctx.api.exportJsonUrl(ctx.getKey()) : ctx.api.exportCsvUrl(ctx.getKey());
+      try {
+        const r = await fetch(url, { cache: 'no-store', headers: tabAuthHeaders() });
+        if (!r.ok) {
+          let errMsg = '导出失败';
+          try { errMsg = (await r.json()).error || errMsg; } catch {}
+          throw new Error(errMsg);
+        }
+        const blob = await r.blob();
+        const objUrl = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = objUrl;
+        a.download = `${ctx.getKey()}-assets.${fmt}`;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(objUrl), 2000);
+        ctx.showToast(fmt === 'json' ? '已导出完整清单' : '已导出表格');
+      } catch (err) { ctx.showToast(err.message || '导出失败', true); }
+      return;
+    }
+
     // Guest Pass tab
     const memOpenTab = t.closest('[data-member-open-tab]');
     if (memOpenTab) {
       const mid = memOpenTab.dataset.memberOpenTab;
-      window.open(`/?as=${encodeURIComponent(mid)}`, '_blank', 'noopener');
+      window.open(`/?as=${encodeURIComponent(mid)}&plan=${encodeURIComponent(ctx.getKey())}`, '_blank', 'noopener');
       return;
     }
     const gpPre = t.closest('[data-gp-preset]');
@@ -1526,7 +1554,7 @@ export function createHomeManageStudio(ctx) {
     const gpOpenTab = t.closest('[data-gp-open-tab]');
     if (gpOpenTab) {
       const pin = gpOpenTab.dataset.gpOpenTab;
-      window.open(`/?guest=${encodeURIComponent(pin)}`, '_blank', 'noopener');
+      window.open(`/?guest=${encodeURIComponent(pin)}&plan=${encodeURIComponent(ctx.getKey())}`, '_blank', 'noopener');
       return;
     }
     const gpTry = t.closest('[data-gp-try-pin]');

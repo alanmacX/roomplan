@@ -3,6 +3,7 @@ import {
   type Home,
   Problem,
   token,
+  room_for_item,
   isRow,
   size,
   hasValue,
@@ -123,6 +124,7 @@ export function submit_guest_request(home: Home, key: string, m: Row, body: Row)
   const types = get_types(home);
   const itemsById = new Map<string, Row>((m.plan?.items ?? []).map((it: Row) => [it.id, it]));
   const sanitizedActions: Row[] = [];
+  const targetNames: string[] = [];
   for (const act of rawActions.slice(0, 6)) {
     if (!isRow(act)) throw new Problem('申请动作格式不正确。');
     const devId = String(act.deviceId ?? act.device_id ?? '').trim();
@@ -130,12 +132,17 @@ export function submit_guest_request(home: Home, key: string, m: Row, body: Row)
     const item = itemsById.get(devId);
     const spec = item ? types[item.type] : null;
     if (!item || !spec) throw new Problem('申请包含不存在的设备。', 400);
+    const room = room_for_item(m.plan, item);
+    if (room && is_room_private(room)) {
+      throw new Problem('访客不可申请控制私密房间内的设备。', 403);
+    }
     if (
       item.type === 'camera' ||
       item.type === 'lock' ||
       spec.risk_level === 'high' ||
       spec.readonly ||
-      spec.hide_in_main
+      spec.hide_in_main ||
+      spec.non_spatial
     ) {
       throw new Problem('访客不可申请控制门锁、摄像头或传感器设备。', 403);
     }
@@ -143,10 +150,17 @@ export function submit_guest_request(home: Home, key: string, m: Row, body: Row)
       throw new Problem('申请包含不支持的设备能力或参数。', 400);
     }
     sanitizedActions.push({ deviceId: devId, capability: cap, value: act.value });
+    if (item.name && !targetNames.includes(String(item.name))) {
+      targetNames.push(String(item.name));
+    }
   }
+  const finalSummary =
+    targetNames.length && !targetNames.some((n) => summary.includes(n))
+      ? `${summary}（${targetNames.join('、')}）`.slice(0, 120)
+      : summary;
   const req: Row = {
     req_id: 'gr_' + token(3),
-    summary: summary,
+    summary: finalSummary,
     actions: sanitizedActions,
     status: 'pending',
     created_at: Date.now() / 1000,

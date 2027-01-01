@@ -64,18 +64,43 @@ export function check_room_access(home: Home, role: string, plan: Row, item: Row
   return room;
 }
 
-export function guest_events(events: any, visible: any): any {
+export function guest_events(
+  events: any,
+  visible: any,
+  rooms: Array<Row> = [],
+  members: Array<Row> = [],
+): any {
+  const privateRoomNames = new Set<string>(['主卧', '长辈']);
+  for (const r of rooms || []) {
+    if (is_room_private(r) && r?.name) privateRoomNames.add(String(r.name));
+  }
+  const memberNames = (members || [])
+    .map((mb) => String(mb?.name ?? '').trim())
+    .filter((n) => n.length >= 2)
+    .sort((a, b) => b.length - a.length);
   return events
-    .filter(
-      (ev) => contains(visible, ev.device) && !contains(ev.message, '主卧') && !contains(ev.message, '长辈'),
-    )
-    .map((ev) => ({
-      ...ev,
-      actor: null,
-      actor_redacted: true,
-      actor_remaining_sec: 0,
-      message: ev.message.replace(`${ev.actor} · `, ''),
-    }));
+    .filter((ev) => {
+      if (!contains(visible, ev.device)) return false;
+      const msg = String(ev.message ?? '');
+      for (const rn of privateRoomNames) {
+        if (rn && msg.includes(rn)) return false;
+      }
+      return true;
+    })
+    .map((ev) => {
+      let msg = String(ev.message ?? '');
+      if (ev.actor) msg = msg.replace(`${ev.actor} · `, '');
+      for (const mn of memberNames) {
+        msg = msg.replaceAll(mn, '成员');
+      }
+      return {
+        ...ev,
+        actor: null,
+        actor_redacted: true,
+        actor_remaining_sec: 0,
+        message: msg,
+      };
+    });
 }
 
 export function project_snapshot(
@@ -121,7 +146,7 @@ export function project_snapshot(
   let rid: any;
   if (hasValue(policy.hide_private_occupancy)) {
     const private_rids = plan_out.rooms.filter((r) => is_room_private(r)).map((r) => r.id);
-    if (isRow(g_pass) && hasValue(g_pass.active) && hasValue(g_pass.allowed_rooms)) {
+    if (isRow(g_pass) && hasValue(g_pass.active) && Array.isArray(g_pass.allowed_rooms)) {
       const allowed_rids = new Set<any>(g_pass.allowed_rooms);
       hidden_room_ids = new Set<any>([
         ...private_rids,
@@ -139,7 +164,7 @@ export function project_snapshot(
     plan_out.items = plan_out.items.filter((it) => {
       const spec = types[it.type];
       if (it.type === 'camera' || it.type === 'lock') return false;
-      if (spec?.readonly || spec?.hide_in_main || spec?.non_spatial) return false;
+      if (spec?.risk_level === 'high' || spec?.readonly || spec?.hide_in_main || spec?.non_spatial) return false;
       if (contains(hidden_room_ids, (room_for_item(plan_out, it) || {}).id)) return false;
       if (isRow(g_pass) && hasValue(g_pass.active) && g_pass.preset === 'service') {
         return ['lamp', 'switch', 'curtain'].includes(it.type);
@@ -163,7 +188,7 @@ export function project_snapshot(
       );
     }
     const visible = new Set<any>(plan_out.items.map((it) => it.id));
-    events = guest_events(events, visible);
+    events = guest_events(events, visible, m.plan?.rooms || [], m.members || []);
   }
   const dev_ovs_raw = m.device_overrides ?? {};
   const visible_item_ids = new Set<any>(plan_out.items.map((it) => it.id));
@@ -233,6 +258,7 @@ export function project_snapshot(
     scenes: scenes,
     automations: automations,
     events: events,
+    home_title: String(home.repo.read_setting('home_name') || '').trim() || undefined,
     mountOrigin: home.mount_origin,
     role: role,
     roleLabel: policy.label,

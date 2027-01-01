@@ -7,7 +7,7 @@ export default defineConfig({
     {
       name: 'standalone-tools',
       closeBundle() {
-        for (const file of ['walk.js', 'device-pair.html']) {
+        for (const file of ['walk.js', 'device-pair.html', 'room-builder.html']) {
           if (existsSync(file)) copyFileSync(file, 'dist/' + file);
         }
       },

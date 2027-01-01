@@ -263,6 +263,7 @@ function options(a) {
         d.type !== 'sensor' &&
         (fields.value.ROLE === 'all' || d.roles?.includes(fields.value.ROLE)),
     );
+    if (devices.length === 0) return a.options;
     return a.options.filter(([, k]) => devices.some((d) => Object.hasOwn(d.caps, k)));
   }
   if (a.type === 'var') return f.variables.value.map((v) => [v.name, v.id]);

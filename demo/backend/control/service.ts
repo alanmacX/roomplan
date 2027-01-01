@@ -15,7 +15,7 @@ import {
   integer,
   round,
 } from '../domain.ts';
-import { check_edit_permission, check_room_access } from './projection.ts';
+import { check_edit_permission, check_room_access, is_room_private } from './projection.ts';
 import { get_types, valid_cap_value, execute_simulated } from '../device/registry.ts';
 export function apply_state_internal(
   home: Home,
@@ -170,10 +170,18 @@ export function check_guest_command(home: Home, role: any, m: Row, item: Row, ca
     if (item.type === 'lock') {
       throw new Problem('访客模式无权操作智能门锁。', 403);
     }
+    const spec = get_types(home)[item.type];
+    if (spec?.risk_level === 'high' || spec?.readonly || spec?.hide_in_main || spec?.non_spatial) {
+      throw new Problem('访客模式无权操作该高敏感或只读设备。', 403);
+    }
+    const roomCheck = room_for_item(m.plan, item);
+    if (roomCheck && is_room_private(roomCheck)) {
+      throw new Problem(`访客模式下不能操作「${roomCheck.name ?? ''}」。`, 403);
+    }
     const gp = m.guest_pass;
     if (isRow(gp) && hasValue(gp.active) && numeric(gp.expires_at ?? 0) > Date.now() / 1000) {
-      const room = room_for_item(m.plan, item) || {};
-      if (hasValue(gp.allowed_rooms) && !contains(gp.allowed_rooms, room.id)) {
+      const room = roomCheck || {};
+      if (Array.isArray(gp.allowed_rooms) && !contains(gp.allowed_rooms, room.id)) {
         throw new Problem(`访客模式下不能操作「${room.name ?? ''}」。`, 403);
       }
       if (cap === 'target' && Array.isArray(gp.temp_bounds) && size(gp.temp_bounds) === 2) {

@@ -23,7 +23,11 @@ export function observeHome({ api, current, paused, accept }) {
         clearInterval(timer);
         unsubscribe?.();
         document.removeEventListener('visibilitychange', refresh);
-        await api.reauthenticate('当前访客通行证已结束，请重新选择身份');
+        await api.reauthenticate(
+          base?.role === 'guest'
+            ? '当前访客通行证已结束，请重新选择身份'
+            : '当前登录会话已失效，请重新选择身份',
+        );
         location.reload();
       } else console.warn(error);
     } finally {

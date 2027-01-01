@@ -21,8 +21,17 @@ import { planAction } from './api/plans.ts';
 import { Inference } from './api/inference.ts';
 import { setTimeout as delay } from 'node:timers/promises';
 
-function loadEffectiveLlmConfig(repo: Repository) {
+function loadEffectiveLlmConfig(repo: Repository, fresh = false) {
   const saved = repo.read_setting('llm_config') as Row | null;
+  if (fresh && !saved) {
+    return {
+      base_url: '',
+      api_key: '',
+      model: '',
+      thinking_budget: 0,
+      persisted: false,
+    };
+  }
   const envKey = (
     process.env.HOME_LLM_API_KEY ||
     process.env.DEEPSEEK_API_KEY ||
@@ -60,9 +69,9 @@ function sanitizeLlmConfig(cfg: Row) {
   };
 }
 
-export async function createApp(path: string, timers = false) {
+export async function createApp(path: string, timers = false, fresh = false) {
   mkdirSync(dirname(path), { recursive: true });
-  const repo = new Repository(path);
+  const repo = new Repository(path, { fresh });
   const home: Home = {
     repo,
     _catalog: null,
@@ -73,7 +82,7 @@ export async function createApp(path: string, timers = false) {
   };
   const app = Fastify({ bodyLimit: 16 * 1024 * 1024 });
   const ai = new Inference();
-  const initialLlm = loadEffectiveLlmConfig(repo);
+  const initialLlm = loadEffectiveLlmConfig(repo, fresh);
   if (initialLlm.persisted) {
     ai.setLlmConfig({
       base_url: initialLlm.base_url,
@@ -81,6 +90,8 @@ export async function createApp(path: string, timers = false) {
       model: initialLlm.model,
       thinking_budget: initialLlm.thinking_budget,
     }).catch(() => {});
+  } else if (fresh) {
+    ai.setLlmConfig({ base_url: '', api_key: '', model: '', thinking_budget: 0 }).catch(() => {});
   }
   const sessions = new Map<string, Row>();
   const now = () => Date.now() / 1000;
@@ -153,9 +164,10 @@ export async function createApp(path: string, timers = false) {
       const m = planKey ? repo.read_model(planKey) : { members: [], guest_pass: null };
       const gp = m.guest_pass;
       const guestActive = Boolean(gp?.active && gp.expires_at > now());
+      const savedTitle = String(repo.read_setting('home_name') || '').trim();
       return {
         plan: planKey || 'house',
-        title: '我的家',
+        title: savedTitle || '我的家',
         members: Array.isArray(m.members)
           ? m.members.map((mb: Row) => ({
               id: mb.id,
@@ -234,16 +246,6 @@ export async function createApp(path: string, timers = false) {
           margin: 2,
         }),
       );
-    if (path === 'pairing/lookup') {
-      const hit =
-        pairs[
-          latest && ['true', '1'].includes(query.latest)
-            ? latest
-            : String(query.code ?? '').replace(/\D/g, '')
-        ];
-      if (!hit) throw new Problem('未找到该配对码对应的设备，请先在设备配对页生成配对码。', 404);
-      return hit;
-    }
     if (['login', 'auth/login'].includes(path) && post) {
       const pin = String(body.pin ?? body.passcode ?? '').trim();
       let role =
@@ -255,6 +257,18 @@ export async function createApp(path: string, timers = false) {
               ? 'guest'
               : '';
       const grant: Row = {};
+      if (role === 'guest') {
+        const reqPlan = String(body.plan ?? '').trim();
+        const keys = repo.list_plan_keys();
+        const gKey = keys.includes(reqPlan) ? reqPlan : keys.includes('house') ? 'house' : keys[0];
+        if (gKey) {
+          grant.plan = gKey;
+          try {
+            const gp = repo.read_model(gKey).guest_pass;
+            if (gp?.active && gp.expires_at > now() && gp.pass_id) grant.pass = gp.pass_id;
+          } catch {}
+        }
+      }
       if (!role)
         for (const key of repo.list_plan_keys()) {
           const gp = repo.read_model(key).guest_pass;
@@ -290,7 +304,7 @@ export async function createApp(path: string, timers = false) {
       if (!isTabOnly) {
         res.setCookie('home_demo', sid, { path: '/', sameSite: 'strict', httpOnly: true, maxAge: 43200 });
       }
-      return { signedIn: true, role, session_token: sid, member_id: boundMemberId };
+      return { signedIn: true, role, session_token: sid, member_id: boundMemberId, plan: grant.plan || null };
     }
     if (path === 'logout' && post) {
       if (id) {
@@ -305,6 +319,27 @@ export async function createApp(path: string, timers = false) {
     if (!signed || !session) throw new Problem('请先输入家庭角色口令登录系统。', 401);
     const activeSession = session;
     const { role } = activeSession;
+    if (path === 'pairing/lookup') {
+      check_edit_permission(home, role);
+      const hit =
+        pairs[
+          latest && ['true', '1'].includes(query.latest)
+            ? latest
+            : String(query.code ?? '').replace(/\D/g, '')
+        ];
+      if (!hit) throw new Problem('未找到该配对码对应的设备，请先在设备配对页生成配对码。', 404);
+      return hit;
+    }
+    if (path === 'settings/home' && (method === 'PUT' || method === 'POST')) {
+      check_edit_permission(home, role);
+      const name = String(body.name ?? '').trim();
+      if (!name || name.length > 40) throw new Problem('请输入 1–40 字符的家庭名称。', 400);
+      repo.write_setting('home_name', name);
+      for (const k of repo.list_plan_keys()) {
+        repo.revisions[k] = (repo.revisions[k] ?? 0) + 1;
+      }
+      return { ok: true, name };
+    }
     if (path === 'types') {
       if (!post) return get_types(home);
       check_edit_permission(home, role);
@@ -319,12 +354,12 @@ export async function createApp(path: string, timers = false) {
     if (path === 'llm/config') {
       check_edit_permission(home, role);
       if (method === 'GET') {
-        const cfg = loadEffectiveLlmConfig(repo);
+        const cfg = loadEffectiveLlmConfig(repo, fresh);
         const router_status = await ai.run({ status: true }).catch(() => ({ jev_online: false, llm_online: false }));
         return { ...sanitizeLlmConfig(cfg), router_status };
       }
       if (method === 'PUT' || method === 'POST') {
-        const cur = loadEffectiveLlmConfig(repo);
+        const cur = loadEffectiveLlmConfig(repo, fresh);
         const base_url = String(body.base_url ?? cur.base_url).trim();
         if (base_url && !/^https?:\/\/.+/i.test(base_url)) {
           throw new Problem('接口地址需以 http:// 或 https:// 开头', 400);
@@ -344,13 +379,16 @@ export async function createApp(path: string, timers = false) {
           thinking_budget: Math.round(budgetNum),
         };
         repo.write_setting('llm_config', savedCfg);
+        for (const k of repo.list_plan_keys()) {
+          repo.revisions[k] = (repo.revisions[k] ?? 0) + 1;
+        }
         const router_status = await ai.setLlmConfig(savedCfg);
         return { ...sanitizeLlmConfig(savedCfg), router_status };
       }
     }
     if (path === 'llm/models' && post) {
       check_edit_permission(home, role);
-      const cur = loadEffectiveLlmConfig(repo);
+      const cur = loadEffectiveLlmConfig(repo, fresh);
       const base_url = String(body.base_url ?? cur.base_url).trim();
       if (base_url && !/^https?:\/\/.+/i.test(base_url)) {
         throw new Problem('接口地址需以 http:// 或 https:// 开头', 400);
@@ -436,6 +474,18 @@ export async function createApp(path: string, timers = false) {
       activeSession.version = token(6);
       persistSessions();
     }
+    const delMemberM = /^members\/([A-Za-z0-9_-]{1,80})$/.exec(action);
+    if (delMemberM && method === 'DELETE') {
+      const deletedId = delMemberM[1];
+      let changed = false;
+      for (const [sid, s] of sessions) {
+        if (s?.actors?.[key] === deletedId) {
+          sessions.delete(sid);
+          changed = true;
+        }
+      }
+      if (changed) persistSessions();
+    }
     const snap = result.snapshot ?? result;
     if (snap.plan && snap.seq != null) {
       if (!guest) {
@@ -479,10 +529,11 @@ if (import.meta.main) {
     options: {
       port: { type: 'string', default: '8768' },
       db: { type: 'string', default: '.local/demo.sqlite3' },
+      fresh: { type: 'boolean', default: false },
       verbose: { type: 'boolean' },
     },
   });
-  const app = await createApp(values.db!, true);
+  const app = await createApp(values.db!, true, Boolean(values.fresh));
   for (const sig of ['SIGINT', 'SIGTERM'] as const) process.once(sig, () => app.close());
   console.log(await app.listen({ host: '127.0.0.1', port: Number(values.port) }));
 }

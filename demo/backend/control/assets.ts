@@ -32,6 +32,8 @@ import { _find_item } from './service.ts';
 import { get_types, ensure_defaults, valid_cap_value } from '../device/registry.ts';
 import { deriveGeofenceZone } from '../device/contract.ts';
 import { normalize_member_profile } from '../data/profiles.ts';
+import defaults from '../data/defaults.json' with { type: 'json' };
+import { build_default_builtin_scene } from '../data/presets.ts';
 export function replace_plan(
   home: Home,
   key: string,
@@ -147,6 +149,8 @@ export function replace_plan(
       if (contains(prev, 'sim_fault')) obj.sim_fault = prev.sim_fault;
       if (contains(prev, 'power_on_behavior')) obj.power_on_behavior = prev.power_on_behavior;
       if (prev.type === v.type && contains(prev, 'owner_member')) obj.owner_member = prev.owner_member;
+      if (prev.type === v.type && contains(prev, 'energy_profile')) obj.energy_profile = prev.energy_profile;
+      if (prev.type === v.type && contains(prev, 'lumens_gain')) obj.lumens_gain = prev.lumens_gain;
     }
     const tspec = types[v.type];
     if (hasValue(tspec)) {
@@ -170,6 +174,37 @@ export function replace_plan(
     }
     clean_items.push(obj);
   }
+  const clean_openings = Array.isArray(p.openings)
+    ? p.openings
+        .slice(0, 120)
+        .filter((o: any) => isRow(o) && is_num(o.x, -20000, 20000) && is_num(o.y, -20000, 20000))
+        .map((o: any, idx: number) => ({
+          id: good_id(o.id) ? o.id : `op_${idx + 1}`,
+          kind: o.kind === 'window' ? 'window' : 'door',
+          x: Number(o.x),
+          y: Number(o.y),
+          ux: is_num(o.ux, -2, 2) ? Number(o.ux) : 1,
+          uz: is_num(o.uz, -2, 2) ? Number(o.uz) : 0,
+          width: is_num(o.width, 20, 1200) ? Number(o.width) : 90,
+          flip: Number(o.flip) < 0 ? -1 : 1,
+          sill: is_num(o.sill, 0, 200) ? Number(o.sill) : 0,
+        }))
+    : undefined;
+  const clean_furniture = Array.isArray(p.furniture)
+    ? p.furniture
+        .slice(0, 160)
+        .filter((f: any) => isRow(f) && is_num(f.x, -20000, 20000) && is_num(f.y, -20000, 20000))
+        .map((f: any, idx: number) => ({
+          id: good_id(f.id) ? f.id : `fn_${idx + 1}`,
+          kind: String(f.kind || 'sofa3').slice(0, 40),
+          label: String(f.label || '').slice(0, 40),
+          x: Number(f.x),
+          y: Number(f.y),
+          w: is_num(f.w, 10, 1200) ? Number(f.w) : 80,
+          d: is_num(f.d, 10, 1200) ? Number(f.d) : 80,
+          angle: is_num(f.angle, -3600, 3600) ? Number(f.angle) : 0,
+        }))
+    : undefined;
   m.plan = {
     key: key,
     title: p.title.trim(),
@@ -179,9 +214,15 @@ export function replace_plan(
     doors: p.doors,
     windows: p.windows,
     items: clean_items,
+    ...(p.custom_built ? { custom_built: true } : {}),
+    ...(clean_openings ? { openings: clean_openings } : {}),
+    ...(clean_furniture ? { furniture: clean_furniture } : {}),
   };
   if (hasValue(body.replace)) {
     Object.assign(m, { mode: 'normal', occupied: {}, overrides: {}, due: {} });
+    for (const sid of Object.keys(defaults.DEFAULT_SCENES)) {
+      home.repo.save_scene(key, sid, build_default_builtin_scene(m.plan, sid));
+    }
   }
   if (hasValue(removed_ids)) {
     _cleanup_removed_devices(home, key, m, removed_ids, hasValue(body.force));
@@ -337,39 +378,172 @@ export function export_items_csv(home: Home, key: string, role: string): string 
   return exportCsv(buf);
 }
 
-export function _pick_room_point(home: Home, plan: Row, room: Row, existing_items: Array<Row>): any {
-  // Compute a clean non-overlapping coordinate inside a room polygon near its label anchor.
-  const poly = room.p || plan.outline || [];
+function _distToSeg2D(px: number, py: number, ax: number, ay: number, bx: number, by: number): number {
+  const dx = bx - ax, dy = by - ay, l2 = dx * dx + dy * dy;
+  if (l2 < 1e-6) return Math.hypot(px - ax, py - ay);
+  const t = Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / l2));
+  return Math.hypot(px - (ax + dx * t), py - (ay + dy * t));
+}
+
+function _inwardRoomNormal(ax: number, ay: number, bx: number, by: number, cx: number, cy: number): [number, number] {
+  const dx = bx - ax, dy = by - ay, len = Math.hypot(dx, dy) || 1;
+  let nx = -dy / len, ny = dx / len;
+  const mx = (ax + bx) * 0.5, my = (ay + by) * 0.5;
+  if ((cx - mx) * nx + (cy - my) * ny < 0) { nx = -nx; ny = -ny; }
+  return [nx, ny];
+}
+
+function _pointHitsFurniture(px: number, py: number, furniture: Array<Row>, margin = 24): boolean {
+  for (const f of furniture) {
+    if (!f || f.kind === 'rug') continue;
+    const fx = numeric(f.x ?? 0), fy = numeric(f.y ?? 0);
+    const hw = numeric(f.w ?? 60) * 0.5 + margin;
+    const hd = numeric(f.d ?? 60) * 0.5 + margin;
+    const ang = (-numeric(f.angle ?? 0) * Math.PI) / 180;
+    const ca = Math.cos(ang), sa = Math.sin(ang);
+    const dx = px - fx, dy = py - fy;
+    const lx = dx * ca - dy * sa;
+    const ly = dx * sa + dy * ca;
+    if (Math.abs(lx) <= hw && Math.abs(ly) <= hd) return true;
+  }
+  return false;
+}
+
+export function _pick_room_point(
+  home: Home,
+  plan: Row,
+  room: Row,
+  existing_items: Array<Row>,
+  itype: string = '',
+): [number, number, number] {
+  // Physically aware placement: curtains -> windows, locks -> doors, wall mounts -> solid walls, floor -> clear of furniture.
+  const poly: number[][] = Array.isArray(room.p) && room.p.length >= 3 ? room.p : (plan.outline || []);
   let [tx, ty] = room.tag ?? [0.0, 0.0];
   if (!hasValue(poly)) {
-    return [round(numeric(tx), 2), round(numeric(ty), 2)];
+    return [round(numeric(tx), 2), round(numeric(ty), 2), 0];
   }
   const cx = sum(poly.map((p) => p[0])) / size(poly);
   const cy = sum(poly.map((p) => p[1])) / size(poly);
-  let [base_x, base_y] = hasValue(point_in_poly(tx, ty, poly)) ? [numeric(tx), numeric(ty)] : [cx, cy];
+  const [base_x, base_y] = hasValue(point_in_poly(tx, ty, poly)) ? [numeric(tx), numeric(ty)] : [cx, cy];
+
+  const edges: Array<{ ax: number; ay: number; bx: number; by: number; len: number; nx: number; ny: number }> = [];
+  for (let i = 0; i < poly.length; i++) {
+    const [ax, ay] = poly[i], [bx, by] = poly[(i + 1) % poly.length];
+    const len = Math.hypot(bx - ax, by - ay);
+    if (len < 20) continue;
+    const [nx, ny] = _inwardRoomNormal(ax, ay, bx, by, cx, cy);
+    edges.push({ ax, ay, bx, by, len, nx, ny });
+  }
+
+  const allOpenings: Array<Row> = Array.isArray(plan.openings) ? plan.openings : [];
+  const winOps = allOpenings.length
+    ? allOpenings.filter((o) => o.kind === 'window').map((o) => ({ x: numeric(o.x), y: numeric(o.y), w: numeric(o.width ?? 120), ux: numeric(o.ux ?? 1), uz: numeric(o.uz ?? 0) }))
+    : (plan.windows || []).map((w: Row) => ({ x: (numeric(w.a[0]) + numeric(w.b[0])) * 0.5, y: (numeric(w.a[1]) + numeric(w.b[1])) * 0.5, w: Math.hypot(numeric(w.b[0]) - numeric(w.a[0]), numeric(w.b[1]) - numeric(w.a[1])), ux: numeric(w.b[0]) - numeric(w.a[0]), uz: numeric(w.b[1]) - numeric(w.a[1]) }));
+  const doorOps = allOpenings.length
+    ? allOpenings.filter((o) => o.kind === 'door').map((o) => ({ x: numeric(o.x), y: numeric(o.y), w: numeric(o.width ?? 90), ux: numeric(o.ux ?? 1), uz: numeric(o.uz ?? 0) }))
+    : (plan.doors || []).map((d: Row) => ({ x: (numeric(d.a[0]) + numeric(d.b[0])) * 0.5, y: (numeric(d.a[1]) + numeric(d.b[1])) * 0.5, w: Math.hypot(numeric(d.b[0]) - numeric(d.a[0]), numeric(d.b[1]) - numeric(d.a[1])), ux: numeric(d.b[0]) - numeric(d.a[0]), uz: numeric(d.b[1]) - numeric(d.a[1]) }));
+
+  const normAng = (dx: number, dy: number) => round((Math.atan2(dy, dx) * 180) / Math.PI, 1);
+
+  if (itype === 'curtain' && winOps.length) {
+    const matched = winOps
+      .map((op) => {
+        const edge = edges.find((e) => _distToSeg2D(op.x, op.y, e.ax, e.ay, e.bx, e.by) <= 28);
+        return edge ? { op, edge } : null;
+      })
+      .filter(Boolean) as Array<{ op: any; edge: any }>;
+    const free = matched.find(({ op }) => existing_items.every((o) => o.type !== 'curtain' || Math.hypot(op.x - o.x, op.y - o.y) >= 35));
+    const pick = free || matched[0];
+    if (pick) {
+      const px = pick.op.x + pick.edge.nx * 16;
+      const py = pick.op.y + pick.edge.ny * 16;
+      return [round(px, 2), round(py, 2), normAng(pick.edge.bx - pick.edge.ax, pick.edge.by - pick.edge.ay)];
+    }
+  }
+
+  if (itype === 'lock' && doorOps.length) {
+    const otherRooms = (plan.rooms || []).filter((r: Row) => r.id !== room.id && Array.isArray(r.p));
+    const matched = doorOps
+      .map((op) => {
+        const edge = edges.find((e) => _distToSeg2D(op.x, op.y, e.ax, e.ay, e.bx, e.by) <= 28);
+        if (!edge) return null;
+        const shared = otherRooms.some((or: Row) => {
+          for (let i = 0; i < or.p.length; i++) {
+            const [ax, ay] = or.p[i], [bx, by] = or.p[(i + 1) % or.p.length];
+            if (_distToSeg2D(op.x, op.y, ax, ay, bx, by) <= 28) return true;
+          }
+          return false;
+        });
+        return { op, edge, shared };
+      })
+      .filter(Boolean) as Array<{ op: any; edge: any; shared: boolean }>;
+    matched.sort((a, b) => Number(a.shared) - Number(b.shared));
+    if (matched[0]) {
+      const { op, edge } = matched[0];
+      const len = edge.len || 1;
+      const ux = (edge.bx - edge.ax) / len, uy = (edge.by - edge.ay) / len;
+      const px = op.x + ux * Math.min(op.w * 0.42, 34) + edge.nx * 14;
+      const py = op.y + uy * Math.min(op.w * 0.42, 34) + edge.ny * 14;
+      return [round(px, 2), round(py, 2), normAng(edge.bx - edge.ax, edge.by - edge.ay)];
+    }
+  }
+
+  if (['ac', 'camera', 'switch'].includes(itype) && edges.length) {
+    const allOps = [...winOps, ...doorOps];
+    const solidEdges = [...edges].sort((a, b) => b.len - a.len);
+    for (const edge of solidEdges) {
+      if (edge.len < 80) continue;
+      const fracs = [0.5, 0.28, 0.72, 0.18, 0.82];
+      for (const f of fracs) {
+        const wx = edge.ax + (edge.bx - edge.ax) * f;
+        const wy = edge.ay + (edge.by - edge.ay) * f;
+        if (allOps.some((op) => Math.hypot(wx - op.x, wy - op.y) < op.w * 0.55 + 24)) continue;
+        const px = wx + edge.nx * 18;
+        const py = wy + edge.ny * 18;
+        if (!hasValue(point_in_poly(px, py, poly))) continue;
+        if (existing_items.some((o) => Math.hypot(px - o.x, py - o.y) < 42)) continue;
+        return [round(px, 2), round(py, 2), normAng(edge.bx - edge.ax, edge.by - edge.ay)];
+      }
+    }
+  }
+
+  if (itype === 'lamp') {
+    return [round(base_x, 2), round(base_y, 2), 0];
+  }
+
+  const furniture: Array<Row> = Array.isArray(plan.furniture) ? plan.furniture : [];
+  if (furniture.length) {
+    const xs = poly.map((p) => p[0]), ys = poly.map((p) => p[1]);
+    const minX = Math.min(...xs) + 26, maxX = Math.max(...xs) - 26;
+    const minY = Math.min(...ys) + 26, maxY = Math.max(...ys) - 26;
+    const cands: Array<[number, number, number]> = [];
+    for (let gy = minY; gy <= maxY; gy += 28) {
+      for (let gx = minX; gx <= maxX; gx += 28) {
+        if (!hasValue(point_in_poly(gx, gy, poly))) continue;
+        if (_pointHitsFurniture(gx, gy, furniture, 22)) continue;
+        if (edges.some((e) => _distToSeg2D(gx, gy, e.ax, e.ay, e.bx, e.by) < 20)) continue;
+        if (existing_items.some((o) => Math.hypot(gx - o.x, gy - o.y) < 32)) continue;
+        cands.push([gx, gy, Math.hypot(gx - base_x, gy - base_y)]);
+      }
+    }
+    if (cands.length) {
+      cands.sort((a, b) => a[2] - b[2]);
+      return [round(cands[0][0], 2), round(cands[0][1], 2), 0];
+    }
+  }
+
   const offsets = [
-    [0, 0],
-    [26, 0],
-    [-26, 0],
-    [0, 26],
-    [0, -26],
-    [32, 24],
-    [-32, 24],
-    [32, -24],
-    [-32, -24],
-    [52, 0],
-    [-52, 0],
+    [0, 0], [26, 0], [-26, 0], [0, 26], [0, -26],
+    [32, 24], [-32, 24], [32, -24], [-32, -24], [52, 0], [-52, 0],
   ];
   for (let [dx, dy] of offsets) {
     let [cand_x, cand_y] = [base_x + dx, base_y + dy];
-    if (!hasValue(point_in_poly(cand_x, cand_y, poly))) {
-      continue;
-    }
+    if (!hasValue(point_in_poly(cand_x, cand_y, poly))) continue;
     if (existing_items.every((o) => Math.hypot(cand_x - o.x, cand_y - o.y) >= 20)) {
-      return [round(cand_x, 2), round(cand_y, 2)];
+      return [round(cand_x, 2), round(cand_y, 2), 0];
     }
   }
-  return [round(base_x, 2), round(base_y, 2)];
+  return [round(base_x, 2), round(base_y, 2), 0];
 }
 
 export function _resolve_room_by_hint(home: Home, plan: Row, hint: string): Row | null {
@@ -425,6 +599,7 @@ export function add_device_to_room(
   }
   let x: any;
   let y: any;
+  let autoAngle = 0;
   if (
     contains(body, 'x') &&
     contains(body, 'y') &&
@@ -440,7 +615,7 @@ export function add_device_to_room(
       room = landed_rm;
     }
   } else {
-    [x, y] = _pick_room_point(home, m.plan, room, m.plan.items);
+    [x, y, autoAngle] = _pick_room_point(home, m.plan, room, m.plan.items, itype);
   }
   const obj: Row = {
     id: raw_id,
@@ -450,7 +625,7 @@ export function add_device_to_room(
     y: y,
     w: numeric(tspec.w ?? 40),
     h: numeric(tspec.h ?? 40),
-    angle: 0,
+    angle: is_num(Number(body.angle), -3600, 3600) ? Number(body.angle) : autoAngle,
   };
   ensure_defaults(obj, tspec);
   if (['off', 'restore', 'on'].includes(String(body.power_on_behavior))) {

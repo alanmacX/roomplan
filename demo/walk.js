@@ -57,12 +57,17 @@ window.createRoomWalker=(T,source)=>{
     }
     return out;
   };
-  for(const room of source.rooms)for(const part of room.meshes){
+  for(const room of source.rooms)for(const part of (room.meshes||[])){
     if(part.kind==='floor')continue;
     for(let i=0;i<part.i.length;i+=3){
       const tri=part.i.slice(i,i+3).map(v=>part.p.slice(v*3,v*3+3));
       const p=clip(clip(tri,.018,1),1.69,-1).map(v=>[v[0],v[2]]);
       raster(p,clearance,k=>{solid[k]=1;});
+    }
+  }
+  if(Array.isArray(source.obstacles)){
+    for(const poly of source.obstacles){
+      if(Array.isArray(poly)&&poly.length>=3)raster(poly,clearance*.65,k=>{solid[k]=1;});
     }
   }
   const pass=i=>i>=0&&i<surface.length&&surface[i]&&!solid[i];
@@ -84,7 +89,13 @@ window.createRoomWalker=(T,source)=>{
     }
     return best;
   }
-  const spawn=nearest(-3.62,3.58,i=>source.rooms[roomAt[i]-1]?.id==='entry');
+  const sh=Array.isArray(source.spawnHint)?source.spawnHint:[-3.62,3.58];
+  const entryRoom=source.rooms.find(r=>r.id==='entry')||source.rooms.find(r=>r.zone==='public')||source.rooms[0];
+  let spawn=nearest(sh[0],sh[1],i=>entryRoom?source.rooms[roomAt[i]-1]?.id===entryRoom.id:true);
+  if(spawn<0)spawn=nearest(sh[0],sh[1],()=>true);
+  if(spawn<0){
+    for(let i=0;i<surface.length;i++){if(surface[i]){spawn=i;solid[i]=0;break;}}
+  }
   if(spawn<0)throw new Error('The entry has no walkable floor');
   const reachable=new Uint8Array(w*h), queue=[spawn];
   reachable[spawn]=1;

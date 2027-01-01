@@ -16,7 +16,8 @@ export class Repository {
   readonly mount_origin = bootstrap.mountOrigin;
   revisions: Record<string, number> = {};
   catalog_revision = 0;
-  constructor(path: string) {
+  constructor(path: string, opts?: { fresh?: boolean }) {
+    const fresh = Boolean(opts?.fresh);
     this.db = new DatabaseSync(path);
     this.db.exec('PRAGMA busy_timeout=4000;' + schema);
     this.transaction(() => {
@@ -62,13 +63,18 @@ export class Repository {
           continue;
         }
         const model = structuredClone(seed) as Row;
+        if (fresh) {
+          if (model.plan && Array.isArray(model.plan.items)) model.plan.items = [];
+          model.members = [];
+          model.active_member_id = null;
+        }
         model._sensor_pack_v1 = true;
         model._automations_seeded_v1 = true;
         model.climate.updated_ts = Date.now() / 1000;
         this.db.prepare('INSERT INTO plans VALUES (?,?)').run(key, JSON.stringify(model));
         for (const id of Object.keys(defaults.DEFAULT_SCENES))
           this.save_scene(key, id, build_default_builtin_scene(model.plan, id));
-        this.reset_automations(key);
+        if (!fresh) this.reset_automations(key);
       }
     });
   }

@@ -122,7 +122,7 @@ import { SHORT_ROOM, categories, ICONS } from './frontend/spatial/icons.js';
   }
 
   function syncSlidingPills(scope = document) {
-    const bars = [...scope.querySelectorAll('.view-switch, .scene-bar, .seg-bar, .swatch-bar')];
+    const bars = [...scope.querySelectorAll('.view-switch, .seg-bar, .swatch-bar')];
     const items = bars.map(bar => {
       const active = bar.querySelector('button[aria-pressed="true"]');
       let thumb = bar.querySelector(':scope > .seg-pill-thumb');
@@ -673,7 +673,13 @@ import { SHORT_ROOM, categories, ICONS } from './frontend/spatial/icons.js';
     let customCenter = [590, 360];
     const deviceVisuals = new Map();
 
-    const isScanMode = () => currentKey === 'house';
+    const isScanMode = () => currentKey === 'house' && !localPlan?.custom_built;
+    const hasActiveMap = () => isScanMode() || Boolean(localPlan?.custom_built);
+    const customRoomOverlays = new Map();
+    const customRoomLabelSprites = [];
+    const customMatCache = new Map();
+    let customWalker = null;
+    let customWalkerSig = '';
     const reduced = matchMedia('(prefers-reduced-motion: reduce)');
     const liveRay = new T.Raycaster();
     const floorPlane = new T.Plane(new T.Vector3(0, 1, 0), 0);
@@ -983,11 +989,18 @@ import { SHORT_ROOM, categories, ICONS } from './frontend/spatial/icons.js';
     function updateDeviceMarkers(metersPerPixel, polar, detail) {
       const overheadFactor = (1 - T.MathUtils.smoothstep(polar, 0.12, 0.44)) * (1 - T.MathUtils.smoothstep(detail, 0.04, 0.35));
       const lblW = metersPerPixel * 96;
+      const activeLabels = isScanMode() ? roomLabelSprites : customRoomLabelSprites;
       for (const { sprite } of roomLabelSprites) {
         sprite.visible = isScanMode() && bubbleLayer.hidden && overheadFactor > 0.05;
         sprite.material.opacity = overheadFactor * 0.96;
         sprite.scale.set(lblW, lblW * (80 / 256), 1);
       }
+      for (const { sprite } of customRoomLabelSprites) {
+        sprite.visible = !isScanMode() && bubbleLayer.hidden && overheadFactor > 0.05;
+        sprite.material.opacity = overheadFactor * 0.96;
+        sprite.scale.set(lblW, lblW * (80 / 256), 1);
+      }
+      void activeLabels;
       const mScale = metersPerPixel * T.MathUtils.clamp(0.72 / metersPerPixel, 26, 38);
       for (const [id, vis] of deviceVisuals) {
         if (!vis.marker) continue;
@@ -1178,8 +1191,22 @@ import { SHORT_ROOM, categories, ICONS } from './frontend/spatial/icons.js';
     const sharedHitGeo = new T.SphereGeometry(0.16, 8, 6);
     const sharedHitMat = new T.MeshBasicMaterial({ visible: false });
     const sharedUnitBoxGeo = new T.BoxGeometry(1, 1, 1);
-    const sharedGeos = new Set([bulbParts[0], bulbParts[1], sharedSocketGeo, sharedHitGeo, sharedUnitBoxGeo]);
-    const sharedMats = new Set([sharedBulbMetal, sharedSocketMat, sharedHitMat]);
+    const sharedCustomEdgesGeo = new T.EdgesGeometry(sharedUnitBoxGeo, 32);
+    const customEdgeMat = new T.LineBasicMaterial({ color: '#7c8794', transparent: true, opacity: 0.22 });
+    const sharedGeos = new Set([bulbParts[0], bulbParts[1], sharedSocketGeo, sharedHitGeo, sharedUnitBoxGeo, sharedCustomEdgesGeo]);
+    const sharedMats = new Set([sharedBulbMetal, sharedSocketMat, sharedHitMat, customEdgeMat]);
+    function cMat(color, rough = 0.88, opacity = 1) {
+      const k = `${color}|${rough}|${opacity}`;
+      let m = customMatCache.get(k);
+      if (!m) {
+        m = opacity < 1
+          ? new T.MeshStandardMaterial({ color, roughness: rough, metalness: 0.16, transparent: true, opacity })
+          : mat(color, rough);
+        customMatCache.set(k, m);
+        sharedMats.add(m);
+      }
+      return m;
+    }
 
     function applyBulbShaderHook(shader) {
       shader.vertexShader = shader.vertexShader
@@ -1450,12 +1477,14 @@ import { SHORT_ROOM, categories, ICONS } from './frontend/spatial/icons.js';
 
     function planTopologySig(plan) {
       if (!plan) return '';
-      const rSig = (plan.rooms || []).map(r => `${r.id}:${r.restricted ? 1 : 0}`).join(',');
-      const wSig = `${plan.walls?.length || 0}:${plan.doors?.length || 0}:${plan.windows?.length || 0}`;
+      const rSig = (plan.rooms || []).map(r => `${r.id}:${r.name}:${r.restricted ? 1 : 0}:${(r.p || []).length}`).join(',');
+      const wSig = `${plan.custom_built ? 1 : 0}:${plan.walls?.length || 0}:${plan.doors?.length || 0}:${plan.windows?.length || 0}:${plan.openings?.length || 0}:${plan.furniture?.length || 0}`;
+      const oSig = (plan.openings || []).map(o => `${o.kind}:${Math.round(o.x)},${Math.round(o.y)},${Math.round(o.width || 0)}`).join(',');
+      const fSig = (plan.furniture || []).map(f => `${f.kind}:${Math.round(f.x)},${Math.round(f.y)},${Math.round(f.angle || 0)}`).join(',');
       const iSig = (plan.items || [])
         .map(it => `${it.id}:${it.type}:${it.x}:${it.y}:${it.w || 0}:${it.h || 0}:${it.angle || 0}:${it.mount || ''}`)
         .join('|');
-      return `${currentKey}#${rSig}#${wSig}#${iSig}`;
+      return `${currentKey}#${rSig}#${wSig}#${iSig}#${oSig}#${fSig}`;
     }
 
     function makePbrCeilingBulb(worldX, ceilY, worldZ, item) {
@@ -1579,18 +1608,62 @@ import { SHORT_ROOM, categories, ICONS } from './frontend/spatial/icons.js';
         const dSpan = Math.max(2, (Math.max(...ys) - Math.min(...ys)) / 100);
         customTotalBounds = new T.Box3(new T.Vector3(-wSpan / 2, 0, -dSpan / 2), new T.Vector3(wSpan / 2, 2.55, dSpan / 2));
 
-        const slab = new T.Mesh(new T.BoxGeometry(wSpan + 0.14, 0.06, dSpan + 0.14), mat('#d5dad6', 0.9));
-        slab.position.y = -0.03; slab.receiveShadow = true;
-        slab.matrixAutoUpdate = false; slab.updateMatrix();
-        customHome.add(slab);
+        const slabMat = cMat('#d5dad6', 0.90);
+        const zoneTint = { public: '#d9d6cc', rest: '#d0d5df', work: '#ccd9d2', guest: '#dcd5c9', bath: '#c8d7dc' };
+        const plasterWallMat = cMat('#ebe7de', 0.88);
+        const woodDoorMat = cMat('#8d6e52', 0.72);
+        const sillMatC = cMat('#d6d3cb', 0.78);
+        const glassPaneMat = cMat('#a5c4d4', 0.14, 0.42);
+        const SLAB_H = 0.08, WALL_H = 2.48, WALL_T = 0.12;
 
-        const zoneTint = { public: '#c8cac0', rest: '#c5c2cb', work: '#bec8ce', guest: '#cbc7bd' };
+        // Clean up previous custom overlays & labels
+        for (const ov of customRoomOverlays.values()) {
+          roomHighlightGroup.remove(ov);
+          ov.geometry?.dispose?.();
+          ov.material?.dispose?.();
+        }
+        customRoomOverlays.clear();
+        while (customRoomLabelSprites.length) {
+          const item = customRoomLabelSprites.pop();
+          roomLabelsGroup.remove(item.sprite);
+          item.sprite.material?.map?.dispose?.();
+          item.sprite.material?.dispose?.();
+        }
+
+        const addCBox = (parent, w, h, d, x, y, z, m, edges = false, yaw = 0) => {
+          const mesh = new T.Mesh(sharedUnitBoxGeo, m);
+          mesh.scale.set(w, h, d);
+          mesh.position.set(x, y, z);
+          if (yaw) mesh.rotation.y = yaw;
+          mesh.castShadow = m !== glassPaneMat; mesh.receiveShadow = true;
+          if (edges) mesh.add(new T.LineSegments(sharedCustomEdgesGeo, customEdgeMat));
+          mesh.matrixAutoUpdate = false; mesh.updateMatrix();
+          parent.add(mesh);
+          return mesh;
+        };
+        const addCCyl = (parent, rt, rb, h, x, y, z, m, seg = 14) => {
+          const mesh = new T.Mesh(new T.CylinderGeometry(rt, rb, h, seg), m);
+          mesh.position.set(x, y, z);
+          mesh.castShadow = true; mesh.receiveShadow = true;
+          mesh.matrixAutoUpdate = false; mesh.updateMatrix();
+          parent.add(mesh);
+          return mesh;
+        };
+
+        const hasOpenings = Array.isArray(localPlan.openings) && localPlan.openings.length > 0;
+        if (!hasOpenings) {
+          const slab = new T.Mesh(new T.BoxGeometry(wSpan + 0.14, 0.06, dSpan + 0.14), slabMat);
+          slab.position.y = -0.03; slab.receiveShadow = true;
+          slab.matrixAutoUpdate = false; slab.updateMatrix();
+          customHome.add(slab);
+        }
+
         for (const r of (localPlan.rooms || [])) {
-          if (r.restricted) continue;
           const rxs = r.p.map(p => p[0]), rys = r.p.map(p => p[1]);
           const [x0, z0] = planToWorld(Math.min(...rxs), Math.min(...rys));
           const [x1, z1] = planToWorld(Math.max(...rxs), Math.max(...rys));
           customRoomBounds.set(r.id, new T.Box3(new T.Vector3(x0, 0, z0), new T.Vector3(x1, 2.55, z1)));
+          if (r.restricted) continue;
 
           const sh = new T.Shape();
           r.p.forEach(([px, py], i) => {
@@ -1598,48 +1671,199 @@ import { SHORT_ROOM, categories, ICONS } from './frontend/spatial/icons.js';
             if (i === 0) sh.moveTo(wx, -wz); else sh.lineTo(wx, -wz);
           });
           sh.closePath();
+
+          if (hasOpenings) {
+            const sg = new T.ExtrudeGeometry(sh, { depth: SLAB_H, bevelEnabled: false });
+            sg.rotateX(-Math.PI / 2);
+            const sm = new T.Mesh(sg, slabMat);
+            sm.position.y = -SLAB_H; sm.receiveShadow = true; sm.castShadow = true;
+            sm.matrixAutoUpdate = false; sm.updateMatrix();
+            customHome.add(sm);
+          }
           const fg = new T.ShapeGeometry(sh);
           fg.rotateX(-Math.PI / 2);
-          const fm = new T.Mesh(fg, mat(zoneTint[r.zone] || '#c6c9bf', 0.88));
-          fm.position.y = 0.005; fm.receiveShadow = true;
+          const zKey = /卫|浴|bath/i.test(r.name || r.id) ? 'bath' : (r.zone || 'public');
+          const fm = new T.Mesh(fg, cMat(zoneTint[zKey] || '#d5d6ce', 0.90));
+          fm.position.y = 0.008; fm.receiveShadow = true;
           fm.matrixAutoUpdate = false; fm.updateMatrix();
           customHome.add(fm);
+
+          // Highlight overlay & 3D room label for custom-built room parity
+          const ov = new T.Mesh(
+            new T.ShapeGeometry(sh),
+            new T.MeshBasicMaterial({ color: '#38bdf8', transparent: true, opacity: 0, depthWrite: false })
+          );
+          ov.rotation.x = -Math.PI / 2;
+          ov.position.y = 0.018;
+          ov.visible = false;
+          ov.renderOrder = 2;
+          roomHighlightGroup.add(ov);
+          customRoomOverlays.set(r.id, ov);
+
+          const [lcx, lcz] = r.tag ? planToWorld(r.tag[0], r.tag[1]) : [(x0 + x1) / 2, (z0 + z1) / 2];
+          const lblSprite = new T.Sprite(new T.SpriteMaterial({
+            map: makeRoomLabelTex(r.name || r.id),
+            transparent: true, depthTest: false, depthWrite: false, toneMapped: false
+          }));
+          lblSprite.position.set(lcx, 0.14, lcz);
+          lblSprite.renderOrder = 7;
+          roomLabelsGroup.add(lblSprite);
+          customRoomLabelSprites.push({ roomId: r.id, sprite: lblSprite });
         }
 
-        const WALL_H = 2.52, WALL_T = 0.11;
-        for (const w of (localPlan.walls || [])) {
-          const [ax, az] = planToWorld(w.a[0], w.a[1]);
-          const [bx, bz] = planToWorld(w.b[0], w.b[1]);
-          const len = Math.hypot(bx - ax, bz - az);
-          if (len < 0.04) continue;
-          const wm = new T.Mesh(new T.BoxGeometry(len + WALL_T * 0.4, WALL_H, WALL_T), structure.wall);
-          wm.position.set((ax + bx) / 2, WALL_H / 2, (az + bz) / 2);
-          wm.rotation.y = -Math.atan2(bz - az, bx - ax);
-          wm.castShadow = true; wm.receiveShadow = true;
-          wm.matrixAutoUpdate = false; wm.updateMatrix();
-          customHome.add(wm);
+        if (hasOpenings) {
+          const distSeg = (px, pz, ax, az, bx, bz) => {
+            const dx = bx - ax, dz = bz - az, l2 = dx * dx + dz * dz || 1e-6;
+            const t = Math.max(0, Math.min(1, ((px - ax) * dx + (pz - az) * dz) / l2));
+            return Math.hypot(px - (ax + dx * t), pz - (az + dz * t));
+          };
+          const opsW = localPlan.openings.map(op => {
+            const [ox, oz] = planToWorld(op.x, op.y);
+            return { ...op, ox, oz, w: Number(op.width || 90) / 100, sill: Math.max(0.04, Math.min(1.4, Number(op.sill ?? 88) / 100)) };
+          });
+          for (const w of (localPlan.walls || [])) {
+            const [ax, az] = planToWorld(w.a[0], w.a[1]);
+            const [bx, bz] = planToWorld(w.b[0], w.b[1]);
+            const dx = bx - ax, dz = bz - az, len = Math.hypot(dx, dz);
+            if (len < 0.05) continue;
+            const ux = dx / len, uz = dz / len, yaw = -Math.atan2(dz, dx);
+            const hits = [];
+            for (const op of opsW) {
+              if (distSeg(op.ox, op.oz, ax, az, bx, bz) > 0.16) continue;
+              if (Math.abs((op.ux ?? 1) * ux + (op.uz ?? 0) * uz) < 0.85) continue;
+              const cd = (op.ox - ax) * ux + (op.oz - az) * uz, half = op.w * 0.5;
+              const s0 = Math.max(0.05, cd - half), s1 = Math.min(len - 0.05, cd + half);
+              if (s1 - s0 > 0.18) hits.push({ s0, s1, op });
+            }
+            hits.sort((a, b) => a.s0 - b.s0);
+            let cursor = 0;
+            const run = (aD, bD, y0, y1) => {
+              const sL = bD - aD, sH = y1 - y0;
+              if (sL < 0.02 || sH < 0.02) return;
+              const mid = (aD + bD) * 0.5;
+              addCBox(customHome, sL, sH, WALL_T, ax + ux * mid, (y0 + y1) * 0.5, az + uz * mid, plasterWallMat, true, yaw);
+            };
+            for (const { s0, s1, op } of hits) {
+              run(cursor, s0, 0, WALL_H);
+              const mid = (s0 + s1) * 0.5, ow = s1 - s0;
+              const ox = ax + ux * mid, oz = az + uz * mid;
+              if (op.kind === 'door') {
+                run(s0, s1, 2.08, WALL_H);
+                addCBox(customHome, ow + 0.04, 0.026, WALL_T + 0.04, ox, 0.013, oz, woodDoorMat, false, yaw);
+                addCBox(customHome, 0.042, 2.08, WALL_T + 0.03, ax + ux * s0, 1.04, az + uz * s0, woodDoorMat, false, yaw);
+                addCBox(customHome, 0.042, 2.08, WALL_T + 0.03, ax + ux * s1, 1.04, az + uz * s1, woodDoorMat, false, yaw);
+              } else {
+                const topY = 2.12;
+                run(s0, s1, 0, op.sill);
+                run(s0, s1, topY, WALL_H);
+                addCBox(customHome, ow, topY - op.sill, 0.024, ox, (op.sill + topY) * 0.5, oz, glassPaneMat, false, yaw);
+                addCBox(customHome, ow + 0.04, 0.04, WALL_T + 0.06, ox, op.sill + 0.01, oz, sillMatC, false, yaw);
+                if (ow > 1.0) addCBox(customHome, 0.035, topY - op.sill, 0.05, ox, (op.sill + topY) * 0.5, oz, sillMatC, false, yaw);
+              }
+              cursor = s1;
+            }
+            run(cursor, len, 0, WALL_H);
+          }
+        } else {
+          for (const w of (localPlan.walls || [])) {
+            const [ax, az] = planToWorld(w.a[0], w.a[1]);
+            const [bx, bz] = planToWorld(w.b[0], w.b[1]);
+            const len = Math.hypot(bx - ax, bz - az);
+            if (len < 0.04) continue;
+            addCBox(customHome, len + WALL_T * 0.4, WALL_H, WALL_T, (ax + bx) / 2, WALL_H / 2, (az + bz) / 2, plasterWallMat, true, -Math.atan2(bz - az, bx - ax));
+          }
+          for (const d of (localPlan.doors || [])) {
+            const [ax, az] = planToWorld(d.a[0], d.a[1]);
+            const [bx, bz] = planToWorld(d.b[0], d.b[1]);
+            const len = Math.hypot(bx - ax, bz - az);
+            if (len < 0.04) continue;
+            addCBox(customHome, len, 0.015, 0.16, (ax + bx) / 2, 0.008, (az + bz) / 2, woodDoorMat, false, -Math.atan2(bz - az, bx - ax));
+          }
+          for (const win of (localPlan.windows || [])) {
+            const [ax, az] = planToWorld(win.a[0], win.a[1]);
+            const [bx, bz] = planToWorld(win.b[0], win.b[1]);
+            const len = Math.hypot(bx - ax, bz - az);
+            if (len < 0.04) continue;
+            addCBox(customHome, len, 1.2, 0.05, (ax + bx) / 2, 1.4, (az + bz) / 2, glassPaneMat, false, -Math.atan2(bz - az, bx - ax));
+          }
         }
-        for (const d of (localPlan.doors || [])) {
-          const [ax, az] = planToWorld(d.a[0], d.a[1]);
-          const [bx, bz] = planToWorld(d.b[0], d.b[1]);
-          const len = Math.hypot(bx - ax, bz - az);
-          if (len < 0.04) continue;
-          const sill = new T.Mesh(new T.BoxGeometry(len, 0.015, 0.16), structure.door);
-          sill.position.set((ax + bx) / 2, 0.008, (az + bz) / 2);
-          sill.rotation.y = -Math.atan2(bz - az, bx - ax);
-          sill.matrixAutoUpdate = false; sill.updateMatrix();
-          customHome.add(sill);
-        }
-        for (const win of (localPlan.windows || [])) {
-          const [ax, az] = planToWorld(win.a[0], win.a[1]);
-          const [bx, bz] = planToWorld(win.b[0], win.b[1]);
-          const len = Math.hypot(bx - ax, bz - az);
-          if (len < 0.04) continue;
-          const pane = new T.Mesh(new T.BoxGeometry(len, 1.2, 0.05), mat('#97b5be', 0.3, 0.55));
-          pane.position.set((ax + bx) / 2, 1.4, (az + bz) / 2);
-          pane.rotation.y = -Math.atan2(bz - az, bx - ax);
-          pane.matrixAutoUpdate = false; pane.updateMatrix();
-          customHome.add(pane);
+
+        // Procedural 3D Furniture from RoomPlan Studio (pooled materials & unit box)
+        if (Array.isArray(localPlan.furniture)) {
+          const woodDark = cMat('#5c4632', 0.76), woodWarm = cMat('#b08962', 0.78), legMat = cMat('#334155', 0.65);
+          const ceramic = cMat('#f1f5f9', 0.34), screenMat = cMat('#111827', 0.25), sofaBlue = cMat('#557387', 0.88);
+          for (const it of localPlan.furniture) {
+            const g = new T.Group();
+            const [fx, fz] = planToWorld(it.x, it.y);
+            const w = Math.max(0.2, Number(it.w || 80) / 100);
+            const d = Math.max(0.2, Number(it.d || 80) / 100);
+            g.position.set(fx, 0, fz);
+            g.rotation.y = -((Number(it.angle || 0)) * Math.PI) / 180;
+            switch (it.kind) {
+              case 'sofa3':
+              case 'sofaL': {
+                addCBox(g, w, 0.14, d, 0, 0.16, 0, cMat('#445e70', 0.88), true);
+                addCBox(g, w, 0.44, 0.18, 0, 0.54, -d * 0.40, sofaBlue, true);
+                addCBox(g, 0.15, 0.34, d, -w * 0.46, 0.39, 0, sofaBlue, false);
+                addCBox(g, 0.15, 0.34, d,  w * 0.46, 0.39, 0, sofaBlue, false);
+                addCBox(g, w - 0.32, 0.16, d - 0.24, 0, 0.31, 0.08, sofaBlue, false);
+                break;
+              }
+              case 'armchair':
+              case 'chair': {
+                addCBox(g, w, 0.16, d, 0, 0.28, 0, cMat('#8b7866', 0.88), false);
+                addCBox(g, w, 0.40, 0.14, 0, 0.54, -d * 0.38, cMat('#8b7866', 0.88), false);
+                break;
+              }
+              case 'coffeeTable':
+                addCBox(g, w, 0.045, d, 0, 0.40, 0, woodWarm, true);
+                addCBox(g, w * 0.82, 0.03, d * 0.78, 0, 0.16, 0, woodDark, false);
+                break;
+              case 'tvUnit':
+                addCBox(g, w, 0.38, d, 0, 0.22, 0, woodDark, true);
+                addCBox(g, Math.min(1.5, w * 0.76), 0.84, 0.045, 0, 0.94, -0.02, screenMat, false);
+                break;
+              case 'bedDouble':
+              case 'bedSingle':
+                addCBox(g, w, 0.24, d, 0, 0.18, 0, woodWarm, true);
+                addCBox(g, w - 0.08, 0.20, d - 0.10, 0, 0.38, 0.03, ceramic, false);
+                addCBox(g, w - 0.04, 0.16, d * 0.56, 0, 0.45, d * 0.18, cMat('#7c8fa3', 0.92), false);
+                addCBox(g, w, 0.88, 0.10, 0, 0.52, -d * 0.48, woodDark, false);
+                break;
+              case 'nightstand':
+                addCBox(g, w, 0.48, d, 0, 0.24, 0, woodWarm, false);
+                break;
+              case 'wardrobe':
+              case 'fridge':
+                addCBox(g, w, it.kind === 'wardrobe' ? 2.0 : 1.78, d, 0, it.kind === 'wardrobe' ? 1.0 : 0.89, 0, it.kind === 'wardrobe' ? cMat('#d8d2c7', 0.85) : cMat('#cbd5e1', 0.42), true);
+                break;
+              case 'bathtub':
+                addCBox(g, w, 0.54, d, 0, 0.27, 0, ceramic, true);
+                addCBox(g, w - 0.18, 0.06, d - 0.18, 0, 0.48, 0, cMat('#b8d4e0', 0.22), false);
+                break;
+              case 'toilet':
+                addCBox(g, w, 0.72, d * 0.32, 0, 0.38, -d * 0.32, ceramic, false);
+                addCCyl(g, w * 0.44, w * 0.36, 0.38, 0, 0.19, d * 0.10, ceramic, 12);
+                break;
+              case 'vanity':
+              case 'desk':
+              case 'diningTable':
+              case 'kitchenCounter':
+              case 'island':
+                addCBox(g, w, it.kind === 'diningTable' || it.kind === 'desk' ? 0.05 : 0.82, d, 0, it.kind === 'diningTable' || it.kind === 'desk' ? 0.74 : 0.41, 0, it.kind === 'vanity' ? ceramic : woodWarm, true);
+                break;
+              case 'plant':
+                addCCyl(g, 0.18, 0.13, 0.36, 0, 0.18, 0, ceramic, 10);
+                addCCyl(g, 0.22, 0.14, 0.62, 0, 0.82, 0, cMat('#5c7c60', 0.92), 10);
+                break;
+              case 'rug':
+                addCBox(g, w, 0.015, d, 0, 0.015, 0, cMat('#c9c0b2', 0.95), false);
+                break;
+              default:
+                addCBox(g, w, 0.58, d, 0, 0.29, 0, legMat, false);
+            }
+            customHome.add(g);
+          }
         }
       }
 
@@ -2154,8 +2378,11 @@ import { SHORT_ROOM, categories, ICONS } from './frontend/spatial/icons.js';
     }
 
     function syncRoomHighlights() {
-      const show = isScanMode() && state.detail < 0.65;
-      for (const [rid, mesh] of roomOverlays) {
+      const show = hasActiveMap() && state.detail < 0.65;
+      const map = isScanMode() ? roomOverlays : customRoomOverlays;
+      const other = isScanMode() ? customRoomOverlays : roomOverlays;
+      for (const mesh of other.values()) mesh.visible = false;
+      for (const [rid, mesh] of map) {
         if (!show) { mesh.visible = false; continue; }
         if (rid === dragTargetRoomId) {
           mesh.material.color.set('#10b981');
@@ -2237,10 +2464,97 @@ import { SHORT_ROOM, categories, ICONS } from './frontend/spatial/icons.js';
       return occupied;
     }
 
+    function buildCustomWalkerSource() {
+      if (!localPlan || !Array.isArray(localPlan.rooms) || !localPlan.rooms.length) return null;
+      const rooms = localPlan.rooms.map(r => {
+        const outline = (r.p || []).map(([px, py]) => planToWorld(px, py));
+        const center = r.tag ? planToWorld(r.tag[0], r.tag[1]) : (outline[0] || [0, 0]);
+        return { id: r.id, name: r.name, zone: r.zone || 'public', outline, center, meshes: [] };
+      });
+      const doorOps = (Array.isArray(localPlan.openings) && localPlan.openings.length)
+        ? localPlan.openings.filter(o => o.kind === 'door').map(o => {
+            const [ox, oz] = planToWorld(o.x, o.y);
+            return { ox, oz, ux: Number(o.ux ?? 1), uz: Number(o.uz ?? 0), w: Number(o.width || 90) / 100 };
+          })
+        : (localPlan.doors || []).map(d => {
+            const [ax, az] = planToWorld(d.a[0], d.a[1]);
+            const [bx, bz] = planToWorld(d.b[0], d.b[1]);
+            const len = Math.hypot(bx - ax, bz - az) || 0.9;
+            return { ox: (ax + bx) * 0.5, oz: (az + bz) * 0.5, ux: (bx - ax) / len, uz: (bz - az) / len, w: len };
+          });
+      const portals = doorOps.map(d => {
+        const len = Math.hypot(d.ux, d.uz) || 1;
+        const tx = d.ux / len, tz = d.uz / len;
+        const nx = -tz, nz = tx;
+        return {
+          t: [tx, tz], w: d.w,
+          approach: [d.ox - nx * 0.34, d.oz - nz * 0.34],
+          exit: [d.ox + nx * 0.34, d.oz + nz * 0.34],
+        };
+      });
+      const obstacles = [];
+      // Wall strips split around door gaps so doors remain walkable
+      const distSeg = (px, pz, ax, az, bx, bz) => {
+        const dx = bx - ax, dz = bz - az, l2 = dx * dx + dz * dz || 1e-6;
+        const t = Math.max(0, Math.min(1, ((px - ax) * dx + (pz - az) * dz) / l2));
+        return Math.hypot(px - (ax + dx * t), pz - (az + dz * t));
+      };
+      for (const w of (localPlan.walls || [])) {
+        const [ax, az] = planToWorld(w.a[0], w.a[1]);
+        const [bx, bz] = planToWorld(w.b[0], w.b[1]);
+        const dx = bx - ax, dz = bz - az, len = Math.hypot(dx, dz);
+        if (len < 0.08) continue;
+        const ux = dx / len, uz = dz / len, nx = -uz * 0.055, nz = ux * 0.055;
+        const cuts = doorOps
+          .filter(d => distSeg(d.ox, d.oz, ax, az, bx, bz) < 0.16 && Math.abs(d.ux * ux + d.uz * uz) > 0.85)
+          .map(d => {
+            const c = (d.ox - ax) * ux + (d.oz - az) * uz;
+            return [Math.max(0, c - d.w * 0.48), Math.min(len, c + d.w * 0.48)];
+          })
+          .sort((a, b) => a[0] - b[0]);
+        let cur = 0;
+        const pushStrip = (s0, s1) => {
+          if (s1 - s0 < 0.06) return;
+          const x0 = ax + ux * s0, z0 = az + uz * s0, x1 = ax + ux * s1, z1 = az + uz * s1;
+          obstacles.push([[x0 - nx, z0 - nz], [x1 - nx, z1 - nz], [x1 + nx, z1 + nz], [x0 + nx, z0 + nz]]);
+        };
+        for (const [c0, c1] of cuts) { pushStrip(cur, c0); cur = Math.max(cur, c1); }
+        pushStrip(cur, len);
+      }
+      // Solid furniture footprints (skip flat rugs)
+      for (const f of (localPlan.furniture || [])) {
+        if (!f || f.kind === 'rug') continue;
+        const [fx, fz] = planToWorld(f.x, f.y);
+        const hw = Math.max(0.12, Number(f.w || 60) / 200);
+        const hd = Math.max(0.12, Number(f.d || 60) / 200);
+        const ang = -((Number(f.angle || 0)) * Math.PI) / 180;
+        const ca = Math.cos(ang), sa = Math.sin(ang);
+        const rot = (lx, lz) => [fx + lx * ca + lz * sa, fz - lx * sa + lz * ca];
+        obstacles.push([rot(-hw, -hd), rot(hw, -hd), rot(hw, hd), rot(-hw, hd)]);
+      }
+      const pubRm = rooms.find(r => r.zone === 'public') || rooms[0];
+      return { rooms, portals, obstacles, spawnHint: pubRm?.center || [0, 0] };
+    }
+
     function ensureWalker() {
-      if (!isScanMode() || !window.createRoomWalker) return null;
-      if (!walker) walker = window.createRoomWalker(T, source);
-      return walker;
+      if (!window.createRoomWalker) return null;
+      if (isScanMode()) {
+        if (!walker) walker = window.createRoomWalker(T, source);
+        return walker;
+      }
+      if (!localPlan?.custom_built) return null;
+      const sig = planTopologySig(localPlan);
+      if (!customWalker || customWalkerSig !== sig) {
+        try {
+          const src = buildCustomWalkerSource();
+          customWalker = src ? window.createRoomWalker(T, src) : null;
+          customWalkerSig = sig;
+        } catch (err) {
+          console.warn('customWalker build failed:', err);
+          customWalker = null;
+        }
+      }
+      return customWalker;
     }
 
     function getActiveResident() {
@@ -2404,11 +2718,11 @@ import { SHORT_ROOM, categories, ICONS } from './frontend/spatial/icons.js';
       for (const rid of candidates) {
         if (validIds.has(rid)) return rid;
       }
-      return 'living';
+      return localPlan?.rooms?.[0]?.id || 'living';
     }
 
     function syncResidentActors() {
-      if (!isScanMode() || !snapshot || !Array.isArray(snapshot.members) || snapshot.role === 'guest') {
+      if (!hasActiveMap() || !snapshot || !Array.isArray(snapshot.members) || snapshot.role === 'guest') {
         clearWasdWalk();
         for (const entry of residentActors.values()) {
           entry.visible = false; entry.node.hidden = true;
@@ -2458,14 +2772,14 @@ import { SHORT_ROOM, categories, ICONS } from './frontend/spatial/icons.js';
           entry.signature = signature;
         }
         // Walk member back to bedroom when entering sleep mode
-        if (entry.sleeping === false && sleeping === true && mb.bedroom_id && entry.roomId !== mb.bedroom_id) {
+        if (w && entry.sleeping === false && sleeping === true && mb.bedroom_id && entry.roomId !== mb.bedroom_id) {
           walkMemberToTarget(id, mb.bedroom_id, null, { silentOcc: true });
         }
         entry.sleeping = sleeping;
         entry.node.dataset.sleeping = String(sleeping);
         entry.node.dataset.room = entry.roomId || '';
         // Restore the entrance only on arrival, never on a routine snapshot refresh.
-        if (mb.presence === 'home' && (entry.presence === 'away' || entry.presence === 'arriving')) {
+        if (w && mb.presence === 'home' && (entry.presence === 'away' || entry.presence === 'arriving')) {
           entry.position.copy(w.spawn);
           entry.roomId = w.room(entry.position, 'entry');
         }
@@ -2481,7 +2795,7 @@ import { SHORT_ROOM, categories, ICONS } from './frontend/spatial/icons.js';
     }
 
     function stepWasdWalk(now) {
-      if (!isScanMode() || snapshot?.role === 'guest') {
+      if (!hasActiveMap() || snapshot?.role === 'guest') {
         clearWasdWalk();
         return;
       }
@@ -2693,8 +3007,15 @@ import { SHORT_ROOM, categories, ICONS } from './frontend/spatial/icons.js';
       el('topView').setAttribute('aria-pressed', String(plan2D));
       syncResidentActors();
 
-      const titles = { house: '我的家', apartment: '三居室', custom: '空白户型' };
-      el('homeTitleText').textContent = titles[currentKey] || '我的家';
+      const savedHome = (() => {
+        try { return snapshot?.home_title || localStorage.getItem('smart_home_name') || ''; } catch { return snapshot?.home_title || ''; }
+      })();
+      if (snapshot?.home_title) {
+        try { localStorage.setItem('smart_home_name', snapshot.home_title); } catch {}
+      }
+      const titles = { house: savedHome || '我的家', apartment: '三居室', custom: '空白户型' };
+      const htEl = el('homeTitleText');
+      if (htEl) htEl.textContent = titles[currentKey] || '我的家';
 
       const isGuest = snapshot?.role === 'guest';
       const gp = snapshot?.guest_pass;
@@ -2797,7 +3118,7 @@ import { SHORT_ROOM, categories, ICONS } from './frontend/spatial/icons.js';
                   <span class="guest-banner-title">${esc(passTitle)}</span>
                   <span class="guest-banner-exp">${esc(expTxt)}</span>
                 </div>
-                <button type="button" class="guest-req-btn ${guestReqPickerOpen ? 'is-on' : ''}" id="guestQuickReqBtn">${guestReqPickerOpen ? '收起' : '临时申请'}</button>
+                ${reqOptions.length ? `<button type="button" class="guest-req-btn ${guestReqPickerOpen ? 'is-on' : ''}" id="guestQuickReqBtn">${guestReqPickerOpen ? '收起' : '临时申请'}</button>` : ''}
               </div>
               ${metaChips.length ? `<div class="guest-meta-row">${metaChips.join('')}</div>` : ''}
               ${latestReq ? `<div class="guest-req-status is-${esc(latestReq.status)}"><i class="guest-req-dot"></i><span><strong>${esc(reqStatusLabel)}</strong> ${esc(latestReq.summary)}</span></div>` : ''}
@@ -2857,18 +3178,18 @@ import { SHORT_ROOM, categories, ICONS } from './frontend/spatial/icons.js';
       const sNames = { normal: '日常', arriving: '快到家', home: '回家', away: '离家', sleep: '睡眠' };
       const sceneAvatarHTML = sid => {
         if (sid === 'normal') {
-          return '<span class="scene-av is-normal" aria-hidden="true"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg></span>';
+          return '<span class="scene-av is-normal" aria-hidden="true"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg></span>';
         }
         if (sid === 'arriving' || sid === 'home') {
-          return '<span class="scene-av is-arriving" aria-hidden="true"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5L12 3l9 7.5V20a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z"/><path d="M9 21v-6h6v6"/></svg></span>';
+          return '<span class="scene-av is-arriving" aria-hidden="true"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5L12 3l9 7.5V20a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z"/><path d="M9 21v-6h6v6"/></svg></span>';
         }
         if (sid === 'away') {
-          return '<span class="scene-av is-away" aria-hidden="true"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg></span>';
+          return '<span class="scene-av is-away" aria-hidden="true"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg></span>';
         }
         if (sid === 'sleep') {
-          return '<span class="scene-av is-sleep" aria-hidden="true"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg></span>';
+          return '<span class="scene-av is-sleep" aria-hidden="true"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg></span>';
         }
-        return '<span class="scene-av is-custom" aria-hidden="true"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.8 4.4L18.2 9l-4.4 1.8L12 15.2l-1.8-4.4L5.8 9l4.4-1.6z"/></svg></span>';
+        return '<span class="scene-av is-custom" aria-hidden="true"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.8 4.4L18.2 9l-4.4 1.8L12 15.2l-1.8-4.4L5.8 9l4.4-1.6z"/></svg></span>';
       };
       const members = (snapshot?.role !== 'guest' && Array.isArray(snapshot?.members)) ? snapshot.members : [];
 
@@ -3677,7 +3998,7 @@ import { SHORT_ROOM, categories, ICONS } from './frontend/spatial/icons.js';
           hoverFrame = 0;
           const hitFloor = raycastFloor(e);
           const picked = pickInteractive();
-          const nextHoverRm = (!picked && isScanMode()) ? roomIdAtWorld(hitFloor) : null;
+          const nextHoverRm = (!picked && hasActiveMap()) ? roomIdAtWorld(hitFloor) : null;
           if (nextHoverRm !== hoveredRoomId) {
             hoveredRoomId = nextHoverRm;
             syncRoomHighlights();
@@ -3850,7 +4171,7 @@ import { SHORT_ROOM, categories, ICONS } from './frontend/spatial/icons.js';
         }
       }
       if (!WALK_KEYS.has(e.code)) return;
-      if (e.metaKey || e.ctrlKey || e.altKey || !isScanMode()) return;
+      if (e.metaKey || e.ctrlKey || e.altKey || !hasActiveMap()) return;
       if (isTypingTarget(document.activeElement) || document.querySelector('dialog[open]')) return;
       if (snapshot?.role === 'guest') return;
       e.preventDefault();
@@ -4043,6 +4364,84 @@ import { SHORT_ROOM, categories, ICONS } from './frontend/spatial/icons.js';
       };
     }
 
+    // Production RoomPlan Studio Overlay
+    function openRoomPlanStudioOverlay() {
+      if (document.getElementById('rbStudioOverlay')) return;
+      const wrap = document.createElement('div');
+      wrap.id = 'rbStudioOverlay';
+      wrap.className = 'rb-studio-overlay';
+      const frame = document.createElement('iframe');
+      const curTh = document.documentElement.dataset.theme === 'night' ? 'night' : 'day';
+      frame.src = `./room-builder.html?embed=studio&theme=${curTh}`;
+      frame.title = '空间建图工作台';
+      frame.addEventListener('load', () => {
+        if (localPlan?.custom_built && Array.isArray(localPlan.rooms) && localPlan.rooms.length) {
+          try { frame.contentWindow?.postMessage({ type: 'rb-load', plan: localPlan }, location.origin); } catch {}
+        }
+      });
+      wrap.appendChild(frame);
+      document.body.appendChild(wrap);
+      requestAnimationFrame(() => wrap.classList.add('is-open'));
+      const onMsg = async ev => {
+        if (ev.origin !== location.origin || !ev.data) return;
+        if (ev.data.type === 'rb-save' && ev.data.planPayload) {
+          try {
+            const p = ev.data.planPayload;
+            const cur = await api.get(currentKey);
+            const wasCustom = Boolean(cur.plan?.custom_built);
+            const ptInPoly = (x, y, poly) => {
+              if (!Array.isArray(poly) || poly.length < 3) return false;
+              let inside = false;
+              for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+                const xi = poly[i][0], yi = poly[i][1];
+                const xj = poly[j][0], yj = poly[j][1];
+                const intersect = ((yi > y) !== (yj > y)) && (x < (xj - xi) * (y - yi) / ((yj - yi) || 1e-9) + xi);
+                if (intersect) inside = !inside;
+              }
+              return inside;
+            };
+            const nextItems = !wasCustom
+              ? []
+              : (cur.plan?.items || [])
+                  .filter(it => it && it.type !== 'scanned')
+                  .map(it => {
+                    if (ptInPoly(it.x, it.y, p.outline)) return it;
+                    const oldRoom = (cur.plan?.rooms || []).find(r => ptInPoly(it.x, it.y, r.p));
+                    const matchRoom = oldRoom
+                      ? (p.rooms || []).find(r => r.id === oldRoom.id || r.name === oldRoom.name)
+                      : null;
+                    const fallbackTag = matchRoom?.tag || p.rooms?.[0]?.tag;
+                    if (Array.isArray(fallbackTag) && fallbackTag.length >= 2) {
+                      return { ...it, x: fallbackTag[0], y: fallbackTag[1] };
+                    }
+                    return it;
+                  });
+            const saved = await api.replacePlan(currentKey, {
+              rev: cur.rev,
+              replace: !wasCustom,
+              force: true,
+              plan: {
+                ...p,
+                key: currentKey,
+                title: cur.home_title || cur.plan?.title || '我的家',
+                items: nextItems,
+              },
+            });
+            applySnapshot(saved, true);
+            showToast('户型已保存');
+          } catch (err) {
+            showToast(err?.message || '户型保存失败', true);
+          }
+          return;
+        }
+        if (ev.data.type !== 'rb-close') return;
+        window.removeEventListener('message', onMsg);
+        wrap.classList.remove('is-open');
+        setTimeout(() => wrap.remove(), 360);
+      };
+      window.addEventListener('message', onMsg);
+    }
+
     // More `⋯` Menu (Viewport Display & Quick Scan Actions Only)
     el('moreMenuBtn').onclick = () => {
       const items = [];
@@ -4057,6 +4456,16 @@ import { SHORT_ROOM, categories, ICONS } from './frontend/spatial/icons.js';
         items.push({
           label: spatialEditMode ? '退出编辑户型' : '编辑户型',
           onPick: () => { if (spatialEditMode) exitSpatialEdit(); else enterSpatialEdit(); }
+        });
+        items.push({
+          label: '空间建图工作台',
+          onPick: () => openRoomPlanStudioOverlay()
+        });
+        items.push({
+          label: '首次初始化引导',
+          onPick: async () => {
+            try { await api.openOOBE?.(); location.reload(); } catch (err) { showToast(err.message, true); }
+          }
         });
         items.push({
           label: '巡检全屋状态',
@@ -5300,6 +5709,11 @@ import { SHORT_ROOM, categories, ICONS } from './frontend/spatial/icons.js';
       types = await api.types();
       const initial = await api.get(currentKey);
       applySnapshot(initial, true);
+      try {
+        const savedHome = localStorage.getItem('smart_home_name');
+        const hTitle = el('homeTitleText');
+        if (savedHome && hTitle && currentKey === 'house') hTitle.textContent = savedHome;
+      } catch {}
       if (initial.role !== 'guest' && initial.climate?.sim_hour == null && !initial.climate?.weather_live) api.syncWeather(currentKey).then(r => { if (r?.snapshot) applySnapshot(r.snapshot, false); }).catch(() => {});
       setInterval(() => {
         if (!document.hidden && snapshot?.climate?.sim_hour == null && localScrubHour === null) {
@@ -5316,7 +5730,7 @@ import { SHORT_ROOM, categories, ICONS } from './frontend/spatial/icons.js';
       // Pre-warm navmesh walker & residents during browser idle time
       const idleInit = window.requestIdleCallback || (fn => setTimeout(fn, 250));
       idleInit(() => {
-        if (!walker && isScanMode()) { syncResidentActors(); repaint(); }
+        if (!walker && hasActiveMap()) { syncResidentActors(); repaint(); }
       });
 
       observeHome({

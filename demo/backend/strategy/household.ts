@@ -2,6 +2,7 @@ import {
   type Row,
   type Home,
   Problem,
+  token,
   good_id,
   good_name,
   room_for_item,
@@ -84,7 +85,13 @@ export function set_active_member(
 
 export function upsert_member(home: Home, key: string, m: Row, body: Row, role: string = 'admin'): Row {
   check_edit_permission(home, role);
-  const mid = String(body.id || `m_${integer(Date.now() / 1000) % 100000}`).trim();
+  let mid = String(body.id || '').trim();
+  if (!mid) {
+    const existingIds = new Set((m.members || []).map((x: Row) => x.id));
+    do {
+      mid = `m_${integer(Date.now() / 1000) % 100000}_${token(2)}`;
+    } while (existingIds.has(mid));
+  }
   const name = String(body.name || '').trim();
   if (!good_id(mid) || !good_name(name)) {
     throw new Problem('请输入成员名称。');
@@ -114,6 +121,9 @@ export function upsert_member(home: Home, key: string, m: Row, body: Row, role: 
     members.push(spec);
   }
   m.members = members;
+  if (!m.active_member_id || !members.some((x: Row) => x.id === m.active_member_id)) {
+    m.active_member_id = spec.id;
+  }
   home.repo.record_event(key, null, 'ok', `已保存成员「${name}」档案`, undefined, 'strategy');
   home.repo.write_model(key, m);
   return spec;
@@ -320,6 +330,14 @@ export function delete_member(
   m.members = kept;
   if (!contains(new Set<any>(kept.map((x) => x.id)), m.active_member_id)) {
     m.active_member_id = hasValue(kept) ? kept[0].id : null;
+  }
+  for (const it of m.plan?.items || []) {
+    if (it.owner_member === member_id) it.owner_member = null;
+  }
+  if (m.device_last_actor && typeof m.device_last_actor === 'object') {
+    for (const [did, info] of Object.entries(m.device_last_actor as Record<string, any>)) {
+      if (info?.actor_id === member_id) delete m.device_last_actor[did];
+    }
   }
   home.repo.record_event(key, null, 'ok', '已移除家庭成员', undefined, 'strategy');
   home.repo.write_model(key, m);

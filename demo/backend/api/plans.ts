@@ -265,7 +265,7 @@ export function planAction(
       snap = project_snapshot(home, key, role);
       const allowed_ids = snap.plan.items.map((it) => it.id);
       events = home.repo.query_events(key, dev_filter, limit, allowed_ids);
-      events = guest_events(events, new Set<any>(allowed_ids));
+      events = guest_events(events, new Set<any>(allowed_ids), m.plan?.rooms || [], m.members || []);
     } else {
       events = home.repo.query_events(key, dev_filter, limit);
     }
@@ -289,7 +289,7 @@ export function planAction(
         if (!visible.has(dev_id)) {
           throw new Problem('访客模式无权查看该设备记录。', 403);
         }
-        events = guest_events(home.repo.query_events(key, dev_id, 40), visible);
+        events = guest_events(home.repo.query_events(key, dev_id, 40), visible, m.plan?.rooms || [], m.members || []);
       } else {
         events = home.repo.query_events(key, dev_id, 40);
       }

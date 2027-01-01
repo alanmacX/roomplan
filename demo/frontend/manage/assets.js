@@ -587,8 +587,8 @@ export function createAssetsView({ ctx, state, esc, getItems, getRooms, NEARBY_D
             <h4>清单导入与导出</h4>
             <div class="mg-head-links">
               <button type="button" class="mg-text-btn" data-dl-tpl="csv">下载模板</button>
-              <a class="mg-link-btn" href="${ctx.api.exportCsvUrl(ctx.getKey())}" download>导出表格</a>
-              <a class="mg-link-btn" href="${ctx.api.exportJsonUrl(ctx.getKey())}" download>导出完整清单</a>
+              <button type="button" class="mg-link-btn" data-export-fmt="csv">导出表格</button>
+              <button type="button" class="mg-link-btn" data-export-fmt="json">导出完整清单</button>
             </div>
           </div>
           <div id="mgDropzone" class="mg-dropzone">

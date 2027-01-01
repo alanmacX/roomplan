@@ -1,9 +1,19 @@
 import type { RuleDraft, SceneGroup } from '../../shared/contracts.ts';
 import { showProfileGate, type ProfilesPayload } from './profileGate.ts';
+import { showOOBE } from './oobe.ts';
 ('use strict');
 
 const TAB_TOKEN_KEY = 'home_tab_token';
 const SYNC_CHANNEL = 'smart-home-sync';
+
+export function tabAuthHeaders(extra?: Record<string, string>): Record<string, string> {
+  const headers: Record<string, string> = { ...(extra || {}) };
+  try {
+    const tok = sessionStorage.getItem(TAB_TOKEN_KEY) || '';
+    if (tok) headers['X-Session-Token'] = tok;
+  } catch {}
+  return headers;
+}
 
 export const api = (() => {
   const channel: BroadcastChannel | null =
@@ -60,7 +70,7 @@ export const api = (() => {
     const headers: Record<string, string> = {};
     if (data !== undefined) headers['Content-Type'] = 'application/json';
     if (tok) headers['X-Session-Token'] = tok;
-    else if (path.startsWith('/status')) headers['X-Session-Token'] = 'none';
+    else if (opts?.tokenOverride === undefined) headers['X-Session-Token'] = 'none';
 
     const r = await fetch('/api' + path, {
       method,
@@ -96,6 +106,12 @@ export const api = (() => {
   };
 
   const loginMember = async (memberId: string, plan?: string) => {
+    const oldTok = getTabToken();
+    if (oldTok) {
+      try {
+        await request('/logout', 'POST', { tab_only: true }, { tokenOverride: oldTok, skipBroadcast: true });
+      } catch {}
+    }
     const res = await request(
       '/login',
       'POST',
@@ -113,12 +129,25 @@ export const api = (() => {
   const enterFamily = async () => loginMember('');
 
   const loginGuestPin = async (pin: string) => {
+    const oldTok = getTabToken();
+    if (oldTok) {
+      try {
+        await request('/logout', 'POST', { tab_only: true }, { tokenOverride: oldTok, skipBroadcast: true });
+      } catch {}
+    }
     const res = await request(
       '/login',
       'POST',
-      { pin, tab_only: true },
+      { pin, plan: currentPlanKey(), tab_only: true },
       { tokenOverride: 'none' },
     );
+    if (res?.plan && res.plan !== currentPlanKey()) {
+      try {
+        const u = new URL(location.href);
+        u.searchParams.set('plan', String(res.plan));
+        history.replaceState({}, '', u.pathname + u.search + u.hash);
+      } catch {}
+    }
     return bindSession(res);
   };
 
@@ -129,6 +158,25 @@ export const api = (() => {
       loginGuestPin: (pin) => loginGuestPin(pin),
       notice,
       startGuest,
+    });
+
+  const openOOBE = () =>
+    showOOBE({
+      planKey: currentPlanKey(),
+      fetchProfiles,
+      loginMember: (mid) => loginMember(mid),
+      getPlan: () => apiReq(resource(currentPlanKey())),
+      replacePlan: (body) => apiReq(resource(currentPlanKey()), 'PUT', body),
+      saveMember: (body) => apiReq(resource(currentPlanKey(), '/members'), 'POST', body),
+      saveHomeName: (name) => request('/settings/home', 'PUT', { name }),
+      addDevice: (body) => apiReq(resource(currentPlanKey(), '/devices'), 'POST', body),
+      getLlmConfig: () => request('/llm/config'),
+      saveLlmConfig: (body) => request('/llm/config', 'PUT', body),
+      listLlmModels: (body) => request('/llm/models', 'POST', body),
+      onHomeName: (name) => {
+        const elTitle = document.getElementById('homeTitleText');
+        if (elTitle && name) elTitle.textContent = name;
+      },
     });
 
   const logoutTab = async (notice?: string, startGuest = false) => {
@@ -196,17 +244,49 @@ export const api = (() => {
             if (status.service !== 'smart-home-demo') return false;
             if (status.signedIn) return status;
             setTabToken('');
+            try {
+              const pData = await fetchProfiles(planParam);
+              if (!Array.isArray(pData?.members) || pData.members.length === 0) {
+                try { localStorage.removeItem('smart_home_oobe_done'); } catch {}
+                return openOOBE();
+              }
+            } catch {}
             return openProfileGate(
               status.reason === 'guest_expired' ? '访客通行证已结束，请重新选择身份' : '会话已过期，请重新选择身份',
             );
           }
 
-          // Fresh tab: show Apple TV / PS5 style profile picker
+          // Fresh tab: launch Apple macOS/iPadOS OOBE on first run, otherwise Profile Picker
           try {
             const st = await request('/status?tab=1', 'GET', undefined, { tokenOverride: 'none' });
             if (st.service !== 'smart-home-demo') return false;
           } catch {
             return false;
+          }
+          const forceOobe = qs.get('oobe') === '1';
+          if (forceOobe) stripQueryParam('oobe');
+          const oobeDone = (() => {
+            try { return localStorage.getItem('smart_home_oobe_done') === '1'; } catch { return true; }
+          })();
+          const inIframe = (() => {
+            try { return window.self !== window.top; } catch { return true; }
+          })();
+          if (forceOobe) {
+            return openOOBE();
+          }
+          if (!inIframe) {
+            try {
+              const pData = await fetchProfiles(planParam);
+              if (!Array.isArray(pData?.members) || pData.members.length === 0) {
+                try { localStorage.removeItem('smart_home_oobe_done'); } catch {}
+                return openOOBE();
+              }
+              if (!oobeDone) {
+                try { localStorage.setItem('smart_home_oobe_done', '1'); } catch {}
+              }
+            } catch {
+              if (!oobeDone) return openOOBE();
+            }
           }
           return openProfileGate();
         })();
@@ -222,6 +302,7 @@ export const api = (() => {
     loginGuestPin,
     logoutTab,
     openProfileGate,
+    openOOBE,
     onSyncBroadcast: (fn: () => void) => {
       syncListeners.add(fn);
       return () => syncListeners.delete(fn);
@@ -311,6 +392,9 @@ export const api = (() => {
     runInspection: (key: string) => apiReq(resource(key, '/inspect'), 'POST', {}),
     applyInspection: (key: string) => apiReq(resource(key, '/inspect/apply'), 'POST', {}),
     dismissInspection: (key: string) => apiReq(resource(key, '/inspect/dismiss'), 'POST', {}),
+    saveHomeName: (name: string) => request('/settings/home', 'PUT', { name }),
+    replacePlan: (key: string, body: any) => apiReq(resource(key), 'PUT', body),
+    notifySync: () => broadcastSync(),
     lookupPairing: (code: string, latest = false) =>
       request('/pairing/lookup?' + (latest ? 'latest=1' : 'code=' + encodeURIComponent(code))),
     issuePairingDevice: (body: any) => request('/pairing/devices', 'POST', body),

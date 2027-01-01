@@ -13,6 +13,7 @@ const vHint = {
   },
 };
 import GlassSelect from './GlassSelect.vue';
+import { api as homeApi, tabAuthHeaders } from '../core/api.ts';
 import { ref, computed, watch } from 'vue';
 const props = defineProps<{ data: any; plan?: string; onToast?: (msg: string, isErr?: boolean) => void }>();
 const cfgThreshold = ref(Number(props.data.energyConfig?.threshold ?? props.data.threshold ?? 2500));
@@ -39,7 +40,7 @@ async function saveEnergyCfg() {
     const planKey = props.plan || 'house';
     const r = await fetch(`/api/plans/${encodeURIComponent(planKey)}/energy/config`, {
       method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
+      headers: tabAuthHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify({
         threshold: Number(cfgThreshold.value),
         daily_budget: Number(cfgBudget.value),
@@ -48,6 +49,7 @@ async function saveEnergyCfg() {
     const res = await r.json();
     if (!r.ok) throw new Error(res.error || '保存失败');
     cfgDirty.value = false;
+    homeApi.notifySync?.();
     props.onToast?.('上限已保存');
   } catch (err: any) {
     props.onToast?.(err.message || '保存失败', true);
@@ -137,8 +139,11 @@ const breakdown = computed(() => {
       return part;
     });
 });
-const format = (v: number) =>
-  Number(v.toFixed(v < 0.01 ? 5 : v < 1 ? 3 : 2)).toLocaleString('zh-CN', { maximumFractionDigits: 5 });
+const format = (v: unknown) => {
+  const n = Number(v);
+  if (!Number.isFinite(n)) return '0';
+  return Number(n.toFixed(n < 0.01 ? 5 : n < 1 ? 3 : 2)).toLocaleString('zh-CN', { maximumFractionDigits: 5 });
+};
 </script>
 <template>
   <article class="usage">

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import GlassSelect from './GlassSelect.vue';
+import { api as homeApi, tabAuthHeaders } from '../core/api.ts';
 import { ref, computed, onMounted, onBeforeUnmount, nextTick, toRaw, watch, shallowRef } from 'vue';
 import { validateProgram } from '../../shared/program.ts';
 import Energy from './Energy.vue';
@@ -135,13 +136,21 @@ async function api(body?: any) {
     body
       ? {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          cache: 'no-store',
+          headers: tabAuthHeaders({ 'Content-Type': 'application/json' }),
           body: JSON.stringify({ ...body, kind, id }),
         }
-      : {},
+      : { cache: 'no-store', headers: tabAuthHeaders() },
   );
   const v = await r.json();
-  if (!r.ok) throw Error(v.error);
+  if (!r.ok) {
+    const err: any = Error(v.error || '请求失败');
+    err.status = r.status;
+    throw err;
+  }
+  if (body && body.op && body.op !== 'load' && body.op !== 'poll') {
+    homeApi.notifySync?.();
+  }
   return v;
 }
 
@@ -435,6 +444,11 @@ onMounted(async () => {
           data.value.trace = res.trace;
         }
       } catch (e: any) {
+        if (e?.status === 401 || e?.status === 403) {
+          clearInterval(timer);
+          if (!disposed) notifyToast('登录会话已失效，请重新打开', true);
+          return;
+        }
         if (!disposed) notifyToast(e.message, true);
       }
     }, 3000);

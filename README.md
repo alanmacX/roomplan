@@ -1,6 +1,6 @@
 # 面向多成员差异化作息的家庭分域智能家居系统
 
-软件工程课程设计最终交付工程（五层单向依赖架构 · 同源 2D/3D 空间控制台 · 空间建图与 OOBE 初始化 · 可视化积木规则引擎 · 扫拖机器人路径规划 · 用电模拟 · 端云协同语音视觉中枢）。
+软件工程课程设计项目：五层架构、2D/3D 空间控制台、空间建图与 OOBE 引导、可视化积木规则、扫拖机器人路径规划、用电模拟以及端云协同语音视觉助手。
 
 ## 仓库结构
 
@@ -23,7 +23,7 @@
 ├── ai_service/                 # Python 推理子服务（JEV-BGE-MLX 前置路由、HassIL、Harness）
 ├── assets/ / vendor/           # 3D 模型、扫描资源与 Three.js 运行库
 ├── tests/                      # 自动化测试（55 项 TS 单测 + 3 项 HTTP E2E）
-├── tools/                      # 数据集构建、LoRA 训练与性能基准脚本
+├── tools/                      # 3D 样例预处理与 LoRA 路由模型训练脚本
 ├── room.js / room.css / walk.js / manage.js / room-builder.html
 ├── Dockerfile                  # 容器镜像构建定义（Node 22 + Python 3）
 ├── docker-compose.yml          # 一键容器编排（主服务 8768 + 可选 fresh  profile 8769）
@@ -81,8 +81,8 @@ python3 tests/test_http_e2e.py # 3 项 HTTP 全链路端到端测试
 
 ## 开源组件与参考致谢
 
-- [Three.js](https://threejs.org/)（MIT License）——同源 2D/3D 空间渲染引擎
-- [Vue 3](https://vuejs.org/)（MIT License）与 [Vite](https://vitejs.dev/)（MIT License）——前端框架与构建工具
-- [Fastify](https://fastify.dev/)（MIT License）——Node.js 后端 HTTP 服务框架
-- [Lucide](https://lucide.dev/)（ISC License）——界面图标库
-- Apple RoomPlan 扫描样例资产用于演示多房间空间结构与室内漫游效果（位于 `assets/apple-roomplan/`），与自研 2D/3D 建图工作台（`room-builder.html`）共用同一数据模型。
+- [Three.js](https://threejs.org/)（MIT License）：2D/3D 空间渲染引擎
+- [Vue 3](https://vuejs.org/)（MIT License）与 [Vite](https://vitejs.dev/)（MIT License）：前端框架与构建工具
+- [Fastify](https://fastify.dev/)（MIT License）：Node.js 后端 HTTP 服务框架
+- [Lucide](https://lucide.dev/)（ISC License）：界面图标库
+- Apple RoomPlan 扫描样例资产位于 `assets/apple-roomplan/`，用于演示多房间空间结构与室内漫游，与自研 2D/3D 建图工具（`room-builder.html`）共用同一数据格式。

@@ -305,16 +305,16 @@ export function dispatch_command(
   const caps = tspec.caps ?? {};
   const cap_meta = tspec.cap_meta ?? {};
   if (!(typeof cap === 'string') || !contains(caps, cap)) {
-    throw new Problem(`白名单拦截：设备「${item.name}」不支持能力项 ${cap}。`, 400);
+    throw new Problem(`设备「${item.name}」不支持属性 ${cap}。`, 400);
   }
   if (!valid_cap_value(caps[cap], val)) {
-    throw new Problem(`参数值域越界：${cap} 允许范围为 ${caps[cap]}，当前传入 ${val}。`, 400);
+    throw new Problem(`参数 ${cap} 超出允许范围（${caps[cap]}），当前传入 ${val}。`, 400);
   }
   const readonly_guard = (cap_meta[cap] ?? {}).readonly_when;
   if (isRow(readonly_guard)) {
     for (let [gk, gv] of entries(readonly_guard)) {
       if (item[gk] === gv) {
-        throw new Problem(`跨属性互斥拦截：当前处于「${gv}」模式，${cap_meta[cap].label}已锁定只读。`, 400);
+        throw new Problem(`当前处于「${gv}」模式，${cap_meta[cap].label}不可调节。`, 400);
       }
     }
   }
@@ -498,7 +498,7 @@ export function execute_action_batch(
     try {
       item = _find_item(m, dev_id);
     } catch (error) {
-      rejected.push({ deviceId: dev_id, error: `白名单拦截：不存在设备 ID ${dev_id}` });
+      rejected.push({ deviceId: dev_id, error: `不存在设备 ${dev_id}` });
       continue;
     }
     check_room_access(home, role, m.plan, item, m.guest_pass);
@@ -506,12 +506,12 @@ export function execute_action_batch(
     const tspec = types[item.type] ?? {};
     const caps = tspec.caps ?? {};
     if (!contains(caps, cap) || !valid_cap_value(caps[cap], val)) {
-      rejected.push({ deviceId: dev_id, error: `白名单拦截：${item.name} 参数 ${cap}=${val} 越界或不支持` });
+      rejected.push({ deviceId: dev_id, error: `${item.name} 参数 ${cap}=${val} 越界或不支持` });
       continue;
     }
     const readonly_guard = ((tspec.cap_meta ?? {})[cap] ?? {}).readonly_when;
     if (isRow(readonly_guard) && entries(readonly_guard).some(([gk, gv]) => item[gk] === gv)) {
-      rejected.push({ deviceId: dev_id, error: `互斥拦截：${item.name} 当前模式下 ${cap} 不可调` });
+      rejected.push({ deviceId: dev_id, error: `${item.name} 当前模式下 ${cap} 不可调` });
       continue;
     }
     const { skippedSleepRooms } = validate_vacuum_action(m, role, item, cap, val);

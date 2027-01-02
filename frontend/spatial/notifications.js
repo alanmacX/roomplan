@@ -90,7 +90,7 @@ export function createNotifications({ el, esc, getState }) {
         title: '巡检提醒',
         body: insAlert.summary,
         actionsHTML: `
-          <button type="button" class="is-primary" data-ins-apply>一键关闭</button>
+          <button type="button" class="is-primary" data-ins-apply>全部关闭</button>
           <button type="button" data-ins-dismiss>忽略</button>`
       });
       return;

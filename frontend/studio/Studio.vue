@@ -753,7 +753,7 @@ onBeforeUnmount(() => {
               {{ sandboxResult.diffs.length }} 项变更
             </span>
             <span v-if="sandboxResult.blocked?.length" class="sim-count warn">
-              {{ sandboxResult.blocked.length }} 项守卫拦截
+              {{ sandboxResult.blocked.length }} 项被拦截
             </span>
           </div>
           <div

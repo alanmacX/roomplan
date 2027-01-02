@@ -186,7 +186,7 @@ export function createFamilyView({ ctx, state, esc, getRooms, getItems = () => [
                     ${hasOv ? `
                     <div class="mg-setting-row">
                       <span class="mg-setting-lbl">手动接管状态</span>
-                      <button type="button" class="mg-mini-pill" data-rel-room="${esc(r.id)}">恢复房间自动托管</button>
+                      <button type="button" class="mg-mini-pill" data-rel-room="${esc(r.id)}">恢复自动</button>
                     </div>` : ''}
                   </div>
                   <div class="mg-setting-section">

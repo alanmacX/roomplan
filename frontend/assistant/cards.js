@@ -486,9 +486,9 @@ export function createAssistantCards({ el, esc, getState, selection, roomOfPlanI
 
     const insHTML = (res.inspection_alert && snapshot?.permissions?.canEditLayout) ? `
       <div class="siri-suggest-scene" id="siriInsBox">
-        <span>需要一键处理吗？</span>
+        <span>要全部关掉吗？</span>
         <span class="siri-suggest-acts">
-          <button type="button" class="siri-opt-pill is-primary" data-siri-ins-apply>一键关闭</button>
+          <button type="button" class="siri-opt-pill is-primary" data-siri-ins-apply>全部关闭</button>
           <button type="button" class="siri-opt-pill" data-siri-ins-skip>忽略</button>
         </span>
       </div>` : '';
@@ -540,7 +540,7 @@ export function createAssistantCards({ el, esc, getState, selection, roomOfPlanI
           const iRes = await api.applyInspection(currentKey);
           applySnapshot(iRes.snapshot, false);
           box.querySelector('#siriInsBox')?.remove();
-          showToast('已一键关闭');
+          showToast('已全部关闭');
         } catch (err) { showToast(err.message, true); }
       };
     }

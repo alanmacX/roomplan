@@ -153,7 +153,7 @@ export function update_environment(home: Home, key: string, m: Row, body: Row): 
     take(dev_ovs, did);
     it_t = m.plan.items.find((x) => x.id === did) ?? null;
     if (it_t) {
-      notes.push(`${it_t.name} · 已恢复自动托管`);
+      notes.push(`${it_t.name} 已恢复自动`);
     }
   }
   if (contains(body, 'hold_override')) {

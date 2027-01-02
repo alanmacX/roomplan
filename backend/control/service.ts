@@ -260,7 +260,7 @@ export function check_guest_command(home: Home, role: any, m: Row, item: Row, ca
     }
     const spec = get_types(home)[item.type];
     if (spec?.risk_level === 'high' || spec?.readonly || spec?.hide_in_main || spec?.non_spatial) {
-      throw new Problem('访客模式无权操作该高敏感或只读设备。', 403);
+      throw new Problem('访客模式不能操作这个设备。', 403);
     }
     const roomCheck = room_for_item(m.plan, item);
     const gp = m.guest_pass;

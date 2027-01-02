@@ -104,7 +104,7 @@ export const labels: Record<string, string> = {
   controls_whileUntil: '满足时持续循环',
   wait: '等待一会儿',
   wait_until: '等到条件成立',
-  cooldown: '执行冷却防抖',
+  cooldown: '执行冷却间隔',
   guard: '不满足就停止',
   parallel: '同时执行',
   logic_boolean: '是 / 否（开 / 关）',

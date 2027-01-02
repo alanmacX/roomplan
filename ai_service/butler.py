@@ -24,7 +24,10 @@ import time
 import urllib.request
 from typing import Protocol
 
-from PIL import Image
+try:
+    from PIL import Image
+except ImportError:
+    Image = None  # type: ignore[assignment]
 
 from ai_service.tools import Problem, room_for_item
 
@@ -1352,7 +1355,7 @@ class IntentSlotEngine:
 # ------------------------------------------------------------------------------
 def analyze_frame_luminance(camera_b64: str | None) -> dict | None:
     """Compute center-weighted indoor luminance from a room-interior camera frame."""
-    if not camera_b64 or not isinstance(camera_b64, str):
+    if not camera_b64 or not isinstance(camera_b64, str) or Image is None:
         return None
     try:
         payload = camera_b64.split(",", 1)[-1]

@@ -137,7 +137,7 @@ export function replace_plan(
     if (!['lamp', 'switch', 'curtain', 'sensor', 'scanned'].includes(v.type)) {
       for (let door of p.doors) {
         if (segment_distance_to_box(door.a, door.b, v.x, v.y) < Math.max(18.0, Math.min(v.w, v.h) * 0.35)) {
-          portal_warning = `提示：「${v.name}」靠近门洞通行净空区，建议微调位置保障无障碍通行。`;
+          portal_warning = `「${v.name}」离门洞太近，建议稍微挪开一点。`;
         }
       }
     }

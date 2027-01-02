@@ -1,9 +1,15 @@
+name: smart-home
+
 services:
   smart-home:
+    image: smart-home:latest
     build: .
     container_name: smart-home
     ports:
       - "8768:8768"
+    env_file:
+      - path: ./.local/.env
+        required: false
     environment:
       - HOST=0.0.0.0
       - HOME_LLM_BASE_URL=${HOME_LLM_BASE_URL:-https://api.deepseek.com}
@@ -20,11 +26,15 @@ services:
     restart: unless-stopped
 
   smart-home-fresh:
+    image: smart-home:latest
     build: .
     container_name: smart-home-fresh
     profiles: ["fresh"]
     ports:
       - "8769:8769"
+    env_file:
+      - path: ./.local/.env
+        required: false
     environment:
       - HOST=0.0.0.0
       - HOME_LLM_BASE_URL=${HOME_LLM_BASE_URL:-https://api.deepseek.com}
@@ -33,4 +43,10 @@ services:
     command: ["node", "backend/server.ts", "--host", "0.0.0.0", "--port", "8769", "--db", ".local/fresh.sqlite3", "--fresh"]
     volumes:
       - ./.local:/app/.local
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8769/').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
     restart: unless-stopped

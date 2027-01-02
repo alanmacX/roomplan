@@ -1,4 +1,7 @@
 .local/
+node_modules/
+dist/
+*.tsbuildinfo
 __pycache__/
 .DS_Store
 ~$*.docx

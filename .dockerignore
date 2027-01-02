@@ -1,0 +1,10 @@
+node_modules
+.local
+.git
+dist
+docs
+tests
+tools
+.DS_Store
+__pycache__
+*.tsbuildinfo

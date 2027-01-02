@@ -508,7 +508,10 @@ export function createDevicePanel({ el, esc, getState, selection, reduced, busyD
   function renderDevices(useFlip = false) {
     const { localPlan, types, selectedRoom, currentKey } = getState();
     if (!localPlan) return;
-    const smarts = localPlan.items.filter(it => Object.keys(types[it.type]?.caps || {}).length > 0);
+    const smarts = localPlan.items.filter(it => {
+      const spec = types[it.type];
+      return spec && !spec.hide_in_main && Object.keys(spec.caps || {}).length > 0;
+    });
     const isHomeCategoryMode = !selectedRoom;
     const chipsEl = el('deviceChips');
     const box = el('deviceControls');

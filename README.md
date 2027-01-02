@@ -24,7 +24,7 @@
 ├── assets/ / vendor/           # 3D 模型、扫描资源与 Three.js 运行库
 ├── tests/                      # 自动化测试（55 项 TS 单测 + 3 项 HTTP E2E）
 ├── tools/                      # 数据集构建、LoRA 训练与性能基准脚本
-├── room.js / room.css / walk.js / manage.js / room-builder.html / device-pair.html
+├── room.js / room.css / walk.js / manage.js / room-builder.html
 ├── Dockerfile                  # 容器镜像构建定义（Node 22 + Python 3）
 ├── docker-compose.yml          # 一键容器编排（主服务 8768 + 可选 fresh  profile 8769）
 ├── start.sh                    # 本机一键构建并启动脚本

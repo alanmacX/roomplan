@@ -91,14 +91,6 @@ const ROOM_CHOICES_BY_PLAN: Record<string, Array<{ id: string; label: string }>>
   ],
 };
 
-const RECOMMENDED_PRESET: Record<string, string[]> = {
-  living: ['lamp', 'ac', 'curtain', 'sensor'],
-  bed: ['lamp', 'ac', 'curtain'],
-  bed3: ['lamp', 'ac'],
-  entry: ['lock', 'camera'],
-  kitchen: ['lamp'],
-};
-
 const LLM_PRESETS = [
   { id: 'deepseek', label: 'DeepSeek', base_url: 'https://api.deepseek.com/v1', model: 'deepseek-chat' },
   { id: 'openai', label: 'OpenAI', base_url: 'https://api.openai.com/v1', model: 'gpt-4o-mini' },
@@ -115,10 +107,10 @@ const AVATAR_PRESETS: Array<[string, string]> = [
   ['assets/avatars/extra1.jpg', '头像 6'],
 ];
 
-const AVATAR_COLORS = ['blue', 'green', 'amber', 'violet', 'rose'];
+const AVATAR_COLORS = ['blue', 'mint', 'amber', 'violet', 'rose'];
 const COLOR_HEX: Record<string, string> = {
   blue: '#3b82f6',
-  green: '#10b981',
+  mint: '#10b981',
   amber: '#f59e0b',
   violet: '#8b5cf6',
   rose: '#f43f5e',

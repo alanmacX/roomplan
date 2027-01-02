@@ -18,9 +18,11 @@ test('lifecycle & security regressions: fresh state, home name persistence, fail
     assert.equal(p0.members.length, 0);
     assert.equal(p0.title, '我的家');
 
-    // 2. Unauthenticated pairing/lookup is rejected (401)
-    const pairUnauth = await app.inject({ method: 'GET', url: '/api/pairing/lookup?latest=1' });
-    assert.equal(pairUnauth.statusCode, 401);
+    // 2. Unauthenticated plan/type access is rejected (401)
+    const typesUnauth = await app.inject({ method: 'GET', url: '/api/types' });
+    assert.equal(typesUnauth.statusCode, 401);
+    const planUnauth = await app.inject({ method: 'GET', url: '/api/plans/house' });
+    assert.equal(planUnauth.statusCode, 401);
 
     // Login as admin (tab_only)
     const loginRes = await app.inject({
@@ -200,13 +202,15 @@ test('lifecycle & security regressions: fresh state, home name persistence, fail
         payload: { type: 'lamp', name: '厨房灯', room_id: 'kitchen' },
       })
     ).json().item;
-    await app.inject({
-      method: 'PUT',
-      url: '/api/plans/house/rooms/living',
+    const privRes = await app.inject({
+      method: 'POST',
+      url: '/api/plans/house/environment',
       headers: adminH,
-      payload: { private: true },
+      payload: { update_room: { room: 'living', private: true } },
     });
+    assert.equal(privRes.statusCode, 200);
     const gSnapClosed = (await app.inject({ method: 'GET', url: '/api/plans/house', headers: gH })).json();
+    assert.equal(gSnapClosed.plan.items.length, 0, 'empty allowed_rooms after marking living private must fail closed');
     assert.ok(!gSnapClosed.plan.items.some((x: any) => x.id === kitchenLamp.id), 'empty allowed_rooms must fail closed');
   } finally {
     await app.close();

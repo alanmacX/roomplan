@@ -2434,6 +2434,16 @@ import { SHORT_ROOM, categories, ICONS } from './frontend/spatial/icons.js';
       vacuumAnimFrame = requestAnimationFrame(stepVacuumActors);
     }
 
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden || reduced.matches) return;
+      for (const actor of vacuumActors.values()) {
+        if (actor.state === 'cleaning' || actor.state === 'returning') {
+          ensureVacuumLoop();
+          break;
+        }
+      }
+    });
+
     function applyVacuumPose(actor, vis) {
       if (!vis?.node) return;
       vis.node.position.set(actor.pos.x, 0.048, actor.pos.z);
@@ -2597,7 +2607,13 @@ import { SHORT_ROOM, categories, ICONS } from './frontend/spatial/icons.js';
             actor.pos.x = wp.x;
             actor.pos.z = wp.z;
             budget -= dist;
+            actor.currentRoomId = wp.roomId || w?.room(actor.pos, actor.currentRoomId) || actor.currentRoomId;
             actor.seg++;
+            if (actor.state === 'cleaning' && actor.seg >= actor.returnStartIndex && actor.returnStartIndex > 0) {
+              actor.state = 'returning';
+              flushVacuumTrail(actor);
+              if (vis.vacuumLed) vis.vacuumLed.material.color.set('#f59e0b');
+            }
           } else {
             actor.pos.x += (dx / dist) * budget;
             actor.pos.z += (dz / dist) * budget;
@@ -6516,10 +6532,6 @@ import { SHORT_ROOM, categories, ICONS } from './frontend/spatial/icons.js';
           repaint();
         }
       }, 30000);
-      const pairParam = new URLSearchParams(location.search).get('pair');
-      if (pairParam && initial?.permissions?.canEditLayout) {
-        manageStudio?.openWithPairCode?.(pairParam);
-      }
 
       // Pre-warm navmesh walker & residents during browser idle time
       const idleInit = window.requestIdleCallback || (fn => setTimeout(fn, 250));

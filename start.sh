@@ -7,7 +7,7 @@ if [ -f .local/.env ]; then
   set +a
 fi
 export HOME_LLM_BASE_URL="${HOME_LLM_BASE_URL:-https://api.deepseek.com}"
-export HOME_LLM_MODEL="${HOME_LLM_MODEL:-deepseek-flash}"
+export HOME_LLM_MODEL="${HOME_LLM_MODEL:-deepseek-chat}"
 if [ ! -d node_modules ]; then npm ci --no-audit --no-fund; fi
 npm run build
 exec node backend/server.ts "$@"

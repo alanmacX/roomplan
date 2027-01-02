@@ -7,6 +7,7 @@ import { Repository } from '../backend/data/repository.ts';
 import { type Home } from '../backend/domain.ts';
 import { get_types, valid_cap_value } from '../backend/device/registry.ts';
 import { dispatch_command } from '../backend/control/service.ts';
+import { update_environment } from '../backend/strategy/engine.ts';
 import { measure } from '../backend/studio/energy.ts';
 
 function makeHome(): Home {
@@ -50,15 +51,18 @@ test('vacuum room-targeted cleaning, mode/power coherence, and sleep DND guard',
   assert.equal(vac.power, false);
   assert.equal(vac.mode, '回充');
 
-  // Switching directly to 沿边 wakes power on
-  dispatch_command(home, key, m, vac.id, { capability: 'mode', value: '沿边' }, 'admin');
+  // Switching directly to 沿边 wakes power on and is NOT reported as staged
+  const edgeRes = dispatch_command(home, key, m, vac.id, { capability: 'mode', value: '沿边' }, 'admin');
   assert.equal(vac.power, true);
   assert.equal(vac.mode, '沿边');
+  assert.equal(edgeRes.staged, false);
 
-  // Put bedroom into sleep DND
+  // Put bedroom into sleep DND via update_room (same path used by AI set_room_dnd tool)
   const bed = m.plan.rooms.find((r: any) => r.zone === 'rest') || m.plan.rooms.find((r: any) => /卧/.test(r.name));
   assert.ok(bed, 'house fixture should include a bedroom');
-  bed.sleep = true;
+  bed.sleep = false;
+  update_environment(home, key, m, { update_room: { room: bed.id, sleep: true } });
+  assert.equal(bed.sleep, true);
 
   // Directly targeting sleeping bedroom is blocked with 409
   assert.throws(

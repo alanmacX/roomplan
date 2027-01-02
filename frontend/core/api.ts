@@ -126,8 +126,6 @@ export const api = (() => {
     return bindSession(res);
   };
 
-  const enterFamily = async () => loginMember('');
-
   const loginGuestPin = async (pin: string) => {
     const oldTok = getTabToken();
     if (oldTok) {
@@ -297,7 +295,6 @@ export const api = (() => {
 
   return {
     ready,
-    enterFamily,
     loginMember,
     loginGuestPin,
     logoutTab,
@@ -396,8 +393,5 @@ export const api = (() => {
     saveHomeName: (name: string) => request('/settings/home', 'PUT', { name }),
     replacePlan: (key: string, body: any) => apiReq(resource(key), 'PUT', body),
     notifySync: () => broadcastSync(),
-    lookupPairing: (code: string, latest = false) =>
-      request('/pairing/lookup?' + (latest ? 'latest=1' : 'code=' + encodeURIComponent(code))),
-    issuePairingDevice: (body: any) => request('/pairing/devices', 'POST', body),
   };
 })();

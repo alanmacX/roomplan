@@ -304,7 +304,10 @@ class MLXJEVMicroRouter:
         self._logit_bias = float(meta.get("logit_bias") or 0.0)
         self._temperature = max(0.1, float(meta.get("temperature") or 1.0))
         self._online = True
-        if self._ensure_loaded() is None:
+        try:
+            if self._ensure_loaded() is None:
+                self._online = False
+        except Exception:
             self._online = False
 
     def _ensure_loaded(self) -> dict[str, Any] | None:

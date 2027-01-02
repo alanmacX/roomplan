@@ -192,6 +192,17 @@ export function createAssetsView({ ctx, state, esc, getItems, getRooms, NEARBY_D
     const hit = TYPE_GROUPS.find(([k]) => k === groupKey);
     if (!hit || !hit[2]) return true;
     if (hit[2].includes(it.type)) return true;
+    const spec = (ctx.getTypes() || {})[it.type];
+    if (!spec) return false;
+    const cat = spec.category || '';
+    const roles = Array.isArray(spec.automation_roles) ? spec.automation_roles : [];
+    if (groupKey === 'sensor') return Boolean(spec.readonly || cat === 'sensor');
+    if (groupKey === 'lighting') return cat === 'lighting' || roles.includes('lighting');
+    if (groupKey === 'hvac') return cat === 'hvac' || roles.includes('hvac') || roles.includes('floor_heat');
+    if (groupKey === 'air') return cat === 'air' || roles.some(r => ['air_purifier', 'dehumidifier', 'humidifier'].includes(r));
+    if (groupKey === 'shade') return cat === 'shade' || roles.includes('shade');
+    if (groupKey === 'security') return cat === 'security' || roles.includes('security_lock');
+    if (groupKey === 'power') return ['power', 'appliance', 'media'].includes(cat) || roles.some(r => ['power_outlet', 'media', 'cleaning'].includes(r));
     return false;
   }
 

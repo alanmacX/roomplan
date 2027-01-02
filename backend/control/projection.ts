@@ -317,6 +317,7 @@ export function project_snapshot(
     last_explanation: role === 'guest' ? '' : (m.last_explanation ?? ''),
     scenes: scenes,
     automations: automations,
+    automationNotices: role === 'guest' ? [] : (m.automationNotices ?? []),
     events: events,
     home_title: String(home.repo.read_setting('home_name') || '').trim() || undefined,
     mountOrigin: home.mount_origin,

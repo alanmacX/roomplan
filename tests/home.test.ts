@@ -4,8 +4,13 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createApp } from '../backend/server.ts';
-import { moveBlock } from '../shared/blocks.ts';
 import { schema } from '../shared/contracts.ts';
+
+function moveBlock<T>(items: T[], from: number, to: number) {
+  if (from < 0 || from >= items.length || to < 0 || to >= items.length || to === from) return false;
+  items.splice(to, 0, items.splice(from, 1)[0]);
+  return true;
+}
 
 test('ordered branches survive a restart; rejected edits do not overwrite the rule', async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'automation-'));

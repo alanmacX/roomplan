@@ -106,6 +106,13 @@ export function update_environment(home: Home, key: string, m: Row, body: Row): 
       }
       changed.push(nextPriv ? '设为隐私房间（访客不可见）' : '对访客开放');
     }
+    if (contains(cfg, 'sleep')) {
+      const nextSleep = Boolean(cfg.sleep);
+      if (Boolean(r_target.sleep) !== nextSleep) {
+        r_target.sleep = nextSleep;
+        changed.push(nextSleep ? '开启免打扰' : '关闭免打扰');
+      }
+    }
     if (hasValue(changed)) {
       m.rev += 1;
       const msg = `${r_target.name} · ${changed.join('，')}`;

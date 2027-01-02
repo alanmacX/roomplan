@@ -604,13 +604,12 @@ def build_tool_schemas(role: str) -> list[dict]:
             "type": "function",
             "function": {
                 "name": "update_energy_config",
-                "description": "修改家庭用电上限：功率上限W(threshold)、日预算上限kWh(daily_budget)、长时运行阈值小时(hours)",
+                "description": "修改家庭用电上限：功率上限W(threshold)、日预算上限kWh(daily_budget)",
                 "parameters": {
                     "type": "object",
                     "properties": {
                         "threshold": {"type": "number"},
                         "daily_budget": {"type": "number"},
-                        "hours": {"type": "number"},
                     },
                 },
             },
@@ -2037,9 +2036,9 @@ class HomeToolset:
         return res
 
     def update_energy_config(self, **kwargs) -> dict:
-        """Update power threshold (W), daily kWh budget, or long-running hours."""
+        """Update power threshold (W) or daily kWh budget."""
         self.control.check_edit_permission(self.role)
-        allowed = {k: v for k, v in kwargs.items() if k in ("threshold", "daily_budget", "hours") and v is not None}
+        allowed = {k: v for k, v in kwargs.items() if k in ("threshold", "daily_budget") and v is not None}
         res = self.control.update_energy_config(self.key, **allowed)
         cfg = res.get("config") or res
         report = self.control.get_energy_report(self.key)

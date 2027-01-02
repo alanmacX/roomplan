@@ -16,7 +16,7 @@ COPY shared/ ./shared/
 COPY ai_service/ ./ai_service/
 COPY assets/ ./assets/
 COPY vendor/ ./vendor/
-COPY index.html room.js room.css walk.js manage.js room-builder.html device-pair.html tsconfig.json vite.config.ts ./
+COPY index.html room.js room.css walk.js manage.js room-builder.html tsconfig.json vite.config.ts ./
 
 RUN npm run build
 

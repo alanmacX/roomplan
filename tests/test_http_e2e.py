@@ -126,14 +126,10 @@ class TestHTTPEndToEnd(unittest.TestCase):
         self.assertEqual(fast_res["jev_routing"]["route"], "local_rules")
         self.assertLess(fast_res["jev_routing"]["latency_ms"], 50.0)
 
-        # 3. Pairing lookup -> add smart lock -> guest RBAC guard (403) -> admin lock/unlock
-        st_l, lock_info = admin.req("GET", "/api/pairing/lookup?code=9012-4401")
-        self.assertEqual(st_l, 200)
-        self.assertEqual(lock_info["code"], "lock")
-
+        # 3. Direct add smart lock -> guest RBAC guard (403) -> admin lock/unlock
         st_add, add_res = admin.req("POST", "/api/plans/apartment/devices", {
             "room_id": "entry",
-            "type": lock_info["code"],
+            "type": "lock",
             "name": "玄关智能门锁",
         })
         self.assertEqual(st_add, 200)

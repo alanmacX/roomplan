@@ -716,13 +716,17 @@ export function update_device(
     }
     const cur_rm = room_for_item(m.plan, obj);
     if (!cur_rm || cur_rm.id !== target_rm.id) {
-      let [nx, ny] = _pick_room_point(
+      let [nx, ny, autoAngle] = _pick_room_point(
         home,
         m.plan,
         target_rm,
         m.plan.items.filter((o) => o.id !== device_id),
+        obj.type,
       );
       [obj.x, obj.y] = [nx, ny];
+      if (!contains(body, 'angle') && autoAngle) {
+        obj.angle = autoAngle;
+      }
       if (obj.mount === 'ceiling') {
         take(obj, 'mount');
       }

@@ -2,16 +2,13 @@ import { studio, studioTick, readAlerts, readEnergyConfig, saveEnergyConfig } fr
 import Fastify from 'fastify';
 import cookie from '@fastify/cookie';
 import assets from '@fastify/static';
-import QRCode from 'qrcode';
 import { mkdirSync, existsSync } from 'node:fs';
 import { resolve, dirname } from 'node:path';
 import { parseArgs } from 'node:util';
 import { Repository } from './data/repository.ts';
-import pairing from './data/pairing.json' with { type: 'json' };
 import schema from '../shared/rules.json' with { type: 'json' };
-import { type Row, type Home, Problem, token, randomInt } from './domain.ts';
+import { type Row, type Home, Problem, token } from './domain.ts';
 import { get_types, register_type, delete_type } from './device/registry.ts';
-import { validateEnergyFormula } from '../shared/energy_formula.ts';
 import { project_snapshot, check_edit_permission } from './control/projection.ts';
 import { export_items_csv } from './control/assets.ts';
 import { tick_plan } from './strategy/scheduler.ts';
@@ -112,8 +109,6 @@ export async function createApp(path: string, timers = false, fresh = false) {
       repo.write_setting('sessions_v1', persisted);
     } catch {}
   };
-  const pairs: Row = structuredClone(pairing);
-  let latest = '';
   await app.register(cookie);
   app.setErrorHandler((e: any, req, res) => {
     if (!e.status && !e.statusCode) console.error(e);
@@ -197,55 +192,6 @@ export async function createApp(path: string, timers = false, fresh = false) {
         router_status: status,
       };
     }
-    if (path === 'pairing/devices' && post) {
-      if (!signed || !session || session.role === 'guest') throw new Problem('请先以家庭成员身份登录。', 403);
-      const name = String(body.name ?? '').trim();
-      if (!name) throw new Problem('请填写设备名称。');
-      const pairKeys = Object.keys(pairs);
-      if (pairKeys.length >= 64) {
-        const oldest = pairKeys.sort((a, b) => (pairs[a]?.ts ?? 0) - (pairs[b]?.ts ?? 0))[0];
-        if (oldest) delete pairs[oldest];
-      }
-      if (body.energy_profile?.curve_mode === 'formula') {
-        const extraVars = [
-          ...(Array.isArray(body.capabilities) ? body.capabilities.map((c: any) => String(c?.key ?? '')).filter(Boolean) : []),
-          ...(Array.isArray(body.read_capabilities) ? body.read_capabilities.map((c: any) => String(c?.key ?? '')).filter(Boolean) : []),
-        ];
-        const fRes = validateEnergyFormula(String(body.energy_profile.formula ?? ''), extraVars);
-        if (!fRes.ok) throw new Problem(fRes.error || '能耗公式无效', 400);
-      }
-      latest = String(randomInt(10000000, 100000000));
-      return (pairs[latest] = {
-        setup_code: latest.slice(0, 4) + '-' + latest.slice(4),
-        name,
-        code: body.code || 'dev_' + token(2),
-        device_kind: body.device_kind ?? undefined,
-        category: body.category ?? 'appliance',
-        automation_roles: Array.isArray(body.automation_roles) ? body.automation_roles : undefined,
-        shape3d: body.shape3d ?? undefined,
-        color: body.color ?? undefined,
-        w: body.w ?? 44,
-        h: body.h ?? 38,
-        height3d: body.height3d ?? undefined,
-        lumens_gain: body.lumens_gain ?? undefined,
-        risk_level: body.risk_level ?? undefined,
-        hide_in_main: body.hide_in_main ?? undefined,
-        non_spatial: body.non_spatial ?? undefined,
-        participation: body.participation ?? undefined,
-        capabilities: body.capabilities ?? null,
-        read_capabilities: body.read_capabilities ?? null,
-        energy_profile: body.energy_profile ?? null,
-        cap: body.cap ?? null,
-        ts: now(),
-      });
-    }
-    if (path === 'pairing/qr')
-      return res.type('image/svg+xml').send(
-        await QRCode.toString('http://' + req.headers.host + '/?pair=' + (query.code || '6219-8340'), {
-          type: 'svg',
-          margin: 2,
-        }),
-      );
     if (['login', 'auth/login'].includes(path) && post) {
       const pin = String(body.pin ?? body.passcode ?? '').trim();
       let role =
@@ -319,17 +265,6 @@ export async function createApp(path: string, timers = false, fresh = false) {
     if (!signed || !session) throw new Problem('请先输入家庭角色口令登录系统。', 401);
     const activeSession = session;
     const { role } = activeSession;
-    if (path === 'pairing/lookup') {
-      check_edit_permission(home, role);
-      const hit =
-        pairs[
-          latest && ['true', '1'].includes(query.latest)
-            ? latest
-            : String(query.code ?? '').replace(/\D/g, '')
-        ];
-      if (!hit) throw new Problem('未找到该配对码对应的设备，请先在设备配对页生成配对码。', 404);
-      return hit;
-    }
     if (path === 'settings/home' && (method === 'PUT' || method === 'POST')) {
       check_edit_permission(home, role);
       const name = String(body.name ?? '').trim();
@@ -505,20 +440,22 @@ export async function createApp(path: string, timers = false, fresh = false) {
         if (snap.members.some((m) => m.id === actor)) snap.active_member_id = actor;
         snap.rule_schema = schema;
         snap.energy_alerts = readAlerts(home, key);
-        snap.automationNotices=repo.read_model(key).automationNotices??[];
       }
       snap.version = version();
       snap.catalog_revision = repo.catalog_revision;
     }
     return result;
   });
-  for (const root of ['assets', 'vendor', 'dist'])
-    if (existsSync(root))
+  const projectRoot = resolve(import.meta.dirname, '..');
+  for (const root of ['assets', 'vendor', 'dist']) {
+    const absRoot = resolve(projectRoot, root);
+    if (existsSync(absRoot))
       await app.register(assets, {
-        root: resolve(root),
+        root: absRoot,
         prefix: root === 'dist' ? '/' : '/' + root + '/',
         decorateReply: false,
       });
+  }
   const timer = timers
     ? setInterval(() => {
         for (const key of repo.list_plan_keys())

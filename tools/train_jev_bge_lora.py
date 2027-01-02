@@ -6,8 +6,8 @@
 - Trains strictly on `jev_dataset.json["train"]`, evaluates zero-leakage on
   `jev_dataset.json["val"]` and the 26-sentence `adversarial` held-out set.
 - Exports compact float16 LoRA + head weights (~1.5 MB) to:
-    demo/backend/strategy/jev_weights/jev_bge_lora.safetensors
-    demo/backend/strategy/jev_weights/jev_router_meta.json
+    ai_service/jev_weights/jev_bge_lora.safetensors
+    ai_service/jev_weights/jev_router_meta.json
 """
 from __future__ import annotations
 

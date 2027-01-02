@@ -1607,8 +1607,11 @@ class HomeHubButlerRouter:
         if jev_provider is not None:
             self.jev_provider = jev_provider
         else:
-            mlx_router = MLXJEVMicroRouter()
-            self.jev_provider = mlx_router if mlx_router.is_online() else StubJEVModelProvider()
+            try:
+                mlx_router = MLXJEVMicroRouter()
+                self.jev_provider = mlx_router if mlx_router.is_online() else StubJEVModelProvider()
+            except Exception:
+                self.jev_provider = StubJEVModelProvider()
         self.router_policy = IntelligentRouterPolicy(
             self.jev_provider,
             llm_available_fn=self._is_llm_online,

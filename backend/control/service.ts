@@ -333,6 +333,9 @@ export function dispatch_command(
   const exec_res = execute_simulated(item, cap, val, outcome);
   if (outcome === 'ok') {
     sync_vacuum_coherence(item, cap, val);
+    if (item.type === 'vacuum' && item.power === true) {
+      exec_res.staged = false;
+    }
     const snapshot_state: any = Object.fromEntries(
       Object.keys(caps)
         .filter((k) => contains(item, k))

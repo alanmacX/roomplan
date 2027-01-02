@@ -17,28 +17,28 @@ export function createHomeManageStudio(ctx) {
 
   const esc = s => String(s ?? '').replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
 
-  // Discoverable Matter / HomeKit accessories (auto-registers type if needed during pairing)
+  // Preset Matter / HomeKit device templates shown in Add Device grid
   const NEARBY_DEVICES = [
-    { setupCode: '3497-0112', code: 'lamp', name: '智能吸顶灯', sub: '亮度 · 色温', builtin: true },
-    { setupCode: '8821-4059', code: 'ac', name: '变频空调', sub: '制冷 · 制热 · 除湿', builtin: true },
-    { setupCode: '5910-3348', code: 'camera', name: '智能室内摄像头', sub: '实时画面 · 云台 · 隐私遮蔽', builtin: true },
-    { setupCode: '9012-4401', code: 'lock', name: '智能门锁', sub: '门锁锁定 · 自动上锁', builtin: true },
-    { setupCode: '7120-5508', code: 'outlet', name: '智能插座', sub: '通断控制 · 待机断电', builtin: true },
-    { setupCode: '3381-2094', code: 'fan', name: '智能落地扇', sub: '风速 1–4 档 · 摇头', builtin: true },
-    { setupCode: '4418-9920', code: 'speaker', name: '智能音箱', sub: '音量 · 静音', builtin: true },
-    { setupCode: '6650-7183', code: 'vacuum', name: '扫拖机器人', sub: '自动清扫 · 回充 · 吸力', builtin: true },
-    { setupCode: '6219-8340', code: 'dehumidifier', name: '新风除湿机', sub: '目标湿度 35–70%', builtin: true },
-    { setupCode: '7731-9042', code: 'purifier', name: '空气净化器', sub: '风速 1–5 档 · 童锁', builtin: true },
-    { setupCode: '8840-1265', code: 'floor_heat', name: '智能地暖', sub: '温控 16–32°C', builtin: true },
-    { setupCode: '5142-8830', code: 'humidifier', name: '无雾加湿器', sub: '目标湿度 40–75%', builtin: true },
-    { setupCode: '1024-8801', code: 'sensor', name: '环境存在传感器', sub: '只读 · 人体 / 温湿 / 光照', builtin: true },
-    { setupCode: '2048-1102', code: 'phone_tracker', name: '手机地理围栏', sub: '只读 · 距家距离 / 归途检测', builtin: true },
-    { setupCode: '3096-2203', code: 'contact_sensor', name: '门窗磁传感器', sub: '只读 · 开闭 / 时长', builtin: true },
-    { setupCode: '4128-3304', code: 'bed_sensor', name: '睡眠监测带', sub: '只读 · 在床 / 睡眠阶段', builtin: true },
-    { setupCode: '5210-4405', code: 'wireless_button', name: '无线情景开关', sub: '触发器 · 单击 / 双击 / 长按', builtin: true },
-    { setupCode: '6320-5506', code: 'water_leak', name: '水浸传感器', sub: '只读 · 漏水告警', builtin: true },
-    { setupCode: '7430-6607', code: 'smoke_gas', name: '烟雾燃气报警器', sub: '只读 · 烟雾 / 燃气浓度', builtin: true },
-    { setupCode: '8540-7708', code: 'air_sensor', name: '空气质量传感器', sub: '只读 · CO₂ / PM2.5 / TVOC', builtin: true }
+    { code: 'lamp', name: '智能吸顶灯' },
+    { code: 'ac', name: '变频空调' },
+    { code: 'camera', name: '智能室内摄像头' },
+    { code: 'lock', name: '智能门锁' },
+    { code: 'outlet', name: '智能插座' },
+    { code: 'fan', name: '智能落地扇' },
+    { code: 'speaker', name: '智能音箱' },
+    { code: 'vacuum', name: '扫拖机器人' },
+    { code: 'dehumidifier', name: '新风除湿机' },
+    { code: 'purifier', name: '空气净化器' },
+    { code: 'floor_heat', name: '智能地暖' },
+    { code: 'humidifier', name: '无雾加湿器' },
+    { code: 'sensor', name: '环境存在传感器' },
+    { code: 'phone_tracker', name: '手机地理围栏' },
+    { code: 'contact_sensor', name: '门窗磁传感器' },
+    { code: 'bed_sensor', name: '睡眠监测带' },
+    { code: 'wireless_button', name: '无线情景开关' },
+    { code: 'water_leak', name: '水浸传感器' },
+    { code: 'smoke_gas', name: '烟雾燃气报警器' },
+    { code: 'air_sensor', name: '空气质量传感器' }
   ];
 
   const state = {
@@ -60,18 +60,10 @@ export function createHomeManageStudio(ctx) {
     importFileName: '',
     importPreview: null,
     importPreviewErr: '',
-    // Real Matter / QR pairing flow
-    pairStep: 'discover', // 'discover' | 'connecting' | 'configure'
-    pairCodeInput: '',
-    pairErr: '',
-    pairTarget: null,
-    pairRoom: null,
-    pairName: '',
+    // Add-device preset & custom type flow
     expandedPresetCode: null,
-    presetDraftValues: {},
     presetDraftRoom: '',
     presetDraftName: '',
-    presetQr: null,
     // Room tab state
     roomSearch: '',
     roomZoneFilter: '__all__',
@@ -391,24 +383,6 @@ export function createHomeManageStudio(ctx) {
     wireDropzone();
   }
 
-  function startPairing(target) {
-    state.pairTarget = target;
-    state.pairErr = '';
-    state.pairStep = 'connecting';
-    const rooms = getRooms();
-    const rObj = rooms.find(r => r.id === state.pairRoom) || rooms[0];
-    state.pairRoom = rObj?.id || '';
-    state.pairName = rObj ? `${ctx.shortRoomLabel(rObj)}${target.name}` : target.name;
-    render();
-    const pairToken = state.pairTarget?.setupCode;
-    setTimeout(() => {
-      if (modal.open && state.tab === 'pair' && state.pairStep === 'connecting' && state.pairTarget?.setupCode === pairToken) {
-        state.pairStep = 'configure';
-        render();
-      }
-    }, 520);
-  }
-
   async function runImportPreview() {
     const raw = state.importContent.trim();
     if (!raw) { state.importPreview = null; state.importPreviewErr = ''; render(); return; }
@@ -431,62 +405,10 @@ export function createHomeManageStudio(ctx) {
     reader.readAsText(file);
   }
 
-  let scanStream = null;
-  let scanRaf = 0;
-
-  function stopCameraScan() {
-    if (scanRaf) { cancelAnimationFrame(scanRaf); scanRaf = 0; }
-    if (scanStream) { scanStream.getTracks().forEach(tr => tr.stop()); scanStream = null; }
-  }
-
   modal.addEventListener('close', () => {
-    stopCameraScan();
     unmountStudio();
     state.binding = null;
   });
-
-  async function resolveScannedRaw(rawText) {
-    const m = String(rawText || '').match(/(\d{4}-?\d{4})/);
-    if (!m) { state.pairErr = '未能从二维码识别到配对码'; render(); return; }
-    try {
-      const dev = await ctx.api.lookupPairing(m[1], false);
-      stopCameraScan();
-      startPairing({ ...dev, setupCode: dev.setup_code });
-    } catch (err) { state.pairErr = err.message; render(); }
-  }
-
-  async function startLiveQrCamera() {
-    stopCameraScan();
-    const vid = document.getElementById('mgScanVideo');
-    if (!vid || !navigator.mediaDevices?.getUserMedia) {
-      state.pairErr = '无法开启摄像头，可输配对码';
-      render();
-      return;
-    }
-    try {
-      scanStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
-      vid.srcObject = scanStream;
-      vid.hidden = false;
-      if ('BarcodeDetector' in window) {
-        const detector = new window.BarcodeDetector({ formats: ['qr_code'] });
-        const tickScan = async () => {
-          if (!scanStream || !modal.open) return;
-          try {
-            const codes = await detector.detect(vid);
-            if (codes.length && codes[0].rawValue) {
-              await resolveScannedRaw(codes[0].rawValue);
-              return;
-            }
-          } catch {}
-          scanRaf = requestAnimationFrame(tickScan);
-        };
-        scanRaf = requestAnimationFrame(tickScan);
-      }
-    } catch {
-      state.pairErr = '未开摄像头权限，可输配对码';
-      render();
-    }
-  }
 
   function wireDropzone() {
     const dz = document.getElementById('mgDropzone');
@@ -568,10 +490,6 @@ export function createHomeManageStudio(ctx) {
       render();
       const el = document.getElementById('mgRoomSearch');
       if (el) { el.focus(); el.setSelectionRange(pos, pos); }
-    } else if (e.target.id === 'mgPairCode') {
-      state.pairCodeInput = e.target.value;
-    } else if (e.target.id === 'mgPairName') {
-      state.pairName = e.target.value;
     } else if (e.target.matches('[data-dev-cap-range]') || e.target.matches('[data-dev-tele-range]')) {
       const out = e.target.nextElementSibling;
       if (out) out.textContent = e.target.value + (e.target.dataset.unit || '');
@@ -777,6 +695,53 @@ export function createHomeManageStudio(ctx) {
       speaker: [20, 1, 0, 'constant', ''],
       vacuum: [45, 0.4, 65, 'constant', ''],
     };
+    const initPresetSpec = code => {
+      const spec = (ctx.getTypes() || {})[code] || {};
+      const defE = DEF_ENERGY[code] || [10, 0.3, 0, 'constant', ''];
+      const sep = spec.energy_profile || {};
+      const ranges = {};
+      const enums = {};
+      for (const [k, dom] of Object.entries(spec.caps || {})) {
+        const meta = spec.cap_meta?.[k] || {};
+        if (meta.kind === 'range' || typeof dom[0] === 'number') {
+          ranges[k] = {
+            label: meta.label || k,
+            min: Number(meta.min ?? dom[0]),
+            max: Number(meta.max ?? dom[1]),
+            step: Number(meta.step ?? 1),
+            unit: String(meta.unit || ''),
+          };
+        } else if (meta.kind === 'enum' || (Array.isArray(dom) && typeof dom[0] === 'string' && dom[0] !== '*')) {
+          const opts = Array.isArray(meta.options) ? meta.options : dom;
+          enums[k] = { label: meta.label || k, all: [...opts], selected: [...opts] };
+        }
+      }
+      state.expandedPresetCode = code;
+      state.presetDraftRoom = getRooms()[0]?.id || '';
+      state.presetDraftName = spec.name || NEARBY_DEVICES.find(x => x.code === code)?.name || code;
+      state.presetSpec = {
+        power_on_behavior: 'restore',
+        lumens_gain: Number(spec.lumens_gain ?? 0),
+        energy_profile: {
+          supply: sep.supply || (defE[2] > 0 ? 'battery' : 'mains'),
+          rated_w: Number(sep.rated_w ?? defE[0]),
+          idle_w: Number(sep.idle_w ?? defE[1]),
+          battery_wh: Number(sep.battery_wh ?? (defE[2] || 20)),
+          curve_mode: sep.curve_mode || defE[3],
+          curve_cap: sep.curve_cap || defE[4],
+          low_power_mode: {
+            enabled: Boolean(sep.low_power_mode?.enabled),
+            cap: sep.low_power_mode?.cap || 'eco_mode',
+            value: sep.low_power_mode?.value ?? true,
+            factor: Number(sep.low_power_mode?.factor ?? 0.5),
+          },
+        },
+        ranges,
+        enums,
+        origRanges: JSON.stringify(ranges),
+        origEnums: JSON.stringify(enums),
+      };
+    };
     const presetToggle = t.closest('[data-preset-toggle]');
     if (presetToggle) {
       const code = presetToggle.dataset.presetToggle;
@@ -784,51 +749,7 @@ export function createHomeManageStudio(ctx) {
         state.expandedPresetCode = null;
         state.presetSpec = null;
       } else {
-        const spec = (ctx.getTypes() || {})[code] || {};
-        const defE = DEF_ENERGY[code] || [10, 0.3, 0, 'constant', ''];
-        const sep = spec.energy_profile || {};
-        const ranges = {};
-        const enums = {};
-        for (const [k, dom] of Object.entries(spec.caps || {})) {
-          const meta = spec.cap_meta?.[k] || {};
-          if (meta.kind === 'range' || typeof dom[0] === 'number') {
-            ranges[k] = {
-              label: meta.label || k,
-              min: Number(meta.min ?? dom[0]),
-              max: Number(meta.max ?? dom[1]),
-              step: Number(meta.step ?? 1),
-              unit: String(meta.unit || ''),
-            };
-          } else if (meta.kind === 'enum' || (Array.isArray(dom) && typeof dom[0] === 'string')) {
-            const opts = Array.isArray(meta.options) ? meta.options : dom;
-            enums[k] = { label: meta.label || k, all: [...opts], selected: [...opts] };
-          }
-        }
-        state.expandedPresetCode = code;
-        state.presetDraftRoom = getRooms()[0]?.id || '';
-        state.presetDraftName = spec.name || NEARBY_DEVICES.find(x => x.code === code)?.name || code;
-        state.presetSpec = {
-          power_on_behavior: 'restore',
-          lumens_gain: Number(spec.lumens_gain ?? 0),
-          energy_profile: {
-            supply: sep.supply || (defE[2] > 0 ? 'battery' : 'mains'),
-            rated_w: Number(sep.rated_w ?? defE[0]),
-            idle_w: Number(sep.idle_w ?? defE[1]),
-            battery_wh: Number(sep.battery_wh ?? (defE[2] || 20)),
-            curve_mode: sep.curve_mode || defE[3],
-            curve_cap: sep.curve_cap || defE[4],
-            low_power_mode: {
-              enabled: Boolean(sep.low_power_mode?.enabled),
-              cap: sep.low_power_mode?.cap || 'eco_mode',
-              value: sep.low_power_mode?.value ?? true,
-              factor: Number(sep.low_power_mode?.factor ?? 0.5),
-            },
-          },
-          ranges,
-          enums,
-          origRanges: JSON.stringify(ranges),
-          origEnums: JSON.stringify(enums),
-        };
+        initPresetSpec(code);
       }
       render();
       return;
@@ -917,7 +838,14 @@ export function createHomeManageStudio(ctx) {
         state.expandedPresetCode = null;
         state.presetSpec = null;
         modal.close();
-        ctx.startDevicePlacement({ type: targetCode, name: devName, room_id: devRoom });
+        ctx.startDevicePlacement({
+          type: targetCode,
+          name: devName,
+          room_id: devRoom,
+          power_on_behavior: ps?.power_on_behavior,
+          energy_profile: ps?.energy_profile,
+          lumens_gain: ps?.lumens_gain,
+        });
         return;
       }
       try {
@@ -973,15 +901,18 @@ export function createHomeManageStudio(ctx) {
       const code = pairCustomBtn.dataset.pairCustomType || pairCustomBtn.dataset.ctAddDev;
       const spec = (ctx.getTypes() || {})[code];
       if (spec) {
+        state.tab = 'pair';
         state.pairMode = 'presets';
-        startPairing({ setupCode: '', code, name: spec.name || code, category: spec.category || 'appliance' });
+        state.pairCat = 'all';
+        initPresetSpec(code);
+        render();
       }
       return;
     }
     if (state.tab === 'pair' && state.pairMode === 'custom' && await customTypesView.handleClick(t)) return;
 
     const goTab = t.closest('[data-go-tab]');
-    if (goTab) { state.tab = goTab.dataset.goTab; state.pairStep = 'discover'; render(); return; }
+    if (goTab) { state.tab = goTab.dataset.goTab; render(); return; }
 
     if (t.closest('[data-asset-filter-toggle]')) {
       state.assetFilterOpen = !state.assetFilterOpen;
@@ -1241,103 +1172,6 @@ export function createHomeManageStudio(ctx) {
         ctx.showToast('已移除');
         render();
       } catch (err) { ctx.showToast(err.message, true); }
-      return;
-    }
-
-    // Pairing flow (Real Camera QR Scan / 8-Digit Code Lookup)
-    if (t.closest('[data-camera-scan]')) {
-      startLiveQrCamera();
-      return;
-    }
-    const quickPair = t.closest('[data-pair-quick]');
-    if (quickPair) {
-      const target = NEARBY_DEVICES.find(d => d.setupCode === quickPair.dataset.pairQuick);
-      if (target) startPairing(target);
-      return;
-    }
-    if (t.closest('[data-pair-by-code]')) {
-      const cleaned = state.pairCodeInput.replace(/[^0-9]/g, '');
-      if (cleaned.length < 4) { state.pairErr = '请输入 8 位配对码'; render(); return; }
-      try {
-        const dev = await ctx.api.lookupPairing(cleaned, false);
-        startPairing({ ...dev, setupCode: dev.setup_code });
-      } catch (err) { state.pairErr = err.message; render(); }
-      return;
-    }
-    const pairRm = t.closest('[data-pair-room]');
-    if (pairRm) {
-      state.pairRoom = pairRm.dataset.pairRoom;
-      const rObj = getRooms().find(r => r.id === state.pairRoom);
-      if (rObj && state.pairTarget) state.pairName = `${ctx.shortRoomLabel(rObj)}${state.pairTarget.name}`;
-      render();
-      return;
-    }
-    if (t.closest('[data-pair-reset]')) { state.pairStep = 'discover'; state.pairTarget = null; state.pairErr = ''; render(); return; }
-    if (t.closest('[data-pair-place]') || t.closest('[data-pair-finish]')) {
-      const target = state.pairTarget;
-      if (!target) return;
-      const pickInSpace = Boolean(t.closest('[data-pair-place]'));
-      try {
-        const curTypes = ctx.getTypes() || {};
-        const hasCustomDef =
-          (Array.isArray(target.capabilities) && target.capabilities.length > 0) ||
-          (Array.isArray(target.read_capabilities) && target.read_capabilities.length > 0) ||
-          Boolean(target.cap) ||
-          Boolean(target.energy_profile);
-        if (!curTypes[target.code] && hasCustomDef) {
-          const capList = Array.isArray(target.capabilities)
-            ? target.capabilities
-            : target.cap
-              ? [
-                  { key: 'power', label: '电源', kind: 'bool', default: false },
-                  { key: target.cap.key, label: target.cap.label, kind: 'range', min: target.cap.min, max: target.cap.max, unit: target.cap.unit }
-                ]
-              : [];
-          const tRes = await ctx.api.registerType({
-            code: target.code,
-            name: target.name,
-            device_kind: target.device_kind,
-            category: target.category || 'appliance',
-            automation_roles: target.automation_roles,
-            shape3d: target.shape3d,
-            color: target.color,
-            w: target.w ?? 42,
-            h: target.h ?? 38,
-            height3d: target.height3d,
-            lumens_gain: target.lumens_gain,
-            risk_level: target.risk_level,
-            hide_in_main: target.hide_in_main,
-            non_spatial: target.non_spatial,
-            participation: target.participation,
-            capabilities: capList,
-            read_capabilities: Array.isArray(target.read_capabilities) ? target.read_capabilities : [],
-            energy_profile: target.energy_profile,
-          });
-          ctx.setTypes(tRes.types);
-        }
-        const devName = state.pairName.trim() || target.name;
-        const devRoom = state.pairRoom;
-        if (pickInSpace && ctx.startDevicePlacement) {
-          state.pairStep = 'discover';
-          state.pairTarget = null;
-          state.pairCodeInput = '';
-          modal.close();
-          ctx.startDevicePlacement({ type: target.code, name: devName, room_id: devRoom });
-          return;
-        }
-        const res = await ctx.api.addDevice(ctx.getKey(), {
-          room_id: devRoom,
-          type: target.code,
-          name: devName
-        });
-        state.pairStep = 'discover';
-        state.pairTarget = null;
-        state.pairCodeInput = '';
-        state.tab = 'assets';
-        ctx.applySnapshot(res.snapshot, false);
-        ctx.showToast(`已添加「${res.item.name}」`);
-        render();
-      } catch (err) { state.pairErr = err.message; render(); }
       return;
     }
 
@@ -1755,11 +1589,6 @@ export function createHomeManageStudio(ctx) {
     }
   });
 
-  async function openWithPairCode(codeStr) {
-    open('pair');
-    await resolveScannedRaw(codeStr);
-  }
-
   function openStudio(tab, id = null) {
     open(tab);
     if (id) {
@@ -1768,5 +1597,5 @@ export function createHomeManageStudio(ctx) {
     }
   }
 
-  return { open, refresh, openWithPairCode, openStudio };
+  return { open, refresh, openStudio };
 }
